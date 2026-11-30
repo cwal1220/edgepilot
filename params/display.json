@@ -2,6 +2,7 @@
   "enabled": true,
   "brightness_percent": 100,
   "alert_volume_percent": 40,
+  "lane_change_sound": true,
   "camera_offset_m": 0.05,
   "camera_height_m": 1.22,
   "calibration_use_flow": true

@@ -363,6 +363,9 @@ Libraries `control_core` and `controls`, process `controlsd`.
 - `lateral_nn.*`: the learned torque feed-forward: the model file loader,
   the network and the inputs built from the plan and a 1 s history
   ([Lateral NN](lateral-nn.md)).
+- `lane_change_request.h`: reads and removes the web console's lane-change
+  command file; `controlsd` hands the side to `ControlsTick`, which gives it
+  to the planner with the next model frame.
 - `lateral_nn_select.*`: watches the chosen model, loads a new choice in the
   background, swaps it in and writes the status the web console shows.
 - `lateral_target.h`: declares the controller's two per-tick inputs:
@@ -616,7 +619,8 @@ Libraries `hud_state`, `hud` and `alert_tones`, and on the board
     engage > disengage > departure).
   - `HudAlertPolicy` picks the one sound a frame plays (a take-control edge
     waits for a quiet frame, an available → unavailable transition is skipped
-    in a frame that already sounded) and holds the engage-reject toast for 3 s.
+    in a frame that already sounded, a lane-change start comes last) and holds
+    the engage-reject toast for 3 s.
   - `TurnSignalClock` steps the blinker animation from the time the blinkers
     changed.
   - `HudTouch` opens and closes the network and debug cards, and says when a
@@ -780,6 +784,8 @@ only in the board build, against `deps/ax630` from
   - `learner_monitor.py`: learner and localization state;
   - `calibration_control.py`: the camera calibration card: its state, reset
     and source switch;
+  - `lane_change.py`: the lane-change card: the lane change in progress and
+    the command file `controlsd` reads;
   - `panda_update.py`: the Panda firmware card;
   - `driving_models.py`: the driving model card: the axmodel files in
     `models/`, the choice and what the manager gave `modeld`;
@@ -807,10 +813,10 @@ only in the board build, against `deps/ax630` from
   - `param_state.js`, `param_editor.js` (the controls, saving and the item
     card) and `param_view.js` (the parameter tabs).
   - `vehicle_view.js` (the vehicle characteristics tab: learned and manual
-    values side by side), `panda_card.js`, `driving_model_card.js` and
-    `lateral_nn_card.js` (the driving model and learned torque model cards
-    on the steering tab) and `recordings_card.js` (the recording files card
-    on the recording tab).
+    values side by side), `panda_card.js`, `lane_change_card.js`,
+    `driving_model_card.js` and `lateral_nn_card.js` (the lane-change,
+    driving model and learned torque model cards on the steering tab) and
+    `recordings_card.js` (the recording files card on the recording tab).
   - The BEV tab: `bev_view.js`, `bev.js` (three.js view, ported from
     sv_recorder_bev), `bev_gl.js` (its stateless GPU helpers: the colour
     cache, the per-frame triangle and instance batches, the shared fog

@@ -168,7 +168,8 @@ private:
 
     // 웹 기기 설정: 백라이트는 overlayd만 쓴다(웹 콘솔은 파일만 쓴다). camerad가 다시 뜰 때마다 overlayd도 다시
     // 뜨므로 시작할 때 켠 /boot/configs 밝기를 곧바로 이 값으로 바꾼다(예전에는 밤에 꺼 둔 백라이트가 다시
-    // 켜졌다). 알림음 크기는 바뀌면 적용하고 확인음을 한 번 낸다(시작 때 읽은 값은 소리 없이). HUD 진단 카드는
+    // 켜졌다). 알림음 크기는 바뀌면 적용하고 확인음을 한 번 낸다(시작 때 읽은 값은 소리 없이). 차선 변경
+    // 시작음을 낼지는 play_alert가 이 설정에서 읽는다. HUD 진단 카드는
     // 설정이 아니라 화면 왼쪽 열을 눌러 켜고 끈다(overlayd가 다시 시작하면 꺼진다). 카메라 장착 오프셋은 modeld가
     // 그 프레임에 쓴 값을 ModelState로 받는다(projection_from_model_state).
     void apply_device_settings(uint64_t now_ns) {
@@ -262,7 +263,7 @@ private:
     void play_test_sound() {
         static constexpr AlertSoundId kOrder[] = {
             AlertSoundId::Engage,        AlertSoundId::Disengage,   AlertSoundId::Unable,
-            AlertSoundId::SignalChanged, AlertSoundId::Unavailable,
+            AlertSoundId::SignalChanged, AlertSoundId::Unavailable, AlertSoundId::LaneChange,
         };
         const int requests = g_test_sound_requests;
         if (requests == test_sounds_played_) return;
@@ -275,6 +276,8 @@ private:
     // 정책이 고른 알림음을 내고 로그에 남긴다. 거부는 차단 사유, 해제 예고는 그 플래그와 사유를 함께.
     void play_alert(const HudSoundDecision &decision) {
         if (decision.sound == HudSound::None) return;
+        // 차선 변경 시작음은 웹 기기 설정으로 끈다(다른 알림은 그대로)
+        if (decision.sound == HudSound::LaneChange && !device_settings_.lane_change_sound) return;
         sound_.play(hud_sound_id(decision.sound));
         switch (decision.sound) {
             case HudSound::Unable:
@@ -287,6 +290,10 @@ private:
                 break;
             case HudSound::Unavailable:
                 std::fprintf(stderr, "overlayd: alert=unavailable\n");
+                break;
+            case HudSound::LaneChange:
+                std::fprintf(stderr, "overlayd: alert=lane_change side=%s\n",
+                             hud_.lane_change_direction < 0 ? "left" : "right");
                 break;
             default:
                 std::fprintf(stderr, "overlayd: alert=%s event=%u\n", alert_sound_name(hud_sound_id(decision.sound)),

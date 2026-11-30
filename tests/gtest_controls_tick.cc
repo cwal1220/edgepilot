@@ -9,6 +9,7 @@
 #include "common/utils_file.h"
 #include "controls/control_holds.h"
 #include "controls/controls_tick.h"
+#include "controls/lane_change_request.h"
 #include "localization/lateral_lag.h"
 
 #include <gtest/gtest.h>
@@ -125,7 +126,7 @@ public:
             now_ns_ += 10'000'000ULL;
             const double now_s = static_cast<double>(now_ns_) * 1e-9;
             tick_.on_can_batch(k7_batch(in, now_ns_), now_ns_, now_s);
-            if (ticks_++ % 5 == 0) tick_.on_model(straight_model(now_ns_));
+            if (ticks_++ % 5 == 0 && feed_model_) tick_.on_model(straight_model(now_ns_));
             tick_.on_panda(panda_state(now_ns_, panda_allows));
             tick_.on_localization(LocalizationRead{}, now_s);
             state = tick_.update(now_s, now_ns_);
@@ -143,12 +144,16 @@ public:
     }
 
     const ControlsTick &tick() const { return tick_; }
+    void request_lane_change(int direction) { tick_.request_lane_change(direction); }
+    // 모델 프레임을 줄지(끄면 modeld가 멈춘 것)
+    void feed_model(bool on) { feed_model_ = on; }
     // update_learners가 내준 torqued 저장 수
     int torque_writes() const { return torque_writes_; }
 
 private:
     uint64_t now_ns_ = 1'000'000'000ULL;
     unsigned ticks_ = 0;
+    bool feed_model_ = true;
     ControlsTick tick_;
     int torque_writes_ = 0;
 };
@@ -207,6 +212,62 @@ TEST(ControlsTick, EngagesOnSetAndDisengagesWhenADoorOpens) {
     ASSERT_EQ(state.engaged, 0) << "문 열림은 즉시 해제한다";
     ASSERT_EQ(state.active, 0);
     ASSERT_EQ(state.disengage_event_id, 1);
+}
+
+// 웹 콘솔의 차선 변경 명령은 다음 모델 프레임에 한 번 플래너로 간다. straight_model은 차선선이 없어 오른쪽이 도로
+// 경계로 읽히므로 왼쪽으로 명령한다.
+TEST(ControlsTick, LaneChangeRequestStartsAtTheNextModelFrame) {
+    Drive drive;
+    K7Inputs in;
+    drive.run(1.0, in);
+    drive.press(kCruiseButtonSet, in);
+    ControlState state = drive.run(1.0, in);
+    ASSERT_EQ(state.active, 1) << state.active_block;
+    ASSERT_EQ(state.hud_flags & kHudFlagLaneChanging, 0U);
+
+    drive.request_lane_change(1);
+    state = drive.run(0.1, in);
+    ASSERT_EQ(state.hud_flags & kHudFlagLaneChanging, 0U) << "도로 경계 쪽 명령은 버린다";
+
+    drive.request_lane_change(-1);
+    state = drive.run(0.1, in);
+    ASSERT_NE(state.hud_flags & kHudFlagLaneChanging, 0U) << "깜빡이 없이 시작한다";
+    ASSERT_EQ(state.hud_flags & kHudFlagLaneChangeRight, 0U);
+    ASSERT_EQ(state.desire, static_cast<uint32_t>(Desire::LaneChangeLeft));
+    state = drive.run(1.5, in);
+    ASSERT_EQ(state.hud_flags & kHudFlagLaneChanging, 0U) << "모델이 끝났다고 하면 끝난다";
+    state = drive.run(1.0, in);
+    ASSERT_EQ(state.hud_flags & kHudFlagLaneChanging, 0U) << "명령은 한 번만 쓴다";
+}
+
+// 모델이 멈춘 동안 받은 명령은 모델이 돌아와도 시작하지 않는다: 그 사이 조향이 쉬어 첫 프레임에서 버려진다.
+TEST(ControlsTick, LaneChangeRequestDuringAModelStallIsDropped) {
+    Drive drive;
+    K7Inputs in;
+    drive.run(1.0, in);
+    drive.press(kCruiseButtonSet, in);
+    ASSERT_EQ(drive.run(1.0, in).active, 1);
+    drive.feed_model(false);
+    drive.run(1.0, in);
+    drive.request_lane_change(-1);
+    drive.run(1.0, in);
+    drive.feed_model(true);
+    for (int i = 0; i < 30; ++i)
+        ASSERT_EQ(drive.run(0.1, in).hud_flags & kHudFlagLaneChanging, 0U) << "모델이 돌아온 뒤 " << i;
+}
+
+// 명령 파일: 한 번 읽고 지운다. 왼쪽·오른쪽이 아닌 내용은 명령이 아니다.
+TEST(LaneChangeRequest, FileIsReadOnceAndRemoved) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / ("edgepilot_lane_change_test_" + std::to_string(getpid()));
+    EXPECT_EQ(take_lane_change_request(path.string()), 0) << "파일이 없으면 명령도 없다";
+    const std::pair<const char *, int> cases[] = {{"left\n", -1}, {"right\n", 1}, {"", 0}, {"up\n", 0}};
+    for (const auto &[text, expected] : cases) {
+        ASSERT_TRUE(write_file_atomic(path.string(), text));
+        EXPECT_EQ(take_lane_change_request(path.string()), expected) << text;
+        EXPECT_FALSE(std::filesystem::exists(path)) << "읽은 파일은 지운다";
+        EXPECT_EQ(take_lane_change_request(path.string()), 0) << "두 번 읽히지 않는다";
+    }
 }
 
 // lagd(locationd)는 controlsd의 핸들 조작·포화 판정을 hud_flags로 받는다(상류 lagd의 입력). 비트 15는 늘 켜서 옛

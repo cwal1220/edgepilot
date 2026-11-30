@@ -276,9 +276,11 @@ flowchart TB
     rise -- yes --> take["take_control"]
     rise -- no --> avail{"just became<br>unavailable?"}
     avail -- yes --> unav["unavailable"]
-    avail -- no --> none["no sound"]
+    avail -- no --> lane{"lane change<br>just started?"}
+    lane -- yes --> change["lane_change"]
+    lane -- no --> none["no sound"]
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
-    class event,pick,rise,take,avail,unav,none proc
+    class event,pick,rise,take,avail,unav,lane,change,none proc
 ```
 
 | Sound | Tone | When |
@@ -289,6 +291,7 @@ flowchart TB
 | `signal_changed` | three notes up | a departure alert |
 | `take_control` | as `unable` | disengaging in 3 s, or the steering limit is reached |
 | `unavailable` | a tritone, twice | control goes stale, the Panda drops out or faults, or the steering faults |
+| `lane_change` | two light notes a third up, 3 dB quieter | a lane change starts: the driver's push or the web console's command was accepted |
 
 - Control events come from `controlsd`'s event counters. The first snapshot
   after `overlayd` starts is a baseline, not an event, and a counter that goes
@@ -296,6 +299,11 @@ flowchart TB
   loop plays in the next.
 - A sound that cannot play in this loop because another did waits for the next
   loop, except `unavailable`, which is skipped.
+- `lane_change` plays on every lane change, so it is the short and quiet one:
+  0.55 s to 30 dB down where the others take 0.8 to 1.0 s, on two notes (C6
+  and E6) no other sound uses. It does not play while the blinker waits for
+  the push, and not at the end. `lane_change_sound` in `params/display.json`
+  (the web console's Device settings tab) turns this one sound off.
 - A sound thread opens the playback device (`/dev/snd/pcmC0D1p`, through
   ALSA ioctls) when an alert fires and closes it as soon as the alert has
   played out (the last 60 ms in the ALSA buffer). An alert never starts a
@@ -313,7 +321,8 @@ flowchart TB
   variables set the default volume and the ALSA device
   ([Runtime options](runtime-options.md#alerts)).
 - `pkill -USR1 -x overlayd` plays the next sound in turn (engage, disengage,
-  unable, signal_changed, unavailable), to check the speaker at the desk.
+  unable, signal_changed, unavailable, lane_change), to check the speaker at
+  the desk.
 
 ## Related
 

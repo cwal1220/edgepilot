@@ -10,8 +10,9 @@
 #include <cstdint>
 
 // 한 프레임에 울린 알림. 앞의 넷은 controlsd 제어 이벤트(열거 순서가 같은 프레임 안의 우선순위다),
-// take_control은 해제 예고나 조향 한계가 켜진 순간, unavailable은 가용 → 불가용 천이다.
-enum class HudSound { None, Unable, Engage, Disengage, SignalChanged, TakeControl, Unavailable };
+// take_control은 해제 예고나 조향 한계가 켜진 순간, unavailable은 가용 → 불가용 천이, lane_change는
+// 운전자의 넛지를 받아 차선 변경을 시작한 순간이다.
+enum class HudSound { None, Unable, Engage, Disengage, SignalChanged, TakeControl, Unavailable, LaneChange };
 
 struct HudSoundDecision {
     HudSound sound = HudSound::None;
@@ -45,11 +46,11 @@ AlertSoundId hud_sound_id(HudSound sound);
 // 그 프레임에 이벤트가 울렸으면 다음 프레임으로 미룬다. 가용 → 불가용 천이에도 울리는데(active
 // 천이는 정차 부근 path 깜빡임마다 울리므로 소리내지 않는다), 같은 프레임에 다른 알림이 울렸으면
 // 넘긴다. 첫 프레임의 가용 상태는 기준값이다. 결합 거부는 HUD 토스트(engage_reject_label)도
-// 3초 띄운다.
+// 3초 띄운다. 차선 변경 시작은 맨 뒤다: 다른 알림이 울린 프레임이면 다음 프레임에 울린다.
 class HudAlertPolicy {
 public:
-    // hud는 이번 프레임의 매핑을 마친 HUD 상태(출발 알림 유형, panda 연결, 해제 예고·조향 한계를
-    // 읽고 토스트 라벨을 쓴다).
+    // hud는 이번 프레임의 매핑을 마친 HUD 상태(출발 알림 유형, panda 연결, 해제 예고·조향 한계, 차선
+    // 변경 단계를 읽고 토스트 라벨을 쓴다).
     HudSoundDecision update(const ControlState &control, bool control_fresh, const PandaState &panda, bool panda_fresh,
                             uint64_t now_ns, HudState *hud);
 
@@ -60,6 +61,7 @@ private:
     bool previous_steer_saturated_ = false;
     bool availability_initialized_ = false;
     bool previous_unavailable_ = false;
+    bool previous_lane_changing_ = false;
 };
 
 // 깜빡이 애니메이션 단계: 깜빡이 상태가 바뀐 시각부터 50 ms마다 한 단계, kTurnSignalSteps마다 처음으로.

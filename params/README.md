@@ -98,6 +98,7 @@ start, or the one in progress ends.
 | `enabled` | true | bool | | Turns only the backlight on or off (duty 0); the LCD video pipeline keeps running. |
 | `brightness_percent` | 100 | % | 1 to 100 | Duty of backlight PWM3 (pwmchip0/pwm3, 10 kHz, normal polarity). The actual duty is brightness x the board maximum (`disp_max_backlight` in `/boot/board`, default 95%). |
 | `alert_volume_percent` | 40 | % | 0 to 100 | Volume of the alert sounds on the board speaker. 0 makes no sound. overlayd checks the file every second, applies a change and plays a confirmation tone once. Without a value, `EDGEPILOT_ALERT_VOLUME` (default 70) is used. |
+| `lane_change_sound` | true | bool | | Plays the lane-change start sound, two short notes when a lane change starts ([Alert sounds](../docs/hud.md#alert-sounds)). Off, a lane change starts silently; the other alerts are not affected. Without a value it is on. |
 | `camera_offset_m` | 0.05 | m | -0.35 to 0.35 | When the board is mounted to one side of the car's centre, shifts the input image so the model sees as if from the car's centre (the sunnypilot camera offset method). Positive moves the car left within the lane (with the board on the driver's side, + by that distance). Applies in both Lane and Laneless modes, and the HUD lane lines follow. Beyond ±0.35 m the lead and traffic-light detection get worse, so it is blocked. modeld checks the file every second and moves a changed value at 0.1 m/s. |
 | `camera_height_m` | 1.22 | m | 0.8 to 2.0 | Height of the camera above the road. It sizes the effect of `camera_offset_m` and places the lead in the image for the optical-flow lead track. modeld moves a changed value at 0.1 m/s, as it does the offset. |
 | `calibration_use_flow` | true | bool | | Takes the warp calibration's pitch and yaw from the optical-flow estimate (the direction of camera motion measured directly in the image, `flow_calibration.json`). It is used only while the flow estimate is usable (3 blocks or more, block-median standard deviation within 0.5°, within upstream's angle limits); otherwise the model pose calibration (`calibration.json`) is used. Roll is the pose calibration's value. modeld checks the file every second and switches to flow only while disengaged (if the setting changes while engaged, or the flow estimate appears while driving, it waits for the disengagement). If flow stops being usable (standard deviation over 0.8° and so on), it goes back to pose even while engaged. It moves the warp towards the new value by 1/5 of the remaining difference per second, at least 0.05°/s. While flow drives the warp (moving included), the pose calibrator pauses and leaves its last value and `calibration.json` as they are. Changed only from the camera calibration card of the web Vehicle tab: the card's `POST /api/calibration/source` is refused while engaged, and the parameter API (`PATCH /api/params/display`) does not accept this key. It does not appear on the Device settings tab ([Flow calibration](../docs/flow-calibration.md)). |
@@ -262,13 +263,14 @@ ringing after a disturbance:
 | `lane_change_min_speed_kph` | 30.0 | km/h | 0 to 80 | No lane-change desire below this speed. |
 
 Lane changes work as in openpilot's desire_helper. Turning on the blinker and
-pushing the wheel that way (driver torque over `steering_pressed_threshold`)
-starts one: the model gets a lane-change desire pulse, and the lane-line weight
-is taken away over 0.5 s. It ends when the model says the lane change is done
-(`desire_state` lane-change probability below 0.02), when 10 s have passed, or
-when the steering is inactive (openpilot `latActive`: also at a standstill and
-in the large-angle pause). At the end the lane lines come back over 0.5 s
-(openpilot takes 1 s).
+pushing the wheel that way (driver torque over 150, 1.17 Nm at the column)
+starts one: the model gets a lane-change desire pulse, the lane-line weight is
+taken away over 0.5 s, and the board plays a short two-note sound ([Alert
+sounds](../docs/hud.md#alert-sounds)). It ends when the model says the lane
+change is done (`desire_state` lane-change probability below 0.02), when 10 s
+have passed, or when the steering is inactive (openpilot `latActive`: also at a
+standstill and in the large-angle pause). At the end the lane lines come back
+over 0.5 s (openpilot takes 1 s).
 
 On top of openpilot:
 
@@ -276,6 +278,24 @@ On top of openpilot:
   change, another needs the blinker switched off and on again (switching to the
   other side counts). A blinker left on through a ramp or a turn exit used to
   start a lane change every 4.5 s.
+- **The push has its own threshold.** The start reads that tick's driver
+  torque against a fixed 150, upstream's Hyundai `STEER_THRESHOLD`, and not
+  `steering_pressed_threshold`, which is 200 on this car. With 200 the pushes
+  peaked at 289 and some pushes after a one-touch blinker started nothing; the
+  replay behind 150 is in
+  [Lane changes and turns](../docs/lateral-control.md#lane-changes-and-turns).
+- **A command from the web console.** The lane-change card on the Steering
+  tab starts a lane change to the left or right without the blinker and the
+  push; with that side's blinker already waiting it stands in for the push.
+  The turn signal does not come on and nothing checks the next lane. The
+  server refuses the command when `controlsd` is not steering, below
+  `lane_change_min_speed_kph` or during a lane change, and the planner drops
+  it when that side is a road edge, during a blinker turn, or with the other
+  blinker (or one that already made its lane change) on. A dropped command
+  is gone: nothing starts later. The command is a file in `/dev/shm` that
+  `controlsd` reads and removes every 0.1 s
+  (`src/controls/lane_change_request.h`). It is not recorded, so a replay of
+  such a drive does not start that lane change.
 - **Pushing back cancels.** Steering against the lane change for 0.2 s
   (filtered like the controller's steering-pressed) cancels it. The lane
   lines then come back with the 0.5 s fade alone, without a drop to the model

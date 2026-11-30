@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace {
 
@@ -326,6 +327,7 @@ void ControlsTick::on_model(const ModelState &model) {
     planner_in.measured_curvature = last_result_.actual_curvature;
     planner_in.lat_active = last_result_.lat_active;
     planner_in.steering_pressed = last_result_.steering_pressed;
+    planner_in.lane_change_request = std::exchange(lane_change_request_, 0);
     lateral_target_ = planner_.update(model_, vehicle_, planner_in);
 }
 

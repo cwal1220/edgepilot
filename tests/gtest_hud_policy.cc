@@ -173,6 +173,33 @@ TEST(HudAlertPolicy, UnavailableIsSkippedInAFrameThatAlreadySounded) {
         << "같은 프레임에 다른 알림이 울렸으면 불가용 천이는 미루지 않고 넘긴다";
 }
 
+// 차선 변경 시작음: 기다리는 동안은 조용하고, 넛지를 받아 변경이 시작된 순간 한 번 울린다.
+TEST(HudAlertPolicy, LaneChangeSoundsOnceWhenTheChangeStarts) {
+    PolicyFrame f;
+    f.step(0);
+    f.hud.lane_change = HudLaneChange::Pending;
+    ASSERT_EQ(f.step(10 * kMs).sound, HudSound::None) << "깜빡이만 켠 기다림은 조용하다";
+    f.hud.lane_change = HudLaneChange::Changing;
+    const HudSoundDecision started = f.step(20 * kMs);
+    ASSERT_EQ(started.sound, HudSound::LaneChange);
+    ASSERT_EQ(hud_sound_id(started.sound), AlertSoundId::LaneChange);
+    ASSERT_EQ(f.step(30 * kMs).sound, HudSound::None) << "변경 중에는 다시 울리지 않는다";
+    f.hud.lane_change = HudLaneChange::None;
+    ASSERT_EQ(f.step(40 * kMs).sound, HudSound::None) << "끝날 때는 조용하다";
+    f.hud.lane_change = HudLaneChange::Changing;
+    ASSERT_EQ(f.step(50 * kMs).sound, HudSound::LaneChange) << "다음 변경에 다시 울린다";
+}
+
+TEST(HudAlertPolicy, LaneChangeSoundWaitsForAFrameWithoutAnotherAlert) {
+    PolicyFrame f;
+    f.step(0);
+    f.control.steering_fault = 1;
+    f.hud.lane_change = HudLaneChange::Changing;
+    ASSERT_EQ(f.step(10 * kMs).sound, HudSound::Unavailable) << "경고가 먼저";
+    ASSERT_EQ(f.step(20 * kMs).sound, HudSound::LaneChange) << "시작음은 다음 프레임에 울린다";
+    ASSERT_EQ(f.step(30 * kMs).sound, HudSound::None);
+}
+
 TEST(HudSound, Sounds) {
     ASSERT_EQ(hud_sound_id(HudSound::Engage), AlertSoundId::Engage);
     ASSERT_EQ(hud_sound_id(HudSound::Unavailable), AlertSoundId::Unavailable);

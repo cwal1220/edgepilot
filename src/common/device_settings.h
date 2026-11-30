@@ -21,6 +21,7 @@ struct DeviceSettings {
     bool display_enabled = true;
     float brightness_percent = NAN;
     float alert_volume_percent = NAN;  // 없으면 NAN(시작 크기 유지)
+    bool lane_change_sound = true;     // 차선 변경이 시작될 때의 알림음(overlayd)
     float camera_offset_m = 0.0f;      // 가상 카메라를 오른쪽(+)으로: 차가 왼쪽으로 간다
     float camera_height_m = kModelHeight;
     // 워프 보정의 pitch·yaw를 광류 추정에서 가져온다(쓸 만할 때만, 아니면 모델 포즈 보정). 결합 중에 바뀌면
@@ -40,6 +41,7 @@ inline constexpr JsonFloatField<DeviceSettings> kDeviceSettingsFloats[] = {
 inline constexpr JsonBoolField<DeviceSettings> kDeviceSettingsBools[] = {
     {"enabled", &DeviceSettings::display_enabled},
     {"calibration_use_flow", &DeviceSettings::calibration_use_flow},
+    {"lane_change_sound", &DeviceSettings::lane_change_sound},
 };
 
 // 표의 허용 범위로 자른다(환경 변수로 받은 값 등).

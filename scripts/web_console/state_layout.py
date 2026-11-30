@@ -40,7 +40,8 @@ CONTROL_STATE_AT = {
 CONTROL_FORMATS = {"timestamp_ns": "<Q", "gear": "<i", "cluster_speed_kph": "<f", "desired_curvature": "<f",
                    "actual_curvature": "<f", "normalized_output": "<f", "ego_speed_kph": "<f"}
 # ipc_messages.h kHudFlag<이름>의 비트
-HUD_FLAG_BITS = {"Laneless": 0, "SoftDisabling": 2, "SteerPaused": 7, "BrakeLights": 9}
+HUD_FLAG_BITS = {"Laneless": 0, "SoftDisabling": 2, "LaneChangePending": 4, "LaneChanging": 5, "LaneChangeRight": 6,
+                 "SteerPaused": 7, "BrakeLights": 9}
 GEAR_PARK = 0  # car/can_frame.h kGearPark
 
 

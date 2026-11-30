@@ -64,6 +64,8 @@ AlertSoundId hud_sound_id(HudSound sound) {
             return AlertSoundId::Unable;
         case HudSound::Unavailable:
             return AlertSoundId::Unavailable;
+        case HudSound::LaneChange:
+            return AlertSoundId::LaneChange;
         case HudSound::None:
             break;
     }
@@ -99,6 +101,14 @@ HudSoundDecision HudAlertPolicy::update(const ControlState &control, bool contro
         decision.sound = HudSound::Unavailable;
     }
     previous_unavailable_ = unavailable;
+
+    // 차선 변경 시작(기다림 → 변경 중). 경고가 먼저라 맨 뒤에 보고, 다른 알림이 울린 프레임에는 이전 값을 두어
+    // 다음 프레임에 울린다.
+    if (decision.sound == HudSound::None) {
+        const bool changing = hud->lane_change == HudLaneChange::Changing;
+        if (changing && !previous_lane_changing_) decision.sound = HudSound::LaneChange;
+        previous_lane_changing_ = changing;
+    }
     return decision;
 }
 

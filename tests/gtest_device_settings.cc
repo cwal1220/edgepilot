@@ -40,6 +40,7 @@ TEST(DeviceSettings, ReadsAndClampsLikeTheEditor) {
     EXPECT_FALSE(file.poll(2'000'000'000ULL, &s)) << "바뀌지 않았으면 다시 읽지 않는다";
 
     EXPECT_TRUE(s.display_enabled);
+    EXPECT_TRUE(s.lane_change_sound) << "키가 없으면 차선 변경 시작음은 켜져 있다";
     EXPECT_TRUE(std::isnan(s.brightness_percent)) << "밝기가 없으면 overlayd는 시작 밝기를 둔다";
 
     f.write(R"({"brightness_percent": 40})");
@@ -50,9 +51,10 @@ TEST(DeviceSettings, ReadsAndClampsLikeTheEditor) {
     EXPECT_FLOAT_EQ(s.brightness_percent, 40.0f);
 
     // 백라이트는 overlayd만 쓴다: 끄기와 편집기와 같은 1..100% 범위
-    f.write(R"({"enabled": false, "brightness_percent": 0})");
+    f.write(R"({"enabled": false, "brightness_percent": 0, "lane_change_sound": false})");
     ASSERT_TRUE(file.poll(5'000'000'000ULL, &s));
     EXPECT_FALSE(s.display_enabled);
+    EXPECT_FALSE(s.lane_change_sound);
     EXPECT_FLOAT_EQ(s.brightness_percent, 1.0f);
 }
 

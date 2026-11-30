@@ -15,15 +15,17 @@ struct Note {
     double level;
 };
 
-// 알림 하나: 음들과 밝기(2·3배음 비율). 거부·경고일수록 밝아 작은 스피커에서 또렷하다. 배음은
-// 작은 스피커가 거칠게 울리지 않을 만큼만 섞는다.
+// 알림 하나: 음들과 밝기(2·3배음 비율), 봉우리 크기(kAlertTonePeak의 배수). 거부·경고일수록 밝아 작은
+// 스피커에서 또렷하다. 배음은 작은 스피커가 거칠게 울리지 않을 만큼만 섞는다.
 struct Tone {
     const char *name;
     std::vector<Note> notes;
     double brightness;
+    double level = 1.0;
 };
 
-constexpr double kE5 = 659.26, kF5 = 698.46, kG5 = 783.99, kA5 = 880.0, kB5 = 987.77, kD6 = 1174.66, kG6 = 1567.98;
+constexpr double kE5 = 659.26, kF5 = 698.46, kG5 = 783.99, kA5 = 880.0, kB5 = 987.77;
+constexpr double kC6 = 1046.50, kD6 = 1174.66, kE6 = 1318.51, kG6 = 1567.98;
 
 // AlertSoundId 순서.
 const Tone kTones[] = {
@@ -37,6 +39,8 @@ const Tone kTones[] = {
     {"signal_changed", {{0, kB5, 110, 0.75}, {75, kD6, 110, 0.8}, {150, kG6, 240, 1.0}}, 0.3},
     // 사용 불가 경고: 트라이톤을 두 번
     {"unavailable", {{0, kB5, 90, 1.0}, {160, kF5, 120, 1.0}, {360, kB5, 90, 1.0}, {520, kF5, 150, 1.0}}, 0.65},
+    // 차선 변경 시작: 장3도 위로 가볍게 두 음. 다른 알림이 쓰지 않는 음(도·미)이고 배음이 적어 맑다
+    {"lane_change", {{0, kC6, 80, 0.8}, {70, kE6, 150, 1.0}}, 0.2, kLaneChangeToneLevel},
 };
 static_assert(std::size(kTones) == static_cast<size_t>(AlertSoundId::Count), "one tone per AlertSoundId");
 
@@ -68,7 +72,7 @@ std::vector<int16_t> render_alert_tone(AlertSoundId id, int rate) {
     }
     double peak = 0.0;
     for (double v : mix) peak = std::max(peak, std::fabs(v));
-    const double gain = kAlertTonePeak * 32767.0 / peak;
+    const double gain = kAlertTonePeak * tone.level * 32767.0 / peak;
     const size_t tail = static_cast<size_t>(kTailMs * rate / 1000.0);
     std::vector<int16_t> pcm(mix.size());
     for (size_t i = 0; i < mix.size(); ++i) {

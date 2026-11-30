@@ -30,6 +30,8 @@ from scripts.web_console.calibration_control import (
     FLOW_CALIBRATION_STATE,
     CalibrationControl,
 )
+from scripts.web_console.lane_change import LANE_CHANGE_REQUEST_PATH, REASONS as LANE_CHANGE_REASONS, SIDES, \
+    LaneChangeControl
 from scripts.web_console.learner_monitor import (
     GRAVITY,
     LEARNER_FIELDS,
@@ -946,6 +948,89 @@ def panda_image(version="EDGE-f9907afb-DEBUG", body=1024):
     return bytes(data) + b"\xab" * PANDA_SIGNATURE_BYTES
 
 
+class LaneChangeControlTest(unittest.TestCase):
+    """차선 변경 명령: 제어 상태로 알 수 있는 조건만 미리 보고, 받을 수 있으면 controlsd가 읽는 파일에 방향을
+    쓴다."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        root = Path(self.temporary.name)
+        self.control = root / "edgepilot_control_state"
+        self.request = root / "edgepilot_lane_change_request"
+        paths = group_paths(root / "params")
+        paths["steering"].parent.mkdir()
+        paths["steering"].write_text(json.dumps({"enabled": True, "lane_change_min_speed_kph": 30}),
+                                     encoding="utf-8")
+        self.lane_change = LaneChangeControl(ParamStore(paths, running=lambda name: True), str(self.control),
+                                             str(self.request))
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def publish_control(self, flags=(), stamp=None, **values):
+        hud_flags = sum(1 << HUD_FLAG_BITS[name] for name in flags)
+        state = {"active": 1, "ego_speed_kph": 60.0, **values}
+        publish(self.control, control_payload(hud_flags=hud_flags, **state), stamp=stamp)
+
+    def test_request_file_matches_cpp(self):
+        header = (ROOT / "src" / "controls" / "lane_change_request.h").read_text(encoding="utf-8")
+        self.assertIn(f'"{LANE_CHANGE_REQUEST_PATH}"', header)
+        self.assertIn('"EDGEPILOT_LANE_CHANGE_REQUEST_PATH"', header)
+        # controlsd는 첫 글자로 방향을 읽는다
+        self.assertEqual([side[0] for side in SIDES], ["l", "r"])
+        self.assertIn("side == 'l' ? -1 : side == 'r' ? 1 : 0", header)
+
+    def test_request_writes_the_side(self):
+        self.publish_control()
+        status = self.lane_change.status()
+        self.assertEqual((status["blocker"], status["state"], status["side"], status["speed_kph"],
+                          status["min_speed_kph"]), ("", "none", None, 60.0, 30))
+        for side in SIDES:
+            self.lane_change.request(side)
+            self.assertEqual(self.request.read_text(encoding="utf-8"), side + "\n")
+
+    def test_state_follows_the_hud_flags(self):
+        self.publish_control(flags=("LaneChangePending", "LaneChangeRight"))
+        status = self.lane_change.status()
+        self.assertEqual((status["state"], status["side"], status["blocker"]), ("waiting", "right", ""),
+                         "같은 쪽 깜빡이로 기다리는 중에는 명령이 핸들 밀기를 대신한다")
+        self.publish_control(flags=("LaneChanging",))
+        status = self.lane_change.status()
+        self.assertEqual((status["state"], status["side"], status["blocker"]), ("changing", "left", "changing"))
+
+    def test_refuses_with_the_reason(self):
+        old = boottime_ns() - int((CONTROL_STATE_MAX_AGE_S + 1) * 1e9)
+        cases = (
+            (None, "control_stale"),
+            (lambda: self.publish_control(stamp=old), "control_stale"),
+            (lambda: self.publish_control(active=0), "inactive"),
+            (lambda: self.publish_control(flags=("LaneChanging",)), "changing"),
+            (lambda: self.publish_control(ego_speed_kph=29.0), "slow"),
+            (lambda: self.publish_control(ego_speed_kph=float("nan")), "slow"),
+        )
+        for prepare, reason in cases:
+            if prepare:
+                prepare()
+            self.assertIn(reason, LANE_CHANGE_REASONS)
+            self.assertEqual(self.lane_change.status()["blocker"], reason)
+            with self.assertRaises(Refusal) as refused:
+                self.lane_change.request("left")
+            self.assertEqual(refused.exception.code, f"lane_change.reason.{reason}")
+            self.assertEqual(refused.exception.values, {"min_speed": 30})
+            self.assertFalse(self.request.exists(), reason)
+        for lang in ("ko", "en"):
+            for reason in LANE_CHANGE_REASONS:
+                self.assertIn(f"lane_change.reason.{reason}", catalog(lang))
+
+    def test_server_and_page_use_the_card(self):
+        server = (WEB_CONSOLE / "console_server.py").read_text(encoding="utf-8")
+        self.assertEqual(server.count('"/api/lane_change"'), 2)
+        self.assertIn('side: Literal["left", "right"]', server)
+        card = (STATIC_DIR / "lane_change_card.js").read_text(encoding="utf-8")
+        self.assertIn('api.post("/api/lane_change", {side})', card)
+        self.assertIn('const SIDES = ["left", "right"];', card)
+
+
 class LateralNnModelsTest(unittest.TestCase):
     """학습 토크 모델 카드: 레포의 모델 파일 이름, 고르기 파일 읽기·쓰기, 거부, controlsd 상태, C++과 같은 경로·규칙."""
 
@@ -1104,7 +1189,8 @@ class DrivingModelsTest(unittest.TestCase):
         self.assertEqual(server.count('"/api/driving_model"'), 2)
         self.assertEqual(server.count("return driving_model_status()"), 2)
         page = (STATIC_DIR / "console.js").read_text(encoding="utf-8")
-        self.assertIn("steering: () => [createDrivingModelCard(), createLateralNnCard()]", page)
+        self.assertIn("steering: () => [createLaneChangeCard(), createDrivingModelCard(), createLateralNnCard()]",
+                      page)
         card = (STATIC_DIR / "driving_model_card.js").read_text(encoding="utf-8")
         self.assertIn('api.post("/api/driving_model"', card)
 

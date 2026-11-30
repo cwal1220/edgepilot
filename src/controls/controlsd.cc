@@ -7,6 +7,7 @@
 #include "common/utils_process.h"
 #include "common/utils_time.h"
 #include "controls/controls_tick.h"
+#include "controls/lane_change_request.h"
 #include "controls/lateral_nn_select.h"
 
 #include <signal.h>
@@ -207,6 +208,9 @@ int main() {
         auto next_tick = start;
         auto log_start = start;
         ControlParamsWatcher param_watcher(param_paths, monotonic_now_ns());
+        const std::string lane_change_path = lane_change_request_path();
+        take_lane_change_request(lane_change_path);  // 꺼져 있는 동안 남은 명령은 버린다
+        unsigned lane_change_poll = 0;
         // 틱마다 0으로 채우지 않게 루프 밖에 둔다(CAN 묶음 21.5 KB: pop과 fill_send_batch는 count까지 채운다,
         // ModelState 3.7 KB: 새 스냅샷일 때만 복사한다)
         CanBatch can_batch, send_batch;
@@ -229,6 +233,14 @@ int main() {
             if (nn_selector.poll(poll_ns, &next_nn)) {
                 tick.set_lateral_nn(next_nn);
                 work |= kWorkParams;
+            }
+
+            // 웹 콘솔의 차선 변경 명령(0.1초마다 본다)
+            if (++lane_change_poll % 10 == 0) {
+                if (const int side = take_lane_change_request(lane_change_path); side != 0) {
+                    tick.request_lane_change(side);
+                    std::fprintf(stderr, "controlsd: lane change request %s\n", side < 0 ? "left" : "right");
+                }
             }
 
             // 신선도는 꺼낸 직후의 시각으로 잰다(pandad 송신 스레드와 같다). 틱 시작 시각이면 그 뒤에 들어온

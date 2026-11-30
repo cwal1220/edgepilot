@@ -4,6 +4,7 @@
 import {createBevView} from "./bev_view.js";
 import {createDrivingModelCard} from "./driving_model_card.js";
 import {LANGUAGES, lang, setLanguage, t} from "./i18n.js";
+import {createLaneChangeCard} from "./lane_change_card.js";
 import {createLateralNnCard} from "./lateral_nn_card.js";
 import {createPandaCard} from "./panda_card.js";
 import {loadParams, params} from "./param_state.js";
@@ -14,7 +15,7 @@ import {createVehicleView} from "./vehicle_view.js";
 
 const STATUS_INTERVAL_MS = 2000;
 // 파라미터 탭에 붙는 카드
-const PARAM_EXTRAS = {steering: () => [createDrivingModelCard(), createLateralNnCard()],
+const PARAM_EXTRAS = {steering: () => [createLaneChangeCard(), createDrivingModelCard(), createLateralNnCard()],
                       recording: () => [createRecordingsCard()],
                       display: () => [createPandaCard()]};
 

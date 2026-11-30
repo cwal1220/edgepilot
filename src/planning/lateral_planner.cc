@@ -343,9 +343,6 @@ struct LateralPlanner::Impl {
     void update_params(const SteeringParams &steering) {
         lane_path_weight = steering.lane_path_weight;
         DesireHelperParams desire_params;
-        // desire_helper의 torque_applied는 carstate.steeringPressed에서 나오므로
-        // 컨트롤러와 같은 임계값을 써야 한다.
-        desire_params.steering_pressed_threshold = steering.steering_pressed_threshold;
         desire_params.lane_change_min_speed_mps = steering.lane_change_min_speed_kph / 3.6;
         desire_helper.update_params(desire_params);
         laneless_mode = steering.laneless_mode;
@@ -356,7 +353,7 @@ struct LateralPlanner::Impl {
         const bool lat_active = in.lat_active, steering_pressed = in.steering_pressed;
         LateralTarget target;
         lane_planner.parse(model, v_ego, measured_curvature);
-        update_desire(model, vehicle, v_ego, lat_active, steering_pressed);
+        update_desire(model, vehicle, v_ego, lat_active, steering_pressed, in.lane_change_request);
         std::array<std::array<double, 3>, kTrajectorySize> path{};
         std::array<double, kTrajectorySize> path_t{};
         for (int i = 0; i < kTrajectorySize; ++i) {
@@ -407,14 +404,14 @@ struct LateralPlanner::Impl {
 
     // 모델 프레임의 차선 변경 확률·차선·경계로 desire를 갱신하고, 변경 중이면 가까운 차선선을 뺀다.
     void update_desire(const ModelState &model, const VehicleCanState &vehicle, float v_ego, bool lat_active,
-                       bool steering_pressed) {
+                       bool steering_pressed, int lane_change_request) {
         DesireModelInput desire_inputs;
         desire_inputs.lane_change_prob = model.desire_state[3] + model.desire_state[4];
         for (size_t i = 0; i < desire_inputs.lane_probabilities.size(); ++i)
             desire_inputs.lane_probabilities[i] = model.lane_probabilities[i];
         for (size_t i = 0; i < desire_inputs.road_edge_stds.size(); ++i)
             desire_inputs.road_edge_stds[i] = model.road_edge_stds[i];
-        desire_helper.update(vehicle, v_ego, lat_active, steering_pressed, desire_inputs);
+        desire_helper.update(vehicle, v_ego, lat_active, steering_pressed, desire_inputs, lane_change_request);
         if (desire_helper.changing_lanes()) lane_planner.fade_for_lane_change(desire_helper.lane_change_lane_prob());
         // 회전 중에는 차선선을 빼 Lane 모드에서도 회전 desire를 받은 모델 경로를 따른다(교차로는 원래 차선이 흐리다)
         if (desire_helper.turning()) lane_planner.drop_for_turn();

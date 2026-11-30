@@ -1,5 +1,5 @@
-// 알림음 합성: 모든 알림이 0에서 시작해 0으로 끝나고(딸깍 소리 없음), 봉우리가 같고, 길이가
-// 알림답게 짧으며, 서로 다른 소리인지 본다.
+// 알림음 합성: 모든 알림이 0에서 시작해 0으로 끝나고(딸깍 소리 없음), 봉우리가 같고(자주 울리는 차선 변경
+// 시작음만 더 작다), 길이가 알림답게 짧으며, 서로 다른 소리인지 본다.
 #include "hud/alert_tones.h"
 
 #include <gtest/gtest.h>
@@ -28,7 +28,8 @@ TEST(AlertTones, ShortCleanAndDistinct) {
         EXPECT_EQ(pcm.back(), 0) << alert_sound_name(id);
         int peak = 0;
         for (int16_t s : pcm) peak = std::max(peak, std::abs(static_cast<int>(s)));
-        EXPECT_NEAR(peak, kAlertTonePeak * 32767, 2) << alert_sound_name(id);
+        const double level = id == AlertSoundId::LaneChange ? kLaneChangeToneLevel : 1.0;
+        EXPECT_NEAR(peak, kAlertTonePeak * level * 32767, 2) << alert_sound_name(id);
         tones.push_back(pcm);
     }
     for (size_t a = 0; a < tones.size(); ++a)

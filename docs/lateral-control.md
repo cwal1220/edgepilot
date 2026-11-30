@@ -201,6 +201,26 @@ came before it:
   of 2026-10-15 the torque was steady only because the mistaken lane-change
   desire happened to bend the path into the turn.
 
+The push that starts a lane change is read against 150 (1.17 Nm at the
+column, upstream's Hyundai `STEER_THRESHOLD`), apart from the driver-steering
+threshold, which is 200 on this car. With 200 the driver torque was 235 at
+the tick that started the lane change and peaked at 289 (medians of 490 lane
+changes on 48 drives, 25.3 h), and pushes after a one-touch blinker at 45 to
+68 km/h started nothing. The same drives replayed with a lower push
+threshold on 2026-12-01; all 490 lane changes start at every value:
+
+| Push threshold | Missed pushes that start | Starts over 0.5 s sooner | More starts before a junction turn | Starts with resting hands |
+| ---: | ---: | ---: | ---: | ---: |
+| 150 | 5 | 29 | 3 | 0 |
+| 100 | 6 | 51 | 4 | 0 |
+| 80 | 7 | 59 | 5 | 1 |
+| 60 | 7 | 69 | 7 | 2 |
+
+With 200, 24 lane changes already started just before a junction turn, which
+the 45° rule ends. Lowering the shared threshold to 150 instead would have
+raised the driver-steering decisions outside lane changes, which stop the
+integrator, from 104 to 187 an hour.
+
 ### Interrupted inputs
 
 While engaged, a lost Panda permission or plan pauses steering at once. In

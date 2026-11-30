@@ -130,6 +130,7 @@ Panda's health confirm that configuration
 | --- | --- | --- |
 | `EDGEPILOT_ENABLE_WEB_CONSOLE=0\|1` | the value of `EDGEPILOT_ENABLE_CONTROL` | Starts the web console (FastAPI, `web_console/`) with the manager. |
 | `EDGEPILOT_CALIBRATION_RESET_PATH` | `/dev/shm/edgepilot_calibration_reset` | The request file behind the web console's calibration reset. `modeld` checks it every second; when it exists, `modeld` deletes it and restarts calibration from the beginning. Both sides read the same variable. |
+| `EDGEPILOT_LANE_CHANGE_REQUEST_PATH` | `/dev/shm/edgepilot_lane_change_request` | The command file behind the web console's lane-change card. `controlsd` reads and removes it every 0.1 s, and once at start so that a command left while it was down is not carried out. Both sides read the same variable. |
 
 `overlayd` turns the backlight on at start (`pwmchip0/pwm3`, level from
 `maix_backlight_value` in `/boot/configs` and `disp_max_backlight` in
@@ -466,6 +467,8 @@ shows in its language. Each live state carries `available` (there is one),
 | `GET /api/learners/trend` | the learned values over the last 10 minutes |
 | `POST /api/calibration/reset` | reset the camera calibration (disengaged only) |
 | `POST /api/calibration/source` | choose the calibration source, `{"use_flow": ...}` (disengaged only) |
+| `GET /api/lane_change` | the lane change in progress (waiting or changing, and its side), the speed and why a command would be refused |
+| `POST /api/lane_change` | start a lane change without the blinker, `{"side": "left"\|"right"}` (only while steering, above the lane-change minimum speed and not during a lane change) |
 | `GET /api/driving_model` | the driving models in `models/` (size, sha256), the choice, the one the manager gave `modeld`, and why a change would be refused |
 | `POST /api/driving_model` | choose a driving model, `{"model": ...}` (disengaged only); the manager restarts `modeld` alone |
 | `GET /api/lateral_nn` | the learned torque models, the choice, the default and what `controlsd` loaded |

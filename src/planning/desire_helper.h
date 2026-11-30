@@ -12,7 +12,6 @@
 struct VehicleCanState;
 
 struct DesireHelperParams {
-    int steering_pressed_threshold = 150;  // 컨트롤러와 같은 운전자 토크 임계값(변경 시작 넛지)
     double lane_change_min_speed_mps = 30.0 / 3.6;
 };
 
@@ -28,8 +27,10 @@ public:
     void update_params(const DesireHelperParams &params) { params_ = params; }
     // lat_active: 지금 조향하는가(상류 carControl.latActive). steering_pressed: 컨트롤러가 거른 운전자 조향
     // (상류 CS.steeringPressed)으로, 변경을 취소할 때 쓴다. 변경 시작 넛지는 이 틱의 운전자 토크로 본다.
+    // requested_direction: 웹 콘솔의 차선 변경 명령(-1 왼쪽, 1 오른쪽, 0 없음). 깜빡이와 넛지를 대신하며, 이 프레임에
+    // 받을 수 없으면 버린다.
     void update(const VehicleCanState &vehicle, float v_ego, bool lat_active, bool steering_pressed,
-                const DesireModelInput &model);
+                const DesireModelInput &model, int requested_direction = 0);
 
     Desire desire() const { return desire_; }
     LaneChangeState lane_change_state() const { return lane_change_state_; }

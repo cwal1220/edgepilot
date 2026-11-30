@@ -18,6 +18,10 @@ constexpr float kTurnAngleDeg = 45.0f;
 // 주행에서 잘못 시작한 회전은 시작 직전 1초에 0.8~1.3 m/s²를 줄였고, 55 km/h 밑의 차선 변경은 0.4 m/s² 이하였다.
 constexpr double kTurnApproachSpeedMps = 55.0 / 3.6;
 constexpr double kTurnApproachDecelMps2 = 0.75;
+// 깜빡이 쪽으로 이 토크(MDPS 원시값, 1.17 Nm)를 넘게 밀면 차선 변경을 시작한다. 상류 현대의 STEER_THRESHOLD와 같고,
+// 컨트롤러의 운전자 조향 기준(steering_pressed_threshold, 차는 200)과 따로 둔다: 200에서는 원터치 깜빡이를 켜고 민
+// 시도를 놓쳤고, 80부터는 손만 얹어도 시작했다(docs/lateral-control.md의 Lane changes and turns).
+constexpr int kNudgeTorque = 150;
 // 변경 중 운전자가 반대쪽으로 이만큼 이어서 밀면 취소한다(carrotpilot desire_helper와 같은 취소)
 constexpr int kAgainstFrames = 4;  // 0.2초
 // 회전 desire: 깜빡이 쪽으로 kTurnAngleDeg 넘게 돌리면 주고, 핸들이 이 각도 아래로 돌아오면(회전을 마치면) 거둔다.
@@ -81,7 +85,7 @@ int road_edge_side(const DesireModelInput &model) {
 }  // namespace
 
 void DesireHelper::update(const VehicleCanState &vehicle, float v_ego, bool lat_active, bool steering_pressed,
-                          const DesireModelInput &model) {
+                          const DesireModelInput &model, int requested_direction) {
     const bool one_blinker = vehicle.left_blinker != vehicle.right_blinker;
     const bool below_speed = v_ego < params_.lane_change_min_speed_mps;
     const int blinker_direction = vehicle.left_blinker ? -1 : 1;
@@ -106,6 +110,20 @@ void DesireHelper::update(const VehicleCanState &vehicle, float v_ego, bool lat_
         direction_ = 0;
     } else {
         step_lane_change(vehicle, v_ego, steering_pressed, model, one_blinker, blinker_direction, below_speed, decel);
+    }
+    // 웹 콘솔의 차선 변경 명령: 깜빡이와 넛지 없이 그쪽으로 시작한다(같은 쪽 깜빡이로 기다리던 중이면 넛지를
+    // 대신한다). 조향 중이고 최소 속도 위이며 변경·회전 중이 아니고, 그쪽이 도로 경계가 아니고, 반대쪽 깜빡이나 이미
+    // 쓴 깜빡이가 켜져 있지 않을 때만 받는다. 받지 못한 명령은 버려서 조건이 풀린 뒤에 혼자 시작하지 않는다. 시작한
+    // 뒤는 넛지로 시작한 변경과 같다(모델이 끝내거나 10초, 반대로 밀면 취소).
+    const bool waiting_same_side =
+        lane_change_state_ == LaneChangeState::PreLaneChange && direction_ == requested_direction;
+    if (requested_direction != 0 && lat_active && !below_speed && !blinker_used && turn_direction_ == 0 &&
+        (lane_change_state_ == LaneChangeState::Off || waiting_same_side) &&
+        !(one_blinker && blinker_direction != requested_direction) && road_edge_side(model) != requested_direction) {
+        lane_change_state_ = LaneChangeState::Starting;
+        direction_ = requested_direction;
+        lane_change_lane_prob_ = 1.0;
+        change_activation_ = blinker_activation_;
     }
     if (lane_change_state_ != LaneChangeState::Starting) against_frames_ = 0;
 
@@ -132,7 +150,7 @@ void DesireHelper::step_lane_change(const VehicleCanState &vehicle, float v_ego,
         (vehicle.driver_torque > 0 && direction_ == 1) || (vehicle.driver_torque < 0 && direction_ == -1);
     // 시작 넛지는 이 틱의 토크로 본다. 상류의 거른 steeringPressed(6틱 연속)를 쓰면 짧게 툭 친 넛지(30~40 ms)가
     // 시작하지 않았다(녹화 재생 130번 중 4번). 취소는 거른 값으로 본다.
-    const bool torque_applied = std::abs(vehicle.driver_torque) > params_.steering_pressed_threshold && toward;
+    const bool torque_applied = std::abs(vehicle.driver_torque) > kNudgeTorque && toward;
     // 상류의 사각지대(LCA11) 막음은 없다: K7은 Panda 버스에 LCA11을 내지 않는다
     const bool slowing_for_turn = v_ego < kTurnApproachSpeedMps && decel > kTurnApproachDecelMps2;
     if (lane_change_state_ == LaneChangeState::Off && one_blinker && !previous_one_blinker_ && !below_speed) {

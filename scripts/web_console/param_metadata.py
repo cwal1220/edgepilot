@@ -156,6 +156,7 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
         "brightness_percent": number("backlight", "%", 1, 1, 100, control="slider",
                                      unused=(when("enabled", False, "backlight_off"),)),
         "alert_volume_percent": number("sound", "%", 1, 0, 100, control="slider"),
+        "lane_change_sound": toggle("sound"),
         "camera_offset_m": number("camera_mount", "m", 0.01, -0.35, 0.35),
         "camera_height_m": number("camera_mount", "m", 0.01, 0.8, 2.0),
         "calibration_use_flow": toggle("camera_mount", tab="vehicle", card="calibration"),

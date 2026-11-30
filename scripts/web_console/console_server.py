@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Literal
 
 # 이 모듈은 서버를 띄울 때(__main__)만 import된다. tests/check_web_console.py는 나머지 모듈만 stdlib으로 쓴다.
 # 요청 모델은 이 모듈 전역에 있어야 한다: `from __future__ import annotations` 때문에 FastAPI가 라우트의 문자열
@@ -41,6 +41,7 @@ from .backlight import DisplayBacklight
 from .bev_stream import BEV_MAX_HZ, bev_frames, bev_layout
 from .calibration_control import CalibrationControl
 from .driving_models import DrivingModels
+from .lane_change import LaneChangeControl
 from .lateral_nn_models import LateralNnModels
 from .learner_monitor import LearnerMonitor, LocalizationReader
 from .panda_update import PandaUpdate
@@ -75,6 +76,10 @@ class RecordingDeleteRequest(BaseModel):
     names: List[str]
 
 
+class LaneChangeRequest(BaseModel):
+    side: Literal["left", "right"]
+
+
 # stopping: 서버가 끝나는 중인지(스트림이 그만 보낸다)
 def create_app(stopping: Callable[[], bool]) -> FastAPI:
     backlight = DisplayBacklight()
@@ -84,6 +89,7 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
     learners.start()
     localization = LocalizationReader()
     calibration = CalibrationControl(store)
+    lane_change = LaneChangeControl(store)
     panda = PandaUpdate()
     assets = StaticAssets()
     lateral_nn = LateralNnModels()
@@ -182,6 +188,14 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
     def set_lateral_nn(request: LateralNnRequest) -> Dict[str, Any]:
         lateral_nn.select(request.model)
         return lateral_nn_status()
+
+    @application.get("/api/lane_change")
+    def get_lane_change() -> Dict[str, Any]:
+        return lane_change.status()
+
+    @application.post("/api/lane_change")
+    def request_lane_change(request: LaneChangeRequest) -> Dict[str, Any]:
+        return lane_change.request(request.side)
 
     @application.get("/api/panda")
     def get_panda() -> Dict[str, Any]:

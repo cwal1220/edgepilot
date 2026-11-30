@@ -73,6 +73,9 @@ public:
     // 새 모델 상태. 이번 틱 차량 상태와 직전 틱 결과(vEgo·실제 곡률·active)로 플래너를 돌린다.
     void on_model(const ModelState &model);
     void on_panda(const PandaState &panda_state) { panda_state_ = panda_state; }
+    // 웹 콘솔의 차선 변경 명령(-1 왼쪽, 1 오른쪽). 다음 모델 프레임의 플래너에 한 번 준다. 모델이 멈춰 있었다면
+    // 조향도 쉬고 있어(직전 틱의 lat_active) 돌아온 첫 프레임에서 버려진다.
+    void request_lane_change(int direction) { lane_change_request_ = direction; }
     // lagd 지연과 paramsd·torqued의 locationd 입력. 나이는 상태를 읽은 직후의 시각(read_ns)으로 잰다.
     void on_localization(const LocalizationRead &localization, double now_s);
 
@@ -131,6 +134,7 @@ private:
     LocalizationState localization_{};
     bool localization_seen_ = false;
     bool model_updated_ = false;
+    int lane_change_request_ = 0;
     int control_frame_ = 0;
     uint32_t last_logged_alert_event_id_ = 0;
     uint64_t logged_nonfinite_ticks_ = 0;  // 로그에 남긴 토크 0(유한하지 않은 입력) 틱 수
