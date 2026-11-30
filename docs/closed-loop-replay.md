@@ -77,6 +77,15 @@ the car about 4.5 cm outward but left the RMS as it was (the replay then put
 right curves only 2.9 cm inside), so the MPC kept its value until the inside
 offset grew. Upstream's 0 is worse (9.2 cm inside).
 
+Since 2026-11-30 the MPC caps that radius at 1.5 m
+(`lane_mpc_rotation_radius_m`), which holds below about 60 km/h; the replay's
+own pose correction keeps the uncapped lever. The lever formula was fitted to
+four points from 51 to 88 km/h, so below that it is an extrapolation. On 45
+drives from 2026-10-18 to 11-29 the uncapped radius held the car 2.4 cm
+outside in 45–60 km/h curves (tracking ratio 1.01) and 6.8 cm outside on the
+way out. The cap gives 1.4 and 5.7 cm, a lower lane-centre RMS on 40 of the
+45 drives, and no change above 60 km/h.
+
 `k_path` is the path the car travels: the steering angle's curvature delayed
 by the angle-to-path lag (`--path-lag`, 0.11 s). The recorded side goes
 through the same delay, so a simulation that matches the recording does not

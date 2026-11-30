@@ -475,7 +475,8 @@ struct LateralPlanner::Impl {
         // 곡선에서 모델 차선 기준 7~8 cm). 폐루프 재생(Lane 모드 주행 7개, 60 km/h 넘는 자유 주행 97분)에서 안쪽 치우침이
         // 7.4 → 2.7 cm(유지 5.0 → 1.4, 탈출 4.3 → 0.1), 차로 중앙 RMS 8.2 → 7.7 cm, p95 15.8 → 14.2 cm였고 주행 일곱
         // 모두 줄었다. 30~60 km/h는 안쪽 6.5 → 2.0 cm, RMS 그대로였고 0.5~3 Hz 횡가속도 그대로였다. 상류(0)는 9.2 cm였다.
-        const double rotation_radius = camera_lever_m(v_ego);
+        // 60 km/h 아래에서는 레버를 1.5 m에서 묶는다(car_specs lane_mpc_rotation_radius_m).
+        const double rotation_radius = lane_mpc_rotation_radius_m(v_ego);
         // lane 모드도 laneless와 같은 스케줄. heading은 차선 경로에서 나오므로
         // 고속에서 heading 고정 1.0이면 횡 offset에 대한 DC 강성이 0이 되어
         // 커브에서 바깥쪽 0.3~0.5m 평형이 생긴다(2026-08-25 실측: 요구곡률

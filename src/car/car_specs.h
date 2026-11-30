@@ -22,6 +22,18 @@ inline double camera_lever_m(double speed_mps) {
     return std::max(0.0, kCameraLeverM - kCameraLeverPerV2 * speed_mps * speed_mps);
 }
 
+// 차선 MPC의 회전 반경(m): 카메라 레버를 이 값에서 묶는다(60 km/h 아래에서만 달라진다). 레버 식은 51~88 km/h의 네 점에
+// 맞춘 것이라 그 아래는 잰 값이 없다. 식 그대로면 폐루프 재생(2026-10-18~11-29 주행 45개, Lane 모드)에서 45~60 km/h
+// 곡선을 도는 동안 차가 2.4 cm 바깥에 섰고(추종 비율 1.01), 1.5 m로 묶으면 1.4 cm다. 곡선 탈출의 바깥 치우침도
+// 6.8 → 5.7 cm(30~45 km/h는 8.4 → 5.4 cm)로 줄고, 30 km/h 넘는 구간의 차로 중앙 RMS는 45개 중 40개에서 줄었다(평균
+// 0.08 cm). 60 km/h 위와 직선의 0.5~3 Hz 횡가속은 그대로다. 도로(레버를 넣은 뒤의 Lane 주행 셋, 순정 카메라 차선)도
+// 30~60 km/h 유지 구간이 3.1 cm 바깥이었다.
+constexpr double kLaneMpcRotationRadiusMaxM = 1.5;
+
+inline double lane_mpc_rotation_radius_m(double speed_mps) {
+    return std::min(kLaneMpcRotationRadiusMaxM, camera_lever_m(speed_mps));
+}
+
 // VehicleDynamicsParams: 시빅(1326 kg + 짐 136 kg). 강성과 관성은 이 질량으로 나눈 값으로 쓴다. 강성이 질량에
 // 비례해 차량 모델에서 질량이 약분되므로 상류처럼 단위 질량으로 계산한다.
 constexpr double kCivicMass = 1462.0;
