@@ -5,8 +5,6 @@
 #include "common/ipc_messages.h"  // CalibrationStatus
 #include "common/model_output.h"  // PoseObservation(모델 pose 출력)
 
-#include <cstdint>
-
 class OnlineCalibrator {
 public:
     struct Snapshot {
@@ -14,15 +12,12 @@ public:
         float spread[3] = {0.0f, 0.0f, 0.0f};
         float height_m = 1.22f;  // 도로면에서 카메라까지(upstream extrinsicsCalibration.height)
         int valid_blocks = 0;
-        int block_sample_count = 0;
         CalibrationStatus status = CalibrationStatus::Uncalibrated;
-        uint64_t accepted_samples = 0;
-        uint64_t rejected_samples = 0;
     };
 
     struct Output {
         Snapshot snapshot;
-        bool accepted = false;
+        bool accepted = false;  // 이 표본을 블록에 넣었다(직진·속도·확실함 조건을 지났다)
         bool block_completed = false;
     };
 

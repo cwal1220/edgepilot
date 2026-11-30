@@ -162,9 +162,11 @@ atomically: to a temporary file, synced, then renamed over the old one.
 | --- | --- | --- | --- |
 | `steering.json` | web console: Steering and Vehicle tabs | `controlsd`; `locationd` reads `steer_actuator_delay` once at start | within 1 s: `controlsd` checks both files every second |
 | `adaptive_cruise.json` | web console: Vision cruise tab | `controlsd` | as `steering.json` |
-| `recording.json` | web console: Recording tab | `recordd` | `enabled` within 250 ms; `bitrate_bps` when `recordd` next starts |
+| `recording.json` | web console: Recording tab; `overlayd` on a long press of the HUD's status pill | `recordd` | `enabled` within 250 ms; `bitrate_bps` when `recordd` next starts |
 | `display.json` | web console: Device settings tab; `calibration_use_flow` from the Vehicle tab's calibration card | `overlayd` (backlight, alert volume), `modeld` (camera mount, calibration source) | within 1 s |
 | `lateral_nn.json` | web console: Steering tab's learned torque model card | `controlsd`, `recordd` | `controlsd` checks it every second and loads the new model in the background ([Lateral NN](lateral-nn.md#models-choice-and-switch)) |
+| `driving_model.json` | web console: Steering tab's driving model card | `manager.py`, `recordd` | within 1 s: the manager restarts `modeld` with the chosen model, and `recordd` so that the next route records it ([Start the runtime](runtime.md#start-the-runtime)) |
+| `driving_model_running.json` | `manager.py` | `recordd` | the model `modeld` was given, its sha256 and why; every route gets a copy |
 | `calibration.json` | `modeld` | `modeld`, at start | the runtime's own state, see below |
 
 `controlsd` reads its two files together. If either is rejected, it keeps the
@@ -281,8 +283,8 @@ press. A value is written as soon as it is changed.
 
 | Tab | Address | Holds |
 | --- | --- | --- |
-| Steering | `#steering` | the controller tuning, the learned torque model card, the path mode (Laneless) and the lane-change minimum speed; searching it for a moved value links to Vehicle |
-| Vehicle | `#vehicle` | the steering values that belong to the car rather than to the controller, the learners' trend, the camera calibration and the fixed specs |
+| Steering | `#steering` | the controller tuning, the driving model card, the learned torque model card, the path mode (Laneless) and the lane-change minimum speed; searching it for a moved value links to Vehicle |
+| Vehicle | `#vehicle` | the steering values that belong to the car rather than to the controller, the learners' trend and the camera calibration |
 | Vision cruise | `#adaptive_cruise` | `adaptive_cruise.json` |
 | Recording | `#recording` | `recording.json`, and the recording files card: the routes on the SD card with their length and size, the free space, and deleting the selected routes |
 | Device settings | `#display` | backlight, sound and camera mount from `display.json`, and the Panda firmware card |
@@ -464,6 +466,8 @@ shows in its language. Each live state carries `available` (there is one),
 | `GET /api/learners/trend` | the learned values over the last 10 minutes |
 | `POST /api/calibration/reset` | reset the camera calibration (disengaged only) |
 | `POST /api/calibration/source` | choose the calibration source, `{"use_flow": ...}` (disengaged only) |
+| `GET /api/driving_model` | the driving models in `models/` (size, sha256), the choice, the one the manager gave `modeld`, and why a change would be refused |
+| `POST /api/driving_model` | choose a driving model, `{"model": ...}` (disengaged only); the manager restarts `modeld` alone |
 | `GET /api/lateral_nn` | the learned torque models, the choice, the default and what `controlsd` loaded |
 | `POST /api/lateral_nn` | choose a learned torque model, `{"model": ...}`; `controlsd` switches without a restart |
 | `GET /api/panda` | the Panda firmware and the installed image |

@@ -114,7 +114,7 @@ private:
 };
 
 // 카메라 장착(기기 설정 camera_offset_m·camera_height_m). 바뀐 오프셋과 높이는 초당 kRateMps로 옮긴다: 모델은 t−4·t
-// 두 프레임과 4.8초 특징 이력을 보므로 한 번에 바꾸면 차가 옆으로 순간 이동한 것처럼 보여 pose·보정·locationd·경로가
+// 두 프레임과 6.4초 특징 이력을 보므로 한 번에 바꾸면 차가 옆으로 순간 이동한 것처럼 보여 pose·보정·locationd·경로가
 // 튄다(보정 워프도 같은 이유로 천천히 옮긴다, model/calibration_source). 높이도 오프셋이 있으면 워프의 옆 이동을
 // 바꾸므로 같이 옮긴다(예전에는 높이만 한 번에 바꿨다). 시작할 때는 첫 프레임부터 그대로 쓴다.
 class CameraMount {

@@ -31,7 +31,7 @@ SupercomboModel::SupercomboModel(const char *model_file, const AppConfig &config
       profile_(config.profile),
       input_transform_(config, ModelFrame::MedModel),
       big_input_transform_(config, ModelFrame::SmallBigModel),
-      gdc_(static_cast<int>(config.nv12_width), static_cast<int>(config.nv12_height)) {
+      gdc_(static_cast<int>(kDefaultAiWidth), static_cast<int>(kDefaultAiHeight)) {
     // master 코어 계약을 강제한다. 다른 axmodel은 조용히 오해석되지 않도록
     // 이름·모양·자료형이 하나라도 다르면 거부한다.
     const struct {
@@ -58,8 +58,9 @@ SupercomboModel::SupercomboModel(const char *model_file, const AppConfig &config
             throw std::runtime_error(std::string("axmodel input ") + kInputNames[i] + " is " + shape_string(t.shape) +
                                      ", not the master contract");
     }
-    // 출력은 헤드를 나눈 출력들이다. 이름으로 찾아 제자리에 모은다. 쓰지 않는 헤드(Smoked
-    // Cheddar의 out_action: 상류는 여기서 곡률을 내지만 edgepilot은 plan으로 조향한다)는 이름만 남기고 둔다.
+    // 출력은 헤드를 나눈 출력들이다. 읽는 헤드(kParts)만 이름으로 찾아 제자리에 모은다. 읽지 않는 헤드(plan
+    // 표준편차 등과 Smoked Cheddar의 out_action: 상류는 여기서 곡률을 내지만 edgepilot은 plan으로 조향한다)는
+    // 이름만 로그에 남기고 둔다.
     using model_output_assembly::kParts;
     for (int p = 0; p < model_output_assembly::kPartCount; ++p) {
         const auto &part = kParts[p];
@@ -130,7 +131,7 @@ bool SupercomboModel::infer(uint64_t warp_start_ns, uint64_t warp_end_ns, std::v
     }
     const uint64_t npu_end_ns = profile_stamp();
 
-    raw_output.resize(kModelOutputFloats);  // 끝의 패딩 두 칸은 처음 늘릴 때의 0 그대로다
+    raw_output.resize(kModelOutputFloats);  // 읽지 않는 헤드의 자리와 끝의 패딩 두 칸은 처음 늘릴 때의 0 그대로다
     for (int i = 0; i < model_output_assembly::kPartCount; ++i)
         model_output_assembly::place(model_output_assembly::kParts[i], session_.output<float>(output_parts_[i]),
                                      raw_output.data());

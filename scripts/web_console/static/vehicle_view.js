@@ -1,7 +1,7 @@
 // 차량 특성 탭: 차의 성질인 조향 값들(steering.json의 tab="vehicle" 항목). 학습기(paramsd·torqued·lagd)마다 한 묶음이고,
 // 묶음 머리에서 제어에 학습값을 쓸지(자동 학습) 수동값을 쓸지(수동) 고른다. 값마다 카드 하나에 지금 제어에 쓰는 값과
-// 그 출처, 학습값, 수동값(바로 고친다)과 자동 학습 중 그 쓰임을 함께 둔다. 그 아래 학습 입력, 최근 10분 추이, 카메라
-// 보정, 고정 제원(VEHICLE_TAB 섹션 순서에 추이와 보정을 끼운다). 1초마다 /api/learners를 읽는다.
+// 그 출처, 학습값, 수동값(바로 고친다)과 자동 학습 중 그 쓰임을 함께 둔다. 그 아래 최근 10분 추이와 카메라 보정이
+// 온다. 1초마다 /api/learners를 읽는다.
 import {codeText, locale, t} from "./i18n.js";
 import {
   clampToMeta, defaultOf, metaFor, onParamsChanged, params, sectionName, updateRuntime, valueOf,
@@ -499,7 +499,7 @@ export function createVehicleView() {
     const meta = metaFor("steering", key);
     return meta.tab === "vehicle" && meta.section === name;
   });
-  const groups = tab.sections.filter(id => tab.learners[id]).map(id => {
+  const groups = tab.sections.map(id => {
     const spec = tab.learners[id];
     return learnerGroup(id, spec, keysOf(id).filter(key => key !== spec.switch));
   });

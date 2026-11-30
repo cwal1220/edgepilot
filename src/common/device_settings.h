@@ -14,6 +14,8 @@
 #include <string>
 #include <utility>
 
+// 여기 기본값은 파일에 키가 없을 때의 값이라 중립값이다(오프셋 0, 포즈 보정, 밝기·음량은 시작할 때 그대로). 저장소의
+// params/display.json은 이 차의 설정이라 다르다(오프셋 0.05 m, 광류 보정, 음량 40).
 struct DeviceSettings {
     // LCD 백라이트. overlayd만 PWM에 쓴다(웹 콘솔은 파일만 쓴다). 밝기가 없으면 NAN(시작할 때 켠 밝기 유지).
     bool display_enabled = true;

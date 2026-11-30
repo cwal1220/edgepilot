@@ -65,8 +65,6 @@ void rot_from_euler_ref(const double rpy[3], double *rot) {
 
 TEST(ModelInputTransform, AppConfigEnvFeedback) {
     AppConfig fallback = AppConfig::from_env_defaults();
-    EXPECT_EQ(fallback.nv12_width, kDefaultAiWidth) << "ISP 출력 폭 기본값은 오버스캔 폭";
-    EXPECT_EQ(fallback.nv12_height, kDefaultAiHeight) << "ISP 출력 높이 기본값은 오버스캔 높이";
     EXPECT_NEAR(fallback.input_warp_fx, kCameraFx * 1280.0f / 1920.0f, 1e-3) << "ISP 출력 크기로 카메라 fx를 맞춘다";
     EXPECT_NEAR(fallback.input_warp_fy, kCameraFy * 720.0f / 1080.0f, 1e-3) << "ISP 출력 크기로 카메라 fy를 맞춘다";
     EXPECT_NEAR(fallback.input_warp_cx, kCameraCx * 1280.0f / 1920.0f, 1e-3) << "ISP 출력 크기로 카메라 cx를 맞춘다";

@@ -75,8 +75,12 @@ big_input_imgs      [1, 12, 128, 256]  uint8   wide tower, frames t-4 and t
 desire              [1, 33, 8]         float   5 Hz max-pooled desire history (132 ticks)
 features_buffer     [1, 32, 512]       float   5 Hz hidden-state history (128 ticks)
 traffic_convention  [1, 2]             float
--> 15 outputs (out_meta ... out_desire_state), reassembled into the
-   [2576] layout by src/model/model_output_assembly.h; out_action is ignored
+-> 12 outputs read by name (out_meta, out_pose, out_road_transform, out_lanes,
+   out_lane_prob, out_road_edges, out_lead, out_lead_prob, out_hidden,
+   out_plan_motion, out_plan_orient, out_desire_state), placed into the
+   [2576] layout by src/model/model_output_assembly.h; a build's other
+   outputs (out_desire_pred, out_wide_from_device, out_plan_std, out_action)
+   are not read
 ```
 
 This is the Smoked Cheddar graph (openpilot e170f08, 2026-11-24). The heads

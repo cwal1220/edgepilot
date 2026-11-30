@@ -227,24 +227,25 @@ big_input_imgs      [1, 12, 128, 256]  uint8   wide tower, same layout
 desire              [1, 33, 8]         float   132-tick 20 Hz pulse history, max-pooled by 4
 features_buffer     [1, 32, 512]       float   hidden states from slots 0, 4, ..., 124 of 128 ticks
 traffic_convention  [1, 2]             float   constant (right-hand traffic)
--> 15 outputs                          float   out_meta ... out_desire_state,
-                                               reassembled into 2576 floats
-   (+ out_action)                      float   ignored (see below)
+-> 12 outputs                          float   out_meta ... out_desire_state,
+                                               placed into 2576 floats
+   (+ 4 more)                          float   not read (see below)
 ```
 
 The heads are separate outputs, with the plan split into motion, orientation,
 and std parts, so each gets its own quantisation range;
-`src/model/model_output_assembly.h` puts them back into the 2576-float layout
-below. (The earlier single `[1, 2576]` output shared one
+`src/model/model_output_assembly.h` puts the twelve the runtime reads back into
+the 2576-float layout below. (The earlier single `[1, 2576]` output shared one
 quantisation scale across every head and made the steering wobble; it is no
 longer accepted.)
 
 At load `modeld` checks each input's name, element count, dtype and buffer
-size, and each output's element count and dtype by name. It refuses any other
-model, so a mismatched axmodel fails loudly instead of being misparsed. An
-output it does not need, such as Smoked Cheddar's `out_action` (the lateral
-and longitudinal action upstream now steers with; edgepilot steers from the
-plan), is logged as unused and left alone.
+size, and the element count and dtype of each output it reads, by name. It
+refuses any other model, so a mismatched axmodel fails loudly instead of
+being misparsed. An output it does not read is logged as unused and neither
+required nor copied: the desire prediction, `out_wide_from_device`, the
+plan's stds, and Smoked Cheddar's `out_action` (the lateral and longitudinal
+action upstream now steers with; edgepilot steers from the plan).
 
 ## Model output
 
@@ -271,9 +272,9 @@ flowchart TB
 | Block | Offset | Floats | Contents |
 | --- | ---: | ---: | --- |
 | meta | 0 | 55 | gas and brake press probabilities 0, 2, …, 10 s ahead (the departure alert reads gas at 2 s); the rest unused |
-| desire prediction | 55 | 32 | unused by this runtime |
+| desire prediction | 55 | 32 | not read; left at 0 |
 | pose | 87 | 12 | translation, rotation, log stds |
-| wide_from_device_euler | 99 | 6 | unused by this runtime |
+| wide_from_device_euler | 99 | 6 | not read; left at 0 |
 | road_transform | 105 | 12 | 6 values (the first 3 are the camera position over the road), mean then log std; online calibration reads the camera height |
 | lane lines | 117 | 528 | 4 lines x 33 points x (y, z), mean then log std |
 | lane probabilities | 645 | 8 | 2 logits per line, the second is existence |
@@ -281,7 +282,7 @@ flowchart TB
 | leads | 917 | 144 | 3 time offsets (0/2/4 s) x 6 steps x (x, y, v, a), mean then log std |
 | lead probabilities | 1061 | 3 | one per time offset |
 | hidden state | 1064 | 512 | fed back through `features_buffer` |
-| plan | 1576 | 990 | 33 points x 15 values, mean then log std |
+| plan | 1576 | 990 | 33 points x 15 values, mean then log std (the std half is not read and left at 0) |
 | desire state | 2566 | 8 | desire softmax |
 
 Unlike v0.9.4, the plan is a single hypothesis and each lead time offset has

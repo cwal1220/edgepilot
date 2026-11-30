@@ -26,7 +26,7 @@ constexpr float kTurnEndAngleDeg = 15.0f;
 // 이보다 오래 돌면 거둔다(깜빡이를 켠 채 둥근 길을 계속 도는 경우). 거둔 회전은 핸들이 돌아오거나 깜빡이를 끌
 // 때까지 다시 주지 않는다: 예전에는 다음 틱에 곧바로 다시 회전이 되어 상한이 한 틱 끊김에 그쳤다.
 constexpr double kTurnMaxS = 15.0;
-// 모델 desire는 바뀐 틱의 펄스가 5초 이력에 남는다. 회전이 길면 2.5초마다 한 틱 내렸다가 다시 준다.
+// 모델 desire는 바뀐 틱의 펄스가 6.6초 이력에 남는다. 회전이 길면 2.5초마다 한 틱 내렸다가 다시 준다.
 constexpr int kTurnRepulseFrames = 50;
 
 }  // namespace

@@ -12,7 +12,7 @@ API(받지 않는 요청은 상태 코드와 {"detail": {"code": 문구 키, 자
   POST  /api/calibration/reset   카메라 보정 초기화(해제 상태에서만)
   POST  /api/calibration/source  보정 출처 {"use_flow": ...}(해제 상태에서만)
   GET   /api/driving_model       주행 모델(models/*.axmodel) 목록, 고른 것, 매니저가 modeld에 준 것, 바꾸지 못하는 이유
-  POST  /api/driving_model       주행 모델 고르기 {"model": ...}(해제·정차 중에만, 매니저가 modeld만 다시 띄운다)
+  POST  /api/driving_model       주행 모델 고르기 {"model": ...}(해제 상태에서만, 매니저가 modeld만 다시 띄운다)
   GET   /api/lateral_nn          학습 토크 모델 목록, 고른 것, controlsd가 쓰는 것
   POST  /api/lateral_nn          학습 토크 모델 고르기 {"model": ...}(controlsd가 재시작 없이 바꾼다)
   GET   /api/panda               Panda 펌웨어와 설치된 이미지

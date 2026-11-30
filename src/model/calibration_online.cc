@@ -58,11 +58,7 @@ OnlineCalibrator::Output OnlineCalibrator::update(const PoseObservation &pose, f
     const bool height_certain = pose.road_trans_std[2] < kMaxHeightStd;
     const bool certain_if_calib = (rpy_certain && height_certain) || snapshot_.valid_blocks < kInputsNeeded;
 
-    if (!straight_and_fast || !certain_if_calib) {
-        ++snapshot_.rejected_samples;
-        result.snapshot = snapshot_;
-        return result;
-    }
+    if (!straight_and_fast || !certain_if_calib) return result;
 
     const float observed_rpy[3] = {
         0.0f,
@@ -85,8 +81,6 @@ OnlineCalibrator::Output OnlineCalibrator::update(const PoseObservation &pose, f
                                  static_cast<float>(kBlockSize);
 
     sample_idx_ = (sample_idx_ + 1) % kBlockSize;
-    ++snapshot_.accepted_samples;
-    snapshot_.block_sample_count = sample_idx_;
     result.accepted = true;
 
     if (sample_idx_ == 0 && !seeded_) {
@@ -150,7 +144,6 @@ void OnlineCalibrator::reset_to_rpy(const float rpy[3], int valid_blocks, const 
         snapshot_.spread[i] = 0.0f;
     }
     snapshot_.valid_blocks = clamped_valid_blocks;
-    snapshot_.block_sample_count = 0;
     // upstream __init__의 update_status: 5블록 미만이면 미보정, 범위 밖이면 Invalid
     snapshot_.status = clamped_valid_blocks < kInputsNeeded ? CalibrationStatus::Uncalibrated
                        : is_calibration_valid(rpy)          ? CalibrationStatus::Calibrated

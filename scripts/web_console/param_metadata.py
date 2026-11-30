@@ -70,7 +70,7 @@ PARAM_GROUPS: Dict[str, Dict[str, Any]] = {
 
 # 차량 특성 탭: steering.json 항목 중 차의 성질인 것(tab="vehicle"), 섹션 순서대로. 학습기 섹션의 값들은 학습기
 # 하나가 함께 내므로 스위치도 하나다. 켜면(자동 학습) 학습값을, 학습이 값을 내기 전과 끄면(수동) 수동값을 제어에
-# 쓴다(controlsd LateralController::live_params, plan_delay_s). 고정 제원은 학습하지 않는 차량 값이다.
+# 쓴다(controlsd LateralController::live_params, plan_delay_s). 섹션은 모두 학습기 섹션이다.
 VEHICLE_TAB: Dict[str, Any] = {
     "sections": ["vehicle_model", "torque_model", "steer_delay"],
     "learners": {

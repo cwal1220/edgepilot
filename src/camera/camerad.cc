@@ -3,7 +3,6 @@
 // modeld(GDC)와 overlayd(IVPS)도 슬롯을 직접 읽는다. 센서 자체가 20 fps 자동 노출로
 // 돌아 모델이 기대하는 50 ms 간격 그대로 모든 프레임을 링에 쓴다.
 
-#include "common/app_config.h"
 #include "common/build_version.h"
 #include "common/ipc_channels.h"
 #include "common/utils_process.h"
@@ -30,17 +29,15 @@ int main() {
     log_build_version("camerad");
 
     try {
-        AppConfig config = AppConfig::from_env_defaults();
         LatestChannel frame_pub;
         FrameRing frame_ring;
 
         if (!frame_pub.open(kRoadAiFrameTopic, sizeof(RoadAiFrame), true))
             throw std::runtime_error("open roadAiFrame ipc failed");
-        if (!frame_ring.open(true, config.nv12_width, config.nv12_height))
-            throw std::runtime_error("open road ai frame ring failed");
+        if (!frame_ring.open(true, kAiWidth, kAiHeight)) throw std::runtime_error("open road ai frame ring failed");
 
         // 카메라가 AX SYS를 초기화한 뒤에 슬롯 CMM을 잡는다.
-        MaixCamera camera(static_cast<int>(config.nv12_width), static_cast<int>(config.nv12_height), kSensorFps);
+        MaixCamera camera(static_cast<int>(kAiWidth), static_cast<int>(kAiHeight), kSensorFps);
         std::vector<CmmBlock> slots(frame_ring.slot_count());
         for (unsigned i = 0; i < slots.size(); ++i) {
             if (!cmm_alloc(&slots[i], frame_ring.frame_bytes(), "frame_ring"))
@@ -55,8 +52,8 @@ int main() {
         std::vector<uint64_t> ages_us, pop_ages_us;
         constexpr uint64_t kMaxCaptureAgeUs = 200000;  // 이보다 오래됐다고 나오면 PTS를 믿지 않는다
         uint64_t age_window_start = monotonic_now_ns();
-        std::fprintf(stderr, "camerad: MaixCAM2 VI %ux%u NV12, %d fps sensor, CMM ring\n", config.nv12_width,
-                     config.nv12_height, kSensorFps);
+        std::fprintf(stderr, "camerad: MaixCAM2 VI %ux%u NV12, %d fps sensor, CMM ring\n", kAiWidth, kAiHeight,
+                     kSensorFps);
 
         while (!g_stop) {
             const unsigned slot = static_cast<unsigned>(frame_id % frame_ring.slot_count());
@@ -81,8 +78,8 @@ int main() {
             msg.frame_id = frame_id;
             msg.timestamp_ns = capture_ns;
             msg.slot = slot;
-            msg.width = config.nv12_width;
-            msg.height = config.nv12_height;
+            msg.width = kAiWidth;
+            msg.height = kAiHeight;
             frame_pub.publish(&msg, sizeof(msg));
 
             ++frame_id;

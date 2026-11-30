@@ -472,8 +472,8 @@ class ParamMetadataTest(unittest.TestCase):
         learners_block = re.search(r"const LEARNERS = \{\n(.*?)\n\};", page, re.S).group(1)
         learners = set(re.findall(r"^  (\w+): \{$", learners_block, re.M))
         learned = set()
+        self.assertEqual(set(VEHICLE_TAB["sections"]), set(VEHICLE_TAB["learners"]), "섹션은 모두 학습기 섹션이다")
         for name, spec in VEHICLE_TAB["learners"].items():
-            self.assertIn(name, VEHICLE_TAB["sections"])
             switch = steering[spec["switch"]]
             self.assertEqual((switch.get("tab"), switch["section"]), ("vehicle", name), spec["switch"])
             keys = {key for key, meta in steering.items() if meta.get("tab") == "vehicle" and meta["section"] == name}

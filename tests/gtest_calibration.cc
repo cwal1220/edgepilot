@@ -116,8 +116,6 @@ struct RefCalibrator {
     int valid_blocks = 0;
     bool seeded = false;  // upstream: 첫 블록으로 워프를 옮겼다(새 보정의 첫 블록은 세지 않는다)
     CalibrationStatus status = CalibrationStatus::Uncalibrated;
-    uint64_t accepted = 0;
-    uint64_t rejected = 0;
 
     void reset(const double init[3], int blocks, const double *smooth_from = nullptr,
                double height_init = kHeightInit) {
@@ -227,7 +225,6 @@ struct RefCalibrator {
             valid_numbers && ((rpy_certain && height_certain) || (valid_blocks < kInputsNeeded));
 
         if (!straight_and_fast || !certain_if_calib) {
-            ++rejected;
             return false;
         }
 
@@ -243,7 +240,6 @@ struct RefCalibrator {
         sanity_clip(new_rpy);
 
         if (!finite3(new_rpy)) {
-            ++rejected;
             return false;
         }
 
@@ -255,7 +251,6 @@ struct RefCalibrator {
             (idx * heights[block_idx] + (kBlockSize - idx) * new_height) / static_cast<double>(kBlockSize);
 
         idx = (idx + 1) % kBlockSize;
-        ++accepted;
         if (idx == 0 && !seeded) {
             seeded = true;
             for (int i = 0; i < 3; ++i) rpy[i] = rpys[0][i];
@@ -291,12 +286,17 @@ PoseObservation make_pose(float tx = 20.0f, float ty = 0.2f, float tz = -0.4f, f
     return pose;
 }
 
+// 보정기와 참조식에 같은 표본을 넣는다. 둘이 그 표본을 받아들였는지가 같아야 한다(블록 안 표본 수와 받은·버린 표본
+// 수가 같다는 뜻이다). 받아들였는지를 돌려준다.
+bool step(OnlineCalibrator &actual, RefCalibrator &ref, const PoseObservation &pose, float v_ego = 20.0f) {
+    const bool accepted = actual.update(pose, v_ego).accepted;
+    EXPECT_EQ(accepted, ref.update(pose, v_ego)) << "accepted";
+    return accepted;
+}
+
 void compare_snapshot(const OnlineCalibrator::Snapshot &actual, const RefCalibrator &expected, const char *label) {
     EXPECT_EQ(actual.valid_blocks, expected.valid_blocks) << std::string(label) + " valid_blocks";
-    EXPECT_EQ(actual.block_sample_count, expected.idx) << std::string(label) + " block_sample_count";
     EXPECT_EQ(static_cast<int>(actual.status), static_cast<int>(expected.status)) << std::string(label) + " status";
-    EXPECT_NEAR(actual.accepted_samples, expected.accepted, 0.0) << std::string(label) + " accepted";
-    EXPECT_NEAR(actual.rejected_samples, expected.rejected, 0.0) << std::string(label) + " rejected";
     EXPECT_NEAR(actual.height_m, expected.height, 1e-5) << std::string(label) + " height";
     for (int i = 0; i < 3; ++i) {
         EXPECT_NEAR(actual.rpy[i], expected.rpy[i], 1e-5) << std::string(label) + " rpy";
@@ -311,38 +311,32 @@ TEST(CalibrationEquivalence, OnlineCalibrator) {
     OnlineCalibrator actual;
 
     PoseObservation low_speed = make_pose(6.0f);
-    EXPECT_FALSE(actual.update(low_speed, 20.0f).accepted) << "카메라 속도가 낮은 표본은 버린다";
+    EXPECT_FALSE(step(actual, ref, low_speed)) << "카메라 속도가 낮은 표본은 버린다";
 
     PoseObservation low_vehicle_speed = make_pose(20.0f, 0.0f, 0.0f, 0.01f, 0.0f);
-    EXPECT_FALSE(actual.update(low_vehicle_speed, 2.0f).accepted) << "CAN vEgo가 낮은 표본은 버린다";
-    EXPECT_FALSE(ref.update(low_speed)) << "참조식도 저속 표본을 버린다";
-    EXPECT_FALSE(ref.update(low_vehicle_speed, 2.0)) << "참조식도 CAN vEgo가 낮은 표본을 버린다";
+    EXPECT_FALSE(step(actual, ref, low_vehicle_speed, 2.0f)) << "CAN vEgo가 낮은 표본은 버린다";
     compare_snapshot(actual.snapshot(), ref, "low_speed_reject");
 
     PoseObservation high_yaw = make_pose();
     high_yaw.rot[2] = static_cast<float>(3.0 * kPi / 180.0);
-    EXPECT_FALSE(actual.update(high_yaw, 20.0f).accepted) << "요레이트가 큰 표본은 버린다";
-    EXPECT_FALSE(ref.update(high_yaw)) << "참조식도 요레이트가 큰 표본을 버린다";
+    EXPECT_FALSE(step(actual, ref, high_yaw)) << "요레이트가 큰 표본은 버린다";
     compare_snapshot(actual.snapshot(), ref, "high_yaw_reject");
 
     PoseObservation nan_pose = make_pose();
     nan_pose.trans[0] = std::numeric_limits<float>::quiet_NaN();
-    EXPECT_FALSE(actual.update(nan_pose, 20.0f).accepted) << "NaN 표본은 버린다";
-    EXPECT_FALSE(ref.update(nan_pose)) << "참조식도 NaN 표본을 버린다";
+    EXPECT_FALSE(step(actual, ref, nan_pose)) << "NaN 표본은 버린다";
     compare_snapshot(actual.snapshot(), ref, "nan_reject");
 
     const PoseObservation accepted_pose = make_pose();
     for (int i = 0; i < kBlockSize; ++i) {
-        EXPECT_TRUE(actual.update(accepted_pose, 20.0f).accepted) << "블록 표본을 받아들인다";
-        EXPECT_TRUE(ref.update(accepted_pose)) << "참조식도 블록 표본을 받아들인다";
+        EXPECT_TRUE(step(actual, ref, accepted_pose)) << "블록 표본을 받아들인다";
     }
     compare_snapshot(actual.snapshot(), ref, "one_block");
     EXPECT_EQ(actual.snapshot().valid_blocks, 0) << "새 보정의 첫 블록은 세지 않는다";
     EXPECT_NEAR(actual.snapshot().rpy[2], std::atan2(0.2f, 20.0f), 1e-6) << "첫 블록 값으로 워프만 옮긴다";
 
     for (int i = 0; i < 5 * kBlockSize; ++i) {
-        actual.update(accepted_pose, 20.0f);
-        ref.update(accepted_pose);
+        step(actual, ref, accepted_pose);
     }
     compare_snapshot(actual.snapshot(), ref, "five_blocks");
     EXPECT_EQ(static_cast<int>(actual.snapshot().status), static_cast<int>(CalibrationStatus::Calibrated))
@@ -350,8 +344,7 @@ TEST(CalibrationEquivalence, OnlineCalibrator) {
 
     PoseObservation uncertain = make_pose();
     uncertain.trans_std[1] = 1.0f;
-    EXPECT_FALSE(actual.update(uncertain, 20.0f).accepted) << "보정 뒤에도 trans 표준편차가 큰 표본은 버린다";
-    EXPECT_FALSE(ref.update(uncertain)) << "참조식도 보정 뒤 trans 표준편차가 큰 표본을 버린다";
+    EXPECT_FALSE(step(actual, ref, uncertain)) << "보정 뒤에도 trans 표준편차가 큰 표본은 버린다";
     compare_snapshot(actual.snapshot(), ref, "uncertain_after_calib");
 }
 
@@ -365,16 +358,14 @@ TEST(CalibrationEquivalence, HeightFollowsUpstream) {
     EXPECT_NEAR(actual.snapshot().height_m, 1.22f, 1e-6) << "시작 높이는 HEIGHT_INIT";
     PoseObservation pose = make_pose(20.0f, 0.0f, 0.0f);
     for (int i = 0; i < 6 * kBlockSize; ++i) {  // 워프만 옮기는 첫 블록 + 5블록
-        actual.update(pose, 20.0f);
-        ref.update(pose);
+        step(actual, ref, pose);
     }
     compare_snapshot(actual.snapshot(), ref, "height_five_blocks");
     EXPECT_NEAR(actual.snapshot().height_m, 1.30f, 1e-4) << "블록 평균 높이";
 
     PoseObservation unsure = pose;
     unsure.road_trans_std[2] = 0.05f;
-    EXPECT_FALSE(actual.update(unsure, 20.0f).accepted) << "보정 뒤 높이가 불확실한 표본은 버린다";
-    EXPECT_FALSE(ref.update(unsure));
+    EXPECT_FALSE(step(actual, ref, unsure)) << "보정 뒤 높이가 불확실한 표본은 버린다";
     compare_snapshot(actual.snapshot(), ref, "height_uncertain");
 
     OnlineCalibrator fresh;
@@ -409,8 +400,7 @@ TEST(CalibrationEquivalence, MountChangeRecalibratesLikeUpstream) {
     OnlineCalibrator actual;
     const PoseObservation still = make_pose(20.0f, 0.0f, 0.0f);  // 현재 보정과 맞는 관측
     for (int i = 0; i < 6 * kBlockSize; ++i) {
-        actual.update(still, 20.0f);
-        ref.update(still);
+        step(actual, ref, still);
     }
     ASSERT_EQ(static_cast<int>(actual.snapshot().status), static_cast<int>(CalibrationStatus::Calibrated));
 
@@ -418,8 +408,7 @@ TEST(CalibrationEquivalence, MountChangeRecalibratesLikeUpstream) {
     const float pitch3 = -20.0f * std::tan(static_cast<float>(3.0 * kPi / 180.0));
     const PoseObservation pitched = make_pose(20.0f, 0.0f, pitch3);
     for (int i = 0; i < kBlockSize; ++i) {
-        actual.update(pitched, 20.0f);
-        ref.update(pitched);
+        step(actual, ref, pitched);
     }
     compare_snapshot(actual.snapshot(), ref, "pitch_3deg");
     EXPECT_EQ(static_cast<int>(actual.snapshot().status), static_cast<int>(CalibrationStatus::Calibrated))
@@ -430,15 +419,13 @@ TEST(CalibrationEquivalence, MountChangeRecalibratesLikeUpstream) {
     RefCalibrator yawed_ref;
     yawed_ref.reset(zero, 0);
     for (int i = 0; i < 6 * kBlockSize; ++i) {
-        yawed_actual.update(still, 20.0f);
-        yawed_ref.update(still);
+        step(yawed_actual, yawed_ref, still);
     }
     const float yaw3 = 20.0f * std::tan(static_cast<float>(3.0 * kPi / 180.0));
     const PoseObservation yawed = make_pose(20.0f, yaw3, 0.0f);
     bool recalibrating = false;
     for (int i = 0; i < kBlockSize && !recalibrating; ++i) {
-        yawed_actual.update(yawed, 20.0f);
-        yawed_ref.update(yawed);
+        step(yawed_actual, yawed_ref, yawed);
         recalibrating = yawed_actual.snapshot().status == CalibrationStatus::Recalibrating;
     }
     compare_snapshot(yawed_actual.snapshot(), yawed_ref, "yaw_3deg");
@@ -448,15 +435,13 @@ TEST(CalibrationEquivalence, MountChangeRecalibratesLikeUpstream) {
 
     // block_idx가 0부터 다시 세므로 openpilot도 새 블록 5개가 다 차야 보정 완료다.
     for (int i = 0; i < 4 * kBlockSize; ++i) {
-        yawed_actual.update(still, 20.0f);
-        yawed_ref.update(still);
+        step(yawed_actual, yawed_ref, still);
     }
     compare_snapshot(yawed_actual.snapshot(), yawed_ref, "recalibrating_4_blocks");
     EXPECT_EQ(static_cast<int>(yawed_actual.snapshot().status), static_cast<int>(CalibrationStatus::Recalibrating))
         << "5블록 전에는 recalibrating";
     for (int i = 0; i < kBlockSize; ++i) {
-        yawed_actual.update(still, 20.0f);
-        yawed_ref.update(still);
+        step(yawed_actual, yawed_ref, still);
     }
     compare_snapshot(yawed_actual.snapshot(), yawed_ref, "recalibrated");
     EXPECT_EQ(static_cast<int>(yawed_actual.snapshot().status), static_cast<int>(CalibrationStatus::Calibrated))
@@ -475,8 +460,7 @@ TEST(CalibrationEquivalence, FirstBlockOnlyMovesTheWarp) {
     const float true_pitch = deg_to_rad(1.0f);
     const PoseObservation first = pitched(true_pitch + deg_to_rad(5.0f));  // 첫 블록 오차 5도
     for (int i = 0; i < kBlockSize; ++i) {
-        actual.update(first, 20.0f);
-        ref.update(first);
+        step(actual, ref, first);
     }
     compare_snapshot(actual.snapshot(), ref, "seed_block");
     EXPECT_EQ(actual.snapshot().valid_blocks, 0);
@@ -486,8 +470,7 @@ TEST(CalibrationEquivalence, FirstBlockOnlyMovesTheWarp) {
         float warp[3];
         actual.output_rpy(warp);
         const PoseObservation residual = pitched(true_pitch - warp[1]);
-        actual.update(residual, 20.0f);
-        ref.update(residual);
+        step(actual, ref, residual);
     }
     compare_snapshot(actual.snapshot(), ref, "five_blocks_after_seed");
     EXPECT_EQ(static_cast<int>(actual.snapshot().status), static_cast<int>(CalibrationStatus::Calibrated))

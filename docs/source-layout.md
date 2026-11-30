@@ -494,9 +494,9 @@ Library `model`, process `modeld`.
   flushes and invalidates once. The board image ships no engine headers, so
   `ax_engine_api.h` declares the API. These are the only files
   under `src/` that touch the NPU.
-- `model_output_assembly.h`: reassembles the split-head axmodel outputs into
-  the runtime's 2576-float layout (`model_output.h`, the earlier release's
-  order); each head is quantised over its own range.
+- `model_output_assembly.h`: places the split-head axmodel outputs the
+  runtime reads (12 of them) into its 2576-float layout (`model_output.h`,
+  the earlier release's order); each head is quantised over its own range.
 - `model_temporal.h`: the history queues the NPU core does not carry, sized
   for Smoked Cheddar: 132-tick desire pulses pooled to 33x8, 128 ticks of
   hidden state strided to 32x512, and the 5-frame image history per tower.
@@ -776,11 +776,13 @@ only in the board build, against `deps/ax630` from
     sections, units and ranges (the labels and descriptions are in the
     page's text catalogues);
   - `process_status.py`: the manager's process table with each binary's build
-    version, and signalling a process to reload;
+    version;
   - `learner_monitor.py`: learner and localization state;
   - `calibration_control.py`: the camera calibration card: its state, reset
     and source switch;
   - `panda_update.py`: the Panda firmware card;
+  - `driving_models.py`: the driving model card: the axmodel files in
+    `models/`, the choice and what the manager gave `modeld`;
   - `lateral_nn_models.py`: the learned torque model card: the model files,
     the choice and what controlsd loaded;
   - `recordings.py`: the recording files card: the routes on the SD card with
@@ -805,9 +807,10 @@ only in the board build, against `deps/ax630` from
   - `param_state.js`, `param_editor.js` (the controls, saving and the item
     card) and `param_view.js` (the parameter tabs).
   - `vehicle_view.js` (the vehicle characteristics tab: learned and manual
-    values side by side), `panda_card.js`, `lateral_nn_card.js` (the
-    learned torque model card on the steering tab) and `recordings_card.js`
-    (the recording files card on the recording tab).
+    values side by side), `panda_card.js`, `driving_model_card.js` and
+    `lateral_nn_card.js` (the driving model and learned torque model cards
+    on the steering tab) and `recordings_card.js` (the recording files card
+    on the recording tab).
   - The BEV tab: `bev_view.js`, `bev.js` (three.js view, ported from
     sv_recorder_bev), `bev_gl.js` (its stateless GPU helpers: the colour
     cache, the per-frame triangle and instance batches, the shared fog
@@ -855,7 +858,8 @@ only in the board build, against `deps/ax630` from
   self-contained file per target, each registered by one
   `add_host_test(<name> <libraries>)` line in `tests/CMakeLists.txt`, and the
   Python checks `check_web_console.py`, `check_manager.py`,
-  `check_recording_reader.py` and `check_docs.py`, registered beside them.
+  `check_recording_reader.py`, `check_drive_summary.py` and `check_docs.py`,
+  registered beside them.
   `check_web_console.py` also runs
   `check_bev_lane_filter.mjs`. `scripts/run_host_tests.sh` runs them all. See
   [Host tests](../tests/README.md).

@@ -31,7 +31,7 @@ AppConfig AppConfig::from_env_defaults() {
         config.camera_cx = v[2];
         config.camera_cy = v[3];
     }
-    config.set_warp_source(config.nv12_width, config.nv12_height);
+    config.set_warp_source(kDefaultAiWidth, kDefaultAiHeight);
     config.calibration_auto = env_flag("EDGEPILOT_CALIB_AUTO", true);
     config.profile = env_flag("EDGEPILOT_PROFILE");
     config.flow_calibration = env_flag("EDGEPILOT_FLOW_CALIB", true);

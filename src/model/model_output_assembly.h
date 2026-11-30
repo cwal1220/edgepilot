@@ -6,7 +6,8 @@
 // 약 0.007 단위로 나왔다. plan yaw·yaw rate(직선에서 수 mrad)가 0 아니면 ±0.007이 되어
 // laneless 곡률이 계단마다 약 0.6 m/s²씩 뛰었다(2026-09-29 실차). 헤드마다, 그리고 plan은
 // 위치·방향·표준편차로 나눠 각자 범위로 양자화한다. 이름은 모델 빌드가 출력에 붙이는 것과 같아야 한다
-// (models/README.md의 계약). Smoked Cheddar 빌드는 이 15개에 out_action(4)을 하나 더 내는데, 그것은 쓰지 않는다.
+// (models/README.md의 계약). 런타임이 읽는 12개만 모은다: 빌드가 내는 out_desire_pred, out_wide_from_device,
+// out_plan_std(plan 표준편차), out_action은 읽는 곳이 없어 요구하지도 복사하지도 않고, 버퍼의 그 자리는 0이다.
 // axengine에 의존하지 않아 호스트 검사가 레이아웃을 본다.
 
 #include "common/model_output.h"
@@ -38,9 +39,7 @@ constexpr int kPlanOrientWidth = kPlanWidth - kPlanMotionWidth;
 namespace layout = model_output_layout;
 constexpr Part kParts[] = {
     {"out_meta", Piece::Contiguous, layout::kMetaOffset, layout::kMetaSize},
-    {"out_desire_pred", Piece::Contiguous, layout::kDesirePredOffset, layout::kDesirePredSize},
     {"out_pose", Piece::Contiguous, layout::kPoseOffset, layout::kPoseSize},
-    {"out_wide_from_device", Piece::Contiguous, layout::kWideFromDeviceEulerOffset, layout::kWideFromDeviceEulerSize},
     {"out_road_transform", Piece::Contiguous, layout::kRoadTransformOffset, layout::kRoadTransformSize},
     {"out_lanes", Piece::Contiguous, layout::kLaneOffset, layout::kLaneLineSize * 2},
     {"out_lane_prob", Piece::Contiguous, layout::kLaneProbOffset, layout::kLaneProbSize},
@@ -50,8 +49,6 @@ constexpr Part kParts[] = {
     {"out_hidden", Piece::Contiguous, model_output_layout::kFeatureOffset, kModelFeatureLen},
     {"out_plan_motion", Piece::PlanMotion, model_output_layout::kPlanOffset, kPlanKnots *kPlanMotionWidth},
     {"out_plan_orient", Piece::PlanOrient, model_output_layout::kPlanOffset, kPlanKnots *kPlanOrientWidth},
-    {"out_plan_std", Piece::Contiguous, model_output_layout::kPlanOffset + kPlanKnots *kPlanWidth,
-     kPlanKnots *kPlanWidth},
     {"out_desire_state", Piece::Contiguous, model_output_layout::kDesireStateOffset, kDesireLen},
 };
 constexpr int kPartCount = static_cast<int>(sizeof(kParts) / sizeof(kParts[0]));
@@ -59,7 +56,7 @@ static_assert(layout::kLaneLineSize * 2 == 528 && layout::kRoadEdgeMeanSize * 2 
                   layout::kLeadMeanSize * 2 == 144,
               "split output sizes of the released graph");
 
-// 한 출력을 raw(kModelOutputFloats)의 제자리에 쓴다. 나머지 두 칸(패딩)은 호출자가 0으로 둔다.
+// 한 출력을 raw(kModelOutputFloats)의 제자리에 쓴다. 읽지 않는 헤드의 자리와 끝의 패딩 두 칸은 호출자가 0으로 둔다.
 inline void place(const Part &part, const float *src, float *raw) {
     switch (part.piece) {
         case Piece::Contiguous:

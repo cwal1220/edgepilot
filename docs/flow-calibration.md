@@ -206,7 +206,7 @@ shaped the design (`platform/maixcam2/maix_ive_flow.h`):
   standard deviation and stops above 0.8°, so it does not toggle at the edge.
 - **Ramp:** when the source changes or the flow estimate moves, the warp moves
   by 1/5 of the remaining difference per second, but at least 0.05°/s.
-  - The model sees two frames and a 4.8 s feature history, so a step would jerk
+  - The model sees two frames and a 6.4 s feature history, so a step would jerk
     the path.
   - A 0.3° switch takes about 6 s, 1° about 12 s and a 2° mount change about
     15 s (within 0.25° after 10 s).

@@ -42,8 +42,8 @@ public:
           desire_history_(kDesireHistoryTicks * kDesireLen, 0.0f),
           feature_history_(kFeatureHistoryTicks * kModelFeatureLen, 0.0f) {}
 
-    // openpilot 방식 rising-edge 펄스: desire가 바뀐 틱에만 1. 0(없음)은 항상 0. 회전 desire(1, 2)가 아니게 되면
-    // 이력의 회전 펄스를 지운다: 회전을 마친 뒤에도 5초 동안 모델이 회전하려 하지 않게 한다(차선 변경 펄스는
+    // openpilot 방식 rising-edge 펄스: desire가 바뀐 틱에만 1. 0(없음)은 항상 0. 회전 desire(1, 2)가 아니게 되면 이력의
+    // 회전 펄스를 지운다: 회전을 마친 뒤에도 이력이 남은 동안(6.6초) 모델이 회전하려 하지 않게 한다(차선 변경 펄스는
     // 상류처럼 남긴다). gtest_model_output이 정해진 수열 뒤에 남는 펄스를 고정한다.
     void set_desire(int desire) {
         for (int i = 1; i < static_cast<int>(desire_.size()); ++i) {

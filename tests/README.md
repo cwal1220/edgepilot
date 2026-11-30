@@ -12,10 +12,10 @@ Each test file is one executable (`gtest_<name>.cc` →
 flowchart TB
     script["scripts/run_host_tests.sh"] --> configure["configure build-host<br>runtime off, diagnostics on"]
     gtest(["googletest v1.18.0<br>first configure, SHA256 pinned"]) --> configure
-    configure --> build["build the host_tests target<br>38 gtest_* executables"]
+    configure --> build["build the host_tests target<br>39 gtest_* executables"]
     build --> ctest["ctest<br>from the repository root"]
-    ctest --> cpp["build-host/bin/gtest_*<br>357 cases"]
-    ctest --> py["Python checks<br>check_web_console.py, check_manager.py<br>check_recording_reader.py<br>check_docs.py"]
+    ctest --> cpp["build-host/bin/gtest_*<br>385 cases"]
+    ctest --> py["Python checks<br>check_web_console.py, check_manager.py<br>check_recording_reader.py<br>check_drive_summary.py, check_docs.py"]
     py -.-> mjs["check_bev_lane_filter.mjs<br>jsc or node, if present"]
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
     classDef external fill:#fff3e8,stroke:#f0883e,color:#1f2328
@@ -30,7 +30,7 @@ flowchart TB
 ```
 
 The script configures `build-host`, builds the `host_tests` target and runs
-everything with `ctest`: 357 C++ cases and 4 Python checks. googletest v1.18.0
+everything with `ctest`: 385 C++ cases and 5 Python checks. googletest v1.18.0
 is downloaded on the first configure (its SHA256 is pinned).
 
 `./scripts/run_host_tests.sh --linux` does the same in `build-linux-test/`
@@ -97,7 +97,7 @@ the root as well.
 | `gtest_lead_tracker` | 5 | The lead track (a Kalman filter of the model distance and the flow expansion rate): on a noisy approaching lead the distance shake falls a lot, and it finds the true closing speed even when it starts from an under-read relative speed; one jumping distance is dropped, and five frames in a row elsewhere restart on a different lead; with the expansion rate the relative speed is more accurate and steadier at the same delay; jumping expansion rates and repeats of the same window-end frame are not used; it restarts when there is no lead or frames drop, and starts from 0 when the ego speed is unknown |
 | `gtest_localization` | 15 | locationd (PoseKalman, LocationEstimator: convergence at rest, yaw-rate tracking, gyro cross-check, rewind, independence from IMU batching, standstill speed guard, boot, IMU mount tilt) same-time observations matching one by one) and lagd (against the upstream correlation and single-peak confidence, the delay estimate while driving, ignoring interventions and low speed, steering pressed and saturated taken from controlsd, the initial lag from `steering.json`) |
 | `gtest_model_input_transform` | 5 | The input-warp projection matrix against openpilot's `get_warp_matrix` (medmodel and sbigmodel), the camera mount position, the warp matrices whose golden values `check_recording_reader.py` holds `model_warp.py` to, the camera intrinsics from the environment, and the NEON YUV6 unpacking of the GDC views against the scalar openpilot order |
-| `gtest_model_output` | 7 | The supercombo raw output layout and the time-axis input conventions (desire pulse and pooling, the queue matching the offline tools, the turn desire cleared from the history when the turn ends, the feature ring, image history) |
+| `gtest_model_output` | 8 | The supercombo raw output layout and the time-axis input conventions (desire pulse and pooling, the pulses a fixed desire sequence leaves, the turn desire cleared from the history when the turn ends, the feature ring, image history), the heads placed into the layout, and that the parser ignores the blocks the runtime does not read |
 | `gtest_model_state_fill` | 2 | The `ModelState` that modeld fills (plan yaw, pedal predictions, pose, calibration fields) and the part overlayd reads back to draw (lead at t=0 only), and `compute_lane_t` (distance/speed at a constant speed, NaN beyond the end of a short plan, monotonic even with knots that jump back) |
 | `gtest_panda_can_codec` | 3 | Panda USB CAN packing and unpacking, a cut read continuing the transfer, and the stream reset on a counter mismatch |
 | `gtest_panda_firmware` | 10 | Panda firmware image checks (app region, length field, VERS tail, version string), flashing only while parked (or any time for a Panda in its bootstub), our torque limits and transmitted frames against the firmware's hyundaiCommunity safety, F413 boards only, status JSON escaping. pandad's health packet, packet version, USB IDs, safety number and app start address match the `firmware/panda` source (compared by including `board/health.h` as it is) |
@@ -108,7 +108,7 @@ the root as well.
 
 ## Python checks
 
-`ctest` runs four Python checks next to the googletest cases. The first three
+`ctest` runs five Python checks next to the googletest cases. The first four
 are Python `unittest` files.
 
 | Check | Needs | What it checks |
@@ -116,15 +116,17 @@ are Python `unittest` files.
 | `check_web_console.py` | stdlib only, no fastapi | The web console: the parameter store and its default sync, the UI metadata in `params/*.json` (sections, ranges), the UI min/max against the C++ `Json*Field` clamp table, the layout of the shared-memory state (learning, locationd, the manager's process table, camera calibration, BEV) against `ipc_messages.h`, the build version in the process table (the markers of the running and the installed executable, the rehearsal's `replayd` field, the marker matching `build_version.h`), the camera calibration card accepting a reset and a calibration source change only while disengaged, and the parameter API not accepting the card's own items, the Panda firmware card judging the installed image by the same rules as `panda_firmware.cc` and writing the flash request file only while parked, every import of the page modules and every API the page calls existing on the server, no page module binding a local name `t` over the translation function, no car model name in the screen text, the BEV's lane filter copy (`lane_filter.js`) having the planner's constants and golden output (with jsc or node it runs `check_bev_lane_filter.mjs` against the C++ output; without them only that part is skipped), the BEV's other copied constants against `hud_scene.cc`, `departure_alert.cc` and `can_frame.h`, the Vehicle tab's learner bands and the BEV frame magic, the Panda image version search (`-DEBUG` first, as `panda_firmware.cc`), and the static file cache keyed by the resolved file |
 | `check_manager.py` | stdlib only | `scripts/manager.py`: the `ManagerState` it writes against `ipc_messages.h`, the restart policy (crash-loop backoff, its own stops not counted), the longer wait for `recordd` on shutdown, log trimming to `<name>.log.1` even when the copy fails, and the Panda safety defaults it gives `pandad` against the ones `controlsd` expects |
 | `check_recording_reader.py` | numpy (skipped without it) | The layout and record type numbers of `tools/model/recording_reader.py`, and the tools' MaixCAM2 camera intrinsics, against the fixed values in the C++ headers; `model_warp.py`'s warp matrix against the golden values `gtest_model_input_transform` pins |
+| `check_drive_summary.py` | numpy (skipped without it) | `tools/model/drive_summary.py`: the `hud_flags` bits it reads against `ipc_messages.h`, and on a short synthetic route its counts of engagement, disengagement reasons, model-path stretches, driver presses, 85° pauses, lost model frames and the Panda counters |
 | `check_docs.py` | stdlib only | The documents (`docs/*.md` and the folder READMEs): the title matches the file name, the back link under the title, `## Related` as the last section, sentence-case headings, relative links and `#` anchors that exist, prose wrapped at 80 columns, English only (except `docs/style-guide.md`, which holds the Korean glossary), Mermaid `classDef` lines from the shared palette, image files that exist. The root README gets only the link and image checks |
 
 The three checks that compare Python layouts with the C++ headers read the
 fixed values (`static_assert` sizes, `EDGEPILOT_<struct>_AT` offsets,
 `constexpr` constants) through `tests/cpp_headers.py`.
-`check_recording_reader.py` exits with 77 when numpy is missing, and `ctest`
-counts that as skipped. `check_docs.py` also takes documents as arguments
-(`tests/check_docs.py docs/hud.md`) and checks all of them when given none. It
-does not draw the diagrams; `tools/docs/render_mermaid.py` does that (see the
+`check_recording_reader.py` and `check_drive_summary.py` exit with 77 when
+numpy is missing, and `ctest` counts that as skipped. `check_docs.py` also
+takes documents as arguments (`tests/check_docs.py docs/hud.md`) and checks
+all of them when given none. It does not draw the diagrams;
+`tools/docs/render_mermaid.py` does that (see the
 [Style guide](../docs/style-guide.md)).
 
 ## Adding a test

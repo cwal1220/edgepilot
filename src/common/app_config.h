@@ -7,7 +7,7 @@
 
 constexpr unsigned kDefaultSensorWidth = 1920;
 constexpr unsigned kDefaultSensorHeight = 1080;
-// AI 캡처 기본 해상도. MaixCAM2(ov_os04d10, 가로 화각 80.6°)에서 720p는
+// AI 캡처 해상도(바꾸는 설정은 없다). MaixCAM2(ov_os04d10, 가로 화각 80.6°)에서 720p는
 // 13.2 px/°로 supercombo 학습 카메라(17.9 px/°)보다 거칠다. 1080p면 19.8 px/°
 // 지만 파이프·워프 비용을 아직 재지 않았다.
 constexpr unsigned kDefaultAiWidth = 1280;
@@ -30,12 +30,9 @@ constexpr float kPreviewAspect = 4.0f / 3.0f;
 constexpr float kPreviewCropWidth1080 = static_cast<float>(kDefaultSensorHeight) * kPreviewAspect;
 
 struct AppConfig {
-    AppConfig() { set_warp_source(nv12_width, nv12_height); }
+    AppConfig() { set_warp_source(kDefaultAiWidth, kDefaultAiHeight); }
 
     std::string axmodel_path;
-
-    unsigned nv12_width = kDefaultAiWidth;
-    unsigned nv12_height = kDefaultAiHeight;
 
     // EDGEPILOT_CALIB_AUTO=0: 저장된 보정(calibration.json)을 고정해 쓰고 온라인 보정을 하지 않는다.
     bool calibration_auto = true;

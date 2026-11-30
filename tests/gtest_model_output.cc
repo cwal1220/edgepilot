@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -193,8 +194,45 @@ TEST(ModelTemporal, ImageHistory) {
     ASSERT_EQ(input.back(), 7);
 }
 
-// 헤드를 나눈 axmodel 출력을 모으면 2576 레이아웃의 모든 칸이 정확히 한 번씩
-// 제자리에 온다. 각 출력에 "가야 할 칸 번호"를 채워 확인한다.
+// 런타임이 읽지 않는 블록: desire 예측, wide_from_device, plan 표준편차. 조립 표에 없어 버퍼의 그 자리는 0으로 남는다.
+bool unread_slot(int i) {
+    namespace layout = model_output_layout;
+    const int plan_std = layout::kPlanOffset + kTrajectorySize * layout::kPlanWidth;
+    return (i >= layout::kDesirePredOffset && i < layout::kDesirePredOffset + layout::kDesirePredSize) ||
+           (i >= layout::kWideFromDeviceEulerOffset &&
+            i < layout::kWideFromDeviceEulerOffset + layout::kWideFromDeviceEulerSize) ||
+           (i >= plan_std && i < plan_std + kTrajectorySize * layout::kPlanWidth);
+}
+
+// 파서는 읽지 않는 블록의 값과 상관없이 같은 결과를 낸다(그래서 그 헤드를 버퍼에 옮기지 않아도 된다). plan 평균처럼
+// 읽는 칸을 바꾸면 결과가 달라진다. valid 뒤의 멤버는 모두 float라 그 구간을 그대로 견준다.
+TEST(ModelOutputParser, IgnoresTheUnreadBlocks) {
+    static_assert((sizeof(ParsedModelOutput) - offsetof(ParsedModelOutput, plan)) % sizeof(float) == 0,
+                  "ParsedModelOutput after valid is floats only");
+    const size_t bytes = sizeof(ParsedModelOutput) - offsetof(ParsedModelOutput, plan);
+    std::vector<float> raw(kModelOutputFloats);
+    for (int i = 0; i < kModelOutputFloats; ++i) raw[i] = 0.3f * std::sin(0.37f * static_cast<float>(i));
+    const ParsedModelOutput base = ModelOutputParser::parse(raw.data());
+
+    std::vector<float> poisoned = raw;
+    int unread = 0;
+    for (int i = 0; i < kModelOutputFloats - kOutputPadding; ++i) {
+        if (!unread_slot(i)) continue;
+        poisoned[i] = (++unread % 2) ? 1.0e30f : NAN;
+    }
+    EXPECT_EQ(unread, kDesirePredSize + kWideFromDeviceEulerSize + kTrajectorySize * kPlanWidth);
+    const ParsedModelOutput same = ModelOutputParser::parse(poisoned.data());
+    EXPECT_EQ(same.valid, base.valid);
+    EXPECT_EQ(std::memcmp(&same.plan, &base.plan, bytes), 0) << "읽지 않는 블록이 결과에 들어갔다";
+
+    std::vector<float> changed = raw;
+    changed[kPlanOffset + 3 * kPlanWidth + 1] += 1.0f;  // plan y, knot 3
+    const ParsedModelOutput other = ModelOutputParser::parse(changed.data());
+    EXPECT_NE(std::memcmp(&other.plan, &base.plan, bytes), 0);
+}
+
+// 헤드를 나눈 axmodel 출력을 모으면 2576 레이아웃에서 런타임이 읽는 모든 칸이 정확히 한 번씩 제자리에 온다. 각
+// 출력에 "가야 할 칸 번호"를 채워 확인한다. 읽지 않는 블록의 칸은 건드리지 않는다.
 TEST(ModelOutputParser, SplitOutputsReassembleLayout) {
     using namespace model_output_assembly;
     std::vector<float> raw(kModelOutputFloats, -1.0f);
@@ -216,11 +254,18 @@ TEST(ModelOutputParser, SplitOutputsReassembleLayout) {
         place(part, src.data(), raw.data());
         total += part.count;
     }
-    EXPECT_EQ(total, kModelOutputFloats - 2) << "패딩 두 칸을 뺀 전부";
+    int unread = 0;
     for (int i = 0; i < kModelOutputFloats - 2; ++i) {
+        if (unread_slot(i)) {
+            ++unread;
+            ASSERT_EQ(hits[i], 0) << "칸 " << i;
+            ASSERT_EQ(raw[i], -1.0f) << "칸 " << i;
+            continue;
+        }
         ASSERT_EQ(hits[i], 1) << "칸 " << i;
         ASSERT_EQ(raw[i], static_cast<float>(i)) << "칸 " << i;
     }
+    EXPECT_EQ(total + unread, kModelOutputFloats - 2) << "패딩 두 칸을 뺀 전부";
     // plan yaw(knot 20, 열 11)는 방향 출력에서 온다
     EXPECT_EQ(raw[model_output_layout::kPlanOffset + 20 * 15 + 11],
               static_cast<float>(model_output_layout::kPlanOffset + 20 * 15 + 11));
