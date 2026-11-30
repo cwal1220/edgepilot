@@ -187,6 +187,14 @@ torque differences are not meaningful; desired curvature is the number to
 watch. Use `diagnostics/replay_closed_loop.cc` on the host for closed-loop
 questions ([Closed-loop replay](closed-loop-replay.md)).
 
+The manager runs on after the clip's last frame until it is stopped. The
+inputs are gone by then, so `controlsd` pauses steering at once, shows the
+disengage warning 0.5 s later and disengages after 3 s (with
+`EDGEPILOT_FORCE_ENGAGED=1` it stays engaged and only steering stops). The
+comparison counts those ticks as disagreement: a 122 s clip stopped at 140 s
+agreed on engagement for 90.5 % of the ticks, and every other tick was after
+the clip's end.
+
 ## Troubleshooting
 
 `replayd` runs under the name `camerad`, so its output is in `$W/camerad.log`.
@@ -202,6 +210,16 @@ questions ([Closed-loop replay](closed-loop-replay.md)).
   ran out of wheel speed after 11 s, and the ego speed went missing.
 - **`recordd: recording refused: SD reserve below 5 GiB/10%`.** The record
   root has too little free space, as tmpfs does. Record to the SD card.
+- **`modeld done ... errors=1`.** When the clip ends, `replayd` releases the
+  ring slots, and the frame `modeld` was still warping is dropped. One error
+  in the closing line of a rehearsal is that frame.
+- **`sync=1 errors=1` in `modeld`'s first status line when the service starts
+  again.** The frame topic keeps the last message of the session before.
+  When `modeld` is ready before the camera's first frame, it reads that
+  message and finds its ring slot gone: one skipped read, before any model
+  output. On 2026-12-01 it showed in the three starts that followed a
+  rehearsal (which drops the page cache) and in none of the fourteen after
+  them, six of which ran the previous build's `camerad` and `modeld`.
 
 ## Related
 
