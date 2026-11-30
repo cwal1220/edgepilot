@@ -58,7 +58,7 @@ def toggle(section: str, *, tab: str = "", learned: bool = False, card: str = ""
 PARAM_GROUPS: Dict[str, Dict[str, Any]] = {
     "steering": {
         "file": "steering.json", "reader": "controlsd",
-        "sections": ["basics", "torque_controller", "path_mode", "lane_position", "driver", "lkas_fault"],
+        "sections": ["path_mode", "basics", "torque_controller", "model_path", "lane_position", "driver", "lkas_fault"],
     },
     "adaptive_cruise": {
         "file": "adaptive_cruise.json", "reader": "controlsd",
@@ -110,7 +110,7 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
                                                          also=NN_LOADED),)),
         "torque_straight_kp_scale": number("torque_controller", "x", 0.05, 0.3, 1, unused=(STEERING_OFF,)),
         "torque_compare_delay": number("torque_controller", "s", 0.01, 0, 1, unused=(STEERING_OFF,)),
-        "model_path_read_lead_s": number("path_mode", "s", 0.01, 0, 0.5, unused=(STEERING_OFF,)),
+        "model_path_read_lead_s": number("model_path", "s", 0.01, 0, 0.5, unused=(STEERING_OFF,)),
         "nn_feedforward": toggle("torque_controller", unused=(
             STEERING_OFF, when("lateral_nn_loaded", False, "nn_not_loaded", group="runtime"))),
         "torque_friction": number("torque_model", "torque", 0.005, 0, 0.3, tab="vehicle", learned=True,

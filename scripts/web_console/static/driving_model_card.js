@@ -87,6 +87,6 @@ export function createDrivingModelCard() {
   };
   const card = pollingCard(t("driving_model.card"), {url: "/api/driving_model", intervalMs: 2000, render});
 
-  return {element: section(t("driving_model.section"), [card.element]), after: "",
+  return {element: section(t("driving_model.section"), [card.element]), after: "path_mode",
           start: card.start, stop: card.stop};
 }

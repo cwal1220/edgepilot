@@ -398,6 +398,7 @@
   "section.basics": "기본 동작",
   "section.torque_controller": "토크 컨트롤러",
   "section.path_mode": "경로 모드",
+  "section.model_path": "모델 경로",
   "section.lane_position": "차로 내 위치",
   "section.driver": "운전자 개입·차선 변경",
   "section.lkas_fault": "LKAS fault 보호",

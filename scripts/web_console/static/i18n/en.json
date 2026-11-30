@@ -419,6 +419,7 @@
   "section.basics": "Basics",
   "section.torque_controller": "Torque controller",
   "section.path_mode": "Path mode",
+  "section.model_path": "Model path",
   "section.lane_position": "Position in the lane",
   "section.driver": "Driver input and lane change",
   "section.lkas_fault": "LKAS fault protection",
