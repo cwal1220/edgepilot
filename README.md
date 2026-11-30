@@ -22,7 +22,7 @@
 
 | Board | Vehicle | Model | Control | Runtime |
 | --- | --- | --- | --- | --- |
-| Sipeed MaixCAM2 (AX630C, 1 GB) | KIA K7 YG HEV | openpilot master supercombo (Pulsar2 axmodel) | lateral (LKAS torque) | C++17 split processes |
+| Sipeed MaixCAM2 (AX630C, 1 GB) | KIA K7 YG HEV | openpilot master supercombo graph (Pulsar2 axmodel) | lateral (LKAS torque) | C++17 split processes |
 
 edgepilot runs openpilot's driving model and lateral control on small embedded
 boards. This `main` branch targets the MaixCAM2; the [`k230`](../../tree/k230)
@@ -35,11 +35,12 @@ branch keeps the earlier Kendryte K230 port.
 
 ## Highlights
 
-- **supercombo on the AX630C NPU.** The openpilot master `driving_supercombo`
-  core, compiled with Pulsar2 6.0 (U16 activations, uint8 image inputs), runs in
-  about 15.5 ms on one NPU core (the other core runs the AI-ISP denoiser); a
-  whole `modeld` frame is about 19.5 ms, inside the 20 Hz budget. The history queues the released ONNX keeps in-graph
-  (images, desire, features) run on the CPU in `src/model/model_temporal.h`.
+- **supercombo on the AX630C NPU.** A model in the graph of openpilot master's
+  `driving_supercombo` (Smoked Cheddar), compiled with Pulsar2 6.0 (U16
+  activations, uint8 image inputs), runs on one NPU core (the other core runs
+  the AI-ISP denoiser); a whole `modeld` frame is about 19.6 ms, inside the
+  20 Hz budget. The history queues the released ONNX keeps in-graph (images,
+  desire, features) run on the CPU in `src/model/model_temporal.h`.
 - **Hardware all the way to the model.** The camera frame goes into a CMM
   (physically contiguous) frame ring by IVPS copy; the GDC warps it straight
   from there into both model views, and IVPS scales it onto the LCD. No process
@@ -135,11 +136,11 @@ gantt
     section One frame
     capture + ISP into the frame ring, 43.1 ms :0, 43ms
     GDC warp, 1 ms :43, 1ms
-    NPU (supercombo), 15.5 ms :44, 16ms
-    inputs + parse + publish, 3 ms :60, 3ms
-    model output, about 63 ms :milestone, 63, 0ms
-    wait for the next controlsd tick, up to 10 ms :63, 10ms
-    steering command, within 73 ms :milestone, 73, 0ms
+    NPU (supercombo), 16.8 ms :44, 17ms
+    inputs + parse + publish, 3 ms :61, 3ms
+    model output, about 64 ms :milestone, 64, 0ms
+    wait for the next controlsd tick, up to 10 ms :64, 10ms
+    steering command, within 74 ms :milestone, 74, 0ms
 ```
 
 ### Lateral control
@@ -325,9 +326,9 @@ source.
    tools/docker_ax630/build.sh          # -> build-ax630/bin
    ```
 
-3. **Upload.** The model (`models/supercombo.axmodel`, built with
-   [tools/model/axmodel](tools/model/axmodel/README.md)) is in the repository and
-   is sent only when it changed:
+3. **Upload.** The model (`models/supercombo.axmodel`,
+   [Model package](models/README.md)) is in the repository and is sent only
+   when it changed:
 
    ```sh
    scripts/upload_to_board.sh
@@ -373,7 +374,7 @@ firmware/       the Panda firmware (firmware/panda)
 tests/          host unit tests and the Python layout checks
 diagnostics/    replay, dataset, and HUD tools
 scripts/        SDK fetch, deploy, host tests, board-side Python
-tools/          axmodel pipeline, camera calibration, build container, route readers
+tools/          camera calibration, build container, route readers
 docs/           documentation (index in docs/README.md); docs/images holds the drive and HUD pictures
 ```
 
@@ -394,8 +395,8 @@ document that covers it and gives a reading order.
   [Lateral NN](docs/lateral-nn.md)
 - **Code and tools:** [Style guide](docs/style-guide.md) · [Host tests](tests/README.md) ·
   [Diagnostic tools](diagnostics/README.md) · [Scripts](scripts/README.md) ·
-  [Model tools](tools/model/README.md) · [axmodel pipeline](tools/model/axmodel/README.md) ·
-  [Model package](models/README.md) · [Panda firmware](firmware/panda/README.md)
+  [Model tools](tools/model/README.md) · [Model package](models/README.md) ·
+  [Panda firmware](firmware/panda/README.md)
 
 ## Acknowledgements
 

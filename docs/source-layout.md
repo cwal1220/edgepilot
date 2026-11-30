@@ -830,10 +830,6 @@ only in the board build, against `deps/ax630` from
   `scripts/upload_to_board.sh`, `scripts/run_host_tests.sh`: pinned SDK and
   board-library fetch, the arm64 build container, deploy, and host tests. See
   [Scripts](../scripts/README.md) and [Build and deploy](build-and-deploy.md).
-- `tools/model/axmodel/`: the openpilot master → axmodel pipeline (core
-  extraction, output split, calibration and evaluation data, the board
-  evaluation runner, Pulsar2 config). See
-  [axmodel pipeline](../tools/model/axmodel/README.md).
 - `tools/model/`: the recording readers. `recording_reader.py` decodes `recordd`
   routes (frame index, event log, H.264 video) and mirrors `recording_format.h`
   / `ipc_messages.h` for the analysis tools; `lane_benchmark.py` (model lanes

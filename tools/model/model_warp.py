@@ -1,9 +1,8 @@
 """모델 입력 워프의 Numpy 구현. 행렬은 src/model/model_input_transform.cc와 같다.
 
 샘플링은 고정소수점 bilinear(가중치 12비트)다. 보드의 GDC 워프와 바이트 단위로 같지는 않지만 Y 1 LSB, U/V 평균
-0.4 LSB 안이라(docs/verification.md) axmodel 보정·평가 데이터(axmodel/make_m2_data.py)가 런타임과 같은 픽셀
-분포를 갖는다. 출력은 supercombo 모델이 받는 YUV6
-텐서 배치다: 128x256에서 채널 [Y(2x,2y), Y(2x,2y+1), Y(2x+1,2y), Y(2x+1,2y+1), U, V].
+0.4 LSB 안이라(docs/verification.md) 녹화 영상으로 만든 모델 입력이 런타임과 같은 픽셀 분포를 갖는다. 출력은
+supercombo 모델이 받는 YUV6 텐서 배치다: 128x256에서 채널 [Y(2x,2y), Y(2x,2y+1), Y(2x+1,2y), Y(2x+1,2y+1), U, V].
 """
 
 from __future__ import annotations

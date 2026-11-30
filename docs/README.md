@@ -92,6 +92,5 @@ flowchart TB
 | [Diagnostic tools](../diagnostics/README.md) | the replay, dataset and HUD tools and their options |
 | [Scripts](../scripts/README.md) | build, deploy and the board-side Python |
 | [Model tools](../tools/model/README.md) | the recording readers and model analysis scripts |
-| [axmodel pipeline](../tools/model/axmodel/README.md) | building the NPU model from openpilot's release |
-| [Model package](../models/README.md) | the axmodel in the repository and its manifest |
+| [Model package](../models/README.md) | the axmodel in the repository, its checks and what its build has to do |
 | [Panda firmware](../firmware/panda/README.md) | the vendored Panda firmware and how it is flashed |

@@ -23,7 +23,7 @@ constexpr int kLeadTrajLen = 6;
 constexpr int kDesireLen = 8;
 constexpr float kModelHeight = 1.22f;
 
-// 런타임 안의 원시 출력 버퍼 배치. axmodel은 헤드를 이름 붙인 출력으로 따로 내고(split_outputs.py),
+// 런타임 안의 원시 출력 버퍼 배치. axmodel은 헤드를 이름 붙인 출력으로 따로 내고(model_output_assembly.h),
 // SupercomboModel이 그것들을 이 배치로 모은 뒤 파서가 오프셋으로 읽는다. 배치는 예전 출시 모델(65a08adc)의
 // output_slices 순서다. Smoked Cheddar(e170f08)의 출력 자체는 2580개이고 차선이 앞에 오는 다른 순서이며 action
 // 4개가 붙지만, 헤드를 이름으로 받으므로 이 버퍼 순서와는 상관없다.

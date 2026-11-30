@@ -32,8 +32,8 @@ On the board one frame takes:
 | Stage | Time on the board |
 | --- | --- |
 | warp step, both views (wall time, GDC calls and the YUV6 unpack) | ~3 ms |
-| NPU inference (one core, NPU1) | ~15.5 ms |
-| whole `modeld` frame | ~19.5 ms |
+| NPU inference (one core, NPU1) | ~16.8 ms |
+| whole `modeld` frame | ~19.6 ms |
 
 `EDGEPILOT_PROFILE=1` prints the average wall time of the warp, input, NPU and
 output stages every 30 frames. The warp step waits for both views'
@@ -165,8 +165,8 @@ convention:
 ```mermaid
 flowchart TB
     warp["this frame's warp"] --> img["image history<br>last 5 frames per tower"]
-    ctl["controlsd desire"] --> des["desire pulses<br>last 100 ticks"]
-    prev["hidden states of<br>earlier frames"] --> feat["feature history<br>last 96 ticks"]
+    ctl["controlsd desire"] --> des["desire pulses<br>last 132 ticks"]
+    prev["hidden states of<br>earlier frames"] --> feat["feature history<br>last 128 ticks"]
     img -- "t-4 and t" --> core["supercombo core<br>NPU"]
     des -- "max-pool 4:1" --> core
     feat -- "every 4th slot" --> core
@@ -199,17 +199,17 @@ three queues stay aligned.
 The runtime targets openpilot's "Smoked Cheddar" `driving_supercombo`
 (e170f08, 2026-11-24, sha256 `1fde7dcb…`) and models trained from it, with
 the history queues cut off and compiled with Pulsar2 as an axmodel whose image
-inputs are uint8. Its queues are longer than the earlier release's (desire 132
-ticks instead of 100, features 128 instead of 96), so axmodels built from the
-earlier release (`models/supercombo.axmodel`, sha256 `65a08adc…` at the source,
-and the students built from it) no longer load. The release graph's
-`action_t` input feeds the plan, lead and action heads in this model; the
-build fixes it to openpilot's default `[0.3, 0.3]` inside the axmodel (moving
-it to the board's delays, about `[0.53, 0.875]`, changes plan y by 0.4 cm at
-2 s and 1.2 cm at 4 s on average). These axmodels are built by the model
-project's pipeline; the scripts in
-[axmodel pipeline](../tools/model/axmodel/README.md) still target the earlier
-graph.
+inputs are uint8. The one in the repository, `models/supercombo.axmodel`, is
+such a trained model ([Model package](../models/README.md#current-build)).
+Its queues are longer than the earlier release's (desire 132 ticks instead of
+100, features 128 instead of 96), so axmodels built from the earlier release
+(sha256 `65a08adc…` at the source) and the models trained from it no longer
+load. The release graph's `action_t` input feeds the plan, lead and action
+heads in this model; the build fixes it to openpilot's default `[0.3, 0.3]`
+inside the axmodel (moving it to the board's delays, about `[0.53, 0.875]`,
+changes plan y by 0.4 cm at 2 s and 1.2 cm at 4 s on average). The axmodel is
+built in a separate model project;
+[Build](../models/README.md#build) lists what its build does for this runtime.
 
 `src/model/ax_engine_session.*` wraps `libax_engine`. The axmodel file stays
 mapped read-only for the session, and its pages are dropped once the engine
@@ -233,9 +233,9 @@ traffic_convention  [1, 2]             float   constant (right-hand traffic)
 ```
 
 The heads are separate outputs, with the plan split into motion, orientation,
-and std parts (`tools/model/axmodel/split_outputs.py`), so each gets its own
-quantisation range; `src/model/model_output_assembly.h` puts them back into the
-2576-float layout below. (The earlier single `[1, 2576]` output shared one
+and std parts, so each gets its own quantisation range;
+`src/model/model_output_assembly.h` puts them back into the 2576-float layout
+below. (The earlier single `[1, 2576]` output shared one
 quantisation scale across every head and made the steering wobble; it is no
 longer accepted.)
 
@@ -301,9 +301,7 @@ from. The last two floats are not used.
 - [Departure alerts](departure-alerts.md): the alert that reads the gas-press
   probability
 - [Recording](recording.md): how `ModelState` and the frames are recorded
-- [Model package](../models/README.md): the axmodel in the repository and its
-  board checks
-- [axmodel pipeline](../tools/model/axmodel/README.md): building the axmodel
-  from openpilot's release
+- [Model package](../models/README.md): the axmodel in the repository, its
+  board checks and what its build has to do
 - [Model tools](../tools/model/README.md): the recording reader and the numpy
   copy of the warp

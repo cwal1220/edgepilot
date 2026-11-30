@@ -9,7 +9,7 @@ tools themselves, their options and how to build them are in
 [Diagnostic tools](../diagnostics/README.md).
 
 Most procedures start from a `recordd` route. The host tools need only the
-route; the model checks need the board's NPU:
+route; a model check needs the board's NPU:
 
 ```mermaid
 flowchart LR
@@ -21,10 +21,9 @@ flowchart LR
         bench["lane_benchmark.py<br>stock lane comparison"]
         summary["drive_summary.py<br>per-drive summary"]
         hud["hud_tools.py, hud_snapshot<br>HUD frames"]
-        m2["make_m2_data.py eval<br>model inputs, fp32 reference"]
     end
     subgraph board["board"]
-        axrun["run_axmodel_assembled.py<br>axmodel outputs"]
+        rehearsal["rehearsal<br>the runtime with any axmodel"]
     end
     route --> planner
     route --> controls
@@ -32,14 +31,13 @@ flowchart LR
     route --> bench
     route --> summary
     route --> hud
-    route --> m2
-    m2 --> axrun
+    route --> rehearsal
     classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
     classDef group fill:#ffffff,stroke:#d1d9e0,color:#59636e
     class host,board group
-    class axrun compute
-    class route,planner,controls,dataset,bench,summary,hud,m2 proc
+    class rehearsal compute
+    class route,planner,controls,dataset,bench,summary,hud proc
 ```
 
 The replay tools never write onto a recording. An output path (the first
@@ -309,17 +307,27 @@ A model swap changes three things at once: the warp input, the temporal
 plumbing, and the network. The checks need the NPU, so the model runs on the
 board with edgepilot stopped.
 
-`tools/model/axmodel/make_m2_data.py eval` builds the fp32 reference with the
-runtime's queue semantics from a MaixCAM2 recording, and
-`tools/model/axmodel/run_axmodel_assembled.py` runs an axmodel on the same
-inputs on the board. Compare the two on the slices that drive control (plan
-lateral offset, lane positions) rather than on the raw vector, and check that
-the hidden-state slice evolves smoothly: a dead temporal buffer still produces
-plausible single-frame output.
+1. **Load.** `modeld` refuses an axmodel whose inputs or outputs differ from
+   the [contract](../models/README.md#contract), and logs every output it
+   does not read.
+2. **Rehearse.** Replay clips of recorded drives through the whole runtime
+   with the new model ([Rehearsal](rehearsal.md), with
+   `EDGEPILOT_MODEL=models/<name>.axmodel`) and record each run. Pick clips
+   with what the model has to handle: junction turns, ramps, lane changes, a
+   motorway.
+3. **Compare with fp32.** Run the same weights in fp32 on the clip's video,
+   with the rehearsal's calibration and desire and the host warp
+   (`tools/model/model_warp.py`). The fp32 weights and their runner belong to
+   the model project, not to this repository. Compare the two on what drives
+   control (the plan's yaw and lateral offset, the lane positions, the
+   steering request `replay_controls` computes from each) rather than on the
+   raw vector, and per level of lateral acceleration: a U16 range that ends
+   inside the values a sharp turn needs shows only there. Check that the
+   hidden state evolves smoothly too: a dead temporal buffer still produces
+   plausible single-frame output.
 
-Measured when the master axmodel was brought up (a 200-frame board replay):
-the board output against the host axengine runner gave a plan lateral
-difference of 0.0008 m at 2 s, and a hidden-state cosine similarity of 0.9994.
+The numbers of the current model are in
+[Current build](../models/README.md#current-build).
 
 ## Related
 
@@ -336,8 +344,8 @@ difference of 0.0008 m at 2 s, and a hidden-state cosine similarity of 0.9994.
 - [HUD](hud.md): what the renderer that `hud_snapshot` runs draws, and the
   alert sounds
 - [Model pipeline](model-pipeline.md): the warp and the NPU the model runs on
-- [axmodel pipeline](../tools/model/axmodel/README.md): building the model a
-  swap verifies
+- [Model package](../models/README.md): the model a swap replaces, its
+  contract and its board numbers
 - [Runtime options](runtime-options.md): the runtime's switches
 - [Departure alerts](departure-alerts.md): which events sound the alerts that
   `alert_sound_preview` writes

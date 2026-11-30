@@ -3,10 +3,8 @@
 [← Documentation](../../docs/README.md)
 
 Host scripts that read recorded routes and reproduce the device's model input
-pipeline, and in [`axmodel/`](axmodel/README.md) the build of the model itself.
-Use them to make a replay for the board, to measure lateral bias, to compare
-the lanes with the stock camera's, or to rebuild
-the axmodel.
+warp. Use them to summarise a drive, to compare the lanes with the stock
+camera's, or to build model inputs from a recording.
 
 Which tool reads which part of a route:
 
@@ -14,37 +12,19 @@ Which tool reads which part of a route:
 flowchart LR
     video["segments/NNN/<br>frames.bin, road.h264"]
     events["events/*.bin<br>ModelState, ControlState, CAN"]
-    video --> m2["axmodel/<br>make_m2_data.py"]
-    events --> m2
     events --> bench["lane_benchmark.py"]
     events --> summary["drive_summary.py"]
     video --> bench
-    m2 --> sets["calibration and<br>evaluation sets"]
     bench --> card["scorecard and<br>scene frames"]
     summary --> drive["per-drive summary"]
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
-    class video,events,m2,bench,sets,card,summary,drive proc
+    class video,events,bench,card,summary,drive proc
 ```
 
-All of them decode the route through `recording_reader.py`, and
-`make_m2_data.py` warps the frames with `model_warp.py`.
-
-## axmodel pipeline
-
-The MaixCAM2 model is built by [`axmodel/`](axmodel/README.md): it cuts the NPU
-core out of the openpilot master `driving_supercombo.onnx`, builds calibration
-and evaluation data, and compiles it with Pulsar2 6.0 into the axmodel that
-`modeld` loads. See [Model package](../../models/README.md) for the contract and
-the board numbers.
-
-| File | What it does |
-| --- | --- |
-| `axmodel/extract_core.py` | cuts the history queues out of the released graph and rewrites the ops Pulsar2 does not accept (opset-20 Cast, GatherND, the `Where(-inf)` mask, 2D LpNorm) into equivalent ones; fp16 is promoted to fp32 |
-| `axmodel/split_outputs.py` | exports every head as its own output so each gets its own U16 scale; the runtime puts them back together (`src/model/model_output_assembly.h`) |
-| `axmodel/make_m2_data.py` | builds the calibration and evaluation sets from MaixCAM2 recordings with inputs built like the runtime's: the numpy device warp ([`model_warp.py`](#model_warppy)) with the recorded calibration and camera mount, t-4/t pairs, recorded desire, the fp32 core's own feature history; `m2_calib_20261004.json` is the spec used on 2026-10-04 |
-| `axmodel/run_axmodel_assembled.py` | runs an axmodel on the board over a `make_m2_data.py eval` set and writes the outputs in the original 2576-float layout, for comparison with the fp32 reference |
-| `axmodel/pulsar2_u16_u8in.json` | the Pulsar2 build config: AX620E / NPU1 (one core; the AI-ISP denoiser uses the other), U16 everywhere, SmoothQuant, uint8 image inputs |
-| `axmodel/pulsar2_u16_dq_gelu_fp32.json` | the Pulsar2 config of the current build ([Current build](axmodel/README.md#current-build)): no SmoothQuant, uint8 image inputs dequantised with the normalisation (scale 1/63.75, zero point 128), the first vision Gelu and `Gelu_2` in FP32; its `layer_names` are those of the `supercombo_distill_repro` export |
+Both decode the route through `recording_reader.py`. The model itself is not
+built here: the axmodel in [Model package](../../models/README.md) comes from
+a separate model project, and that page lists what its build has to do for
+this runtime.
 
 ## Host environment
 
@@ -53,10 +33,9 @@ python3 -m venv .model-venv
 .model-venv/bin/pip install -r tools/model/requirements.txt
 ```
 
-The requirements are `numpy`, `onnx`, `onnxruntime`, `av` (the H.264 decoder
-behind `recording_reader.py`) and `pillow` (for `tools/ui/hud_tools.py`
-compose). `axmodel/` needs `onnx` and `onnxruntime`, and the Pulsar2 6.0 Docker
-image for the compile step; nothing here needs a GPU or a compiler.
+The requirements are `numpy`, `av` (the H.264 decoder behind
+`recording_reader.py`) and `pillow` (for `tools/ui/hud_tools.py` compose);
+nothing here needs a GPU or a compiler.
 
 ## Recording-driven helpers
 
@@ -134,8 +113,9 @@ its counts on a synthetic route.
 ### `model_warp.py`
 
 It holds the MaixCAM2 intrinsics once (`maixcam2_intrinsics`, the
-`src/common/app_config.h` values) for `lane_benchmark.py` and the axmodel
-calibration data, and the warp uses them.
+`src/common/app_config.h` values) for `lane_benchmark.py`, and the warp uses
+them. A script that runs a model in fp32 on a recorded drive warps the frames
+with it, so its inputs have the board's pixels.
 
 It copies the 12-bit fixed-point sampling of the CPU warp earlier builds used
 (the board's GDC matched it to about 1 LSB) and the runtime's projection:
@@ -148,9 +128,8 @@ relative 1e-5, well under a thousandth of a pixel.
 
 ## Related
 
-- [axmodel pipeline](axmodel/README.md): building the NPU model step by step
-- [Model package](../../models/README.md): the shipped axmodel, its contract and
-  board numbers
+- [Model package](../../models/README.md): the shipped axmodel, its contract,
+  its board numbers and what a build has to do
 - [Model pipeline](../../docs/model-pipeline.md): the runtime warp and model
   that these tools reproduce
 - [Recording](../../docs/recording.md): the route layout the reader decodes

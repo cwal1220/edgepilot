@@ -58,7 +58,7 @@ SupercomboModel::SupercomboModel(const char *model_file, const AppConfig &config
             throw std::runtime_error(std::string("axmodel input ") + kInputNames[i] + " is " + shape_string(t.shape) +
                                      ", not the master contract");
     }
-    // 출력은 헤드를 나눈 출력들(split_outputs.py)이다. 이름으로 찾아 제자리에 모은다. 쓰지 않는 헤드(Smoked
+    // 출력은 헤드를 나눈 출력들이다. 이름으로 찾아 제자리에 모은다. 쓰지 않는 헤드(Smoked
     // Cheddar의 out_action: 상류는 여기서 곡률을 내지만 edgepilot은 plan으로 조향한다)는 이름만 남기고 둔다.
     using model_output_assembly::kParts;
     for (int p = 0; p < model_output_assembly::kPartCount; ++p) {

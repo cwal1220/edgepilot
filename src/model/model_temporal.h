@@ -1,7 +1,7 @@
 #pragma once
 
 // openpilot master supercombo의 시간축 입력. 공개 ONNX는 이 큐들을 그래프 안에
-// 갖고 있지만 NPU 코어에서는 떼어냈으므로(tools/model/axmodel/extract_core.py) 런타임이
+// 갖고 있지만 NPU 코어에서는 떼어냈으므로(모델 빌드가 코어만 axmodel로 만든다) 런타임이
 // 같은 규약으로 관리한다. 모든 큐는 최신 값이 마지막 슬롯이고 매 프레임 한 칸씩
 // 앞으로 밀린다(특징 이력과 이미지는 복사 없이 링 인덱스만 돈다).
 //
@@ -44,8 +44,7 @@ public:
 
     // openpilot 방식 rising-edge 펄스: desire가 바뀐 틱에만 1. 0(없음)은 항상 0. 회전 desire(1, 2)가 아니게 되면
     // 이력의 회전 펄스를 지운다: 회전을 마친 뒤에도 5초 동안 모델이 회전하려 하지 않게 한다(차선 변경 펄스는
-    // 상류처럼 남긴다). tools/model/axmodel/make_m2_data.py의 desire_step이 같은 규칙이다(check_recording_reader가
-    // 대조한다).
+    // 상류처럼 남긴다). gtest_model_output이 정해진 수열 뒤에 남는 펄스를 고정한다.
     void set_desire(int desire) {
         for (int i = 1; i < static_cast<int>(desire_.size()); ++i) {
             const float current = i == desire ? 1.0f : 0.0f;

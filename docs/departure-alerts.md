@@ -36,12 +36,12 @@ same frame, the lead departure wins.
 
 ## Why
 
-**No stop lines.** The deployed model (openpilot master supercombo) does not
-output `stop_lines`, so the signal wait cannot be read from a stop line.
-Instead the alert takes "the model plans to stop here" as the sign of a wait.
-What fires the alert does not use stop lines either: the model's path opens
-beyond 10 m, or the model expects the driver to press the accelerator. So a
-wrong arming alone does not sound the alert: the model must also see the road
+**No stop lines.** The deployed model (the openpilot master supercombo graph)
+does not output `stop_lines`, so the signal wait cannot be read from a stop
+line. Instead the alert takes "the model plans to stop here" as the sign of a
+wait. What fires the alert does not use stop lines either: the model's path
+opens beyond 10 m, or the model expects the driver to press the accelerator. So
+a wrong arming alone does not sound the alert: the model must also see the road
 open or expect the car to set off.
 
 **No radar.** The car's radar input is not used. The lead comes from the model:

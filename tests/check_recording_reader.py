@@ -284,19 +284,5 @@ class ModelWarp(unittest.TestCase):
             np.testing.assert_array_less(np.abs(actual - expected), tolerance, f"{roll} {pitch} {yaw} {sbig}")
 
 
-class ModelTools(unittest.TestCase):
-    def test_desire_queue_matches_the_runtime(self):
-        """make_m2_data.py의 desire 큐가 런타임(model_temporal.h set_desire)과 같은 펄스를 남긴다. 기준값은
-        gtest_model_output(DesireSequenceMatchesTheToolQueue)과 같은 수열의 것이다. 갈리면 eval 기준과 양자화 표본이
-        보드 입력과 달라진다(회전 펄스 지우기가 빠졌던 적이 있다)."""
-        sys.path.insert(0, str(ROOT / "tools" / "model" / "axmodel"))
-        import make_m2_data
-        history, prev = np.zeros((100, 8), np.float32), np.zeros(8, np.float32)
-        for desire in (0, 3, 3, 0, 1, 1, 1, 0, 0, 2, 2, 3, 0, 1, 1, 4, 4, 0, 1, 1, 2):
-            history, prev = make_m2_data.desire_step(history, prev, desire)
-        pulses = sorted((99 - int(t), int(c)) for t, c in zip(*np.nonzero(history)))
-        self.assertEqual(pulses, [(0, 2), (2, 1), (5, 4), (9, 3), (19, 3)])
-
-
 if __name__ == "__main__":
     unittest.main()

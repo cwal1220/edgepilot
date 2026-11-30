@@ -123,9 +123,9 @@ scripts/upload_to_board.sh root@<board-ip>
 The script copies the binaries from `build-ax630/bin`, the board-side Python,
 the web console (`web_console/`, the server and its page, replaced as a whole),
 the parameter defaults, `models/supercombo.axmodel`
-([how it is built](../tools/model/axmodel/README.md)) and the learned torque
+([Model package](../models/README.md)) and the learned torque
 models `models/lateral_nn/` ([Lateral NN](lateral-nn.md)) to
-`/root/edgepilot`. The 33 MB model is sent only when its SHA-256 differs from
+`/root/edgepilot`. The 41 MB model is sent only when its SHA-256 differs from
 the board's copy; the torque models, 0.2 MB each, are sent every time. The
 Panda firmware image, when built, goes to `firmware/panda.bin.signed`; the
 Panda itself is flashed from the web console or with `panda_flash`.

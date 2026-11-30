@@ -2,17 +2,18 @@
 
 [← Documentation](../docs/README.md)
 
-The NPU model the MaixCAM2 runtime runs: the openpilot **master**
-`driving_supercombo` core as a Pulsar2 6.0 axmodel for the AX630C, with the
-checks that it is right. Read this before replacing the model.
+The NPU model the MaixCAM2 runtime runs: a driving model in the graph of
+openpilot's Smoked Cheddar `driving_supercombo`, compiled with Pulsar2 6.0 as
+an axmodel for the AX630C, with the checks that it is right. Read this before
+replacing the model.
 
 Where the model comes from and where it goes:
 
 ```mermaid
 flowchart TB
-    build["tools/model/axmodel<br>Pulsar2 build"] --> axmodel
+    build["model project<br>training, Pulsar2 build"] --> axmodel
     subgraph pkg["models/"]
-        axmodel["supercombo.axmodel<br>33 MB, NPU1, U16"]
+        axmodel["supercombo.axmodel<br>41 MB, NPU1, U16"]
         manifest["manifest.sha256<br>checksums"]
     end
     axmodel --> upload["upload_to_board.sh<br>sent when the SHA-256 differs"]
@@ -24,8 +25,8 @@ flowchart TB
     classDef group fill:#ffffff,stroke:#d1d9e0,color:#59636e
     class pkg group
     class axmodel,modeld compute
-    class build,manifest,upload proc
-    class board external
+    class manifest,upload proc
+    class build,board external
 ```
 
 ## Contents
@@ -39,10 +40,14 @@ flowchart TB
 
 The model runs with U16 activations and uint8 image inputs on the AX630C NPU.
 It is compiled for one NPU core (NPU1) because the AI-ISP denoiser always uses
-the other. It is built with
-[axmodel pipeline](../tools/model/axmodel/README.md), and
-`scripts/upload_to_board.sh` puts it on the board as
-`/root/edgepilot/models/supercombo.axmodel`.
+the other. It is trained and compiled in a separate model project (a private
+repository), not here ([Build](#build)), and `scripts/upload_to_board.sh` puts
+it on the board as `/root/edgepilot/models/supercombo.axmodel`.
+
+`supercombo.axmodel` is the default. Other builds copied into the board's
+`models/` as `<name>.axmodel` can be chosen on the web console's Steering tab
+([Start the runtime](../docs/runtime.md#start-the-runtime)); the manager falls
+back to the default when the chosen one keeps failing to load.
 
 `lateral_nn/` holds the torque feed-forward models of
 [Lateral NN](../docs/lateral-nn.md), one file per car and version, copied from
@@ -74,12 +79,10 @@ traffic_convention  [1, 2]             float
    [2576] layout by src/model/model_output_assembly.h; out_action is ignored
 ```
 
-This is the Smoked Cheddar graph (openpilot e170f08). `supercombo.axmodel` in
-this folder was built from the earlier release (desire `[1, 25, 8]`, features
-`[1, 24, 512]`) and does not load with this runtime; neither do the student
-models built from it. The heads are separate outputs so each gets its own U16
-range. The release graph's `action_t` input feeds the plan in this model, and
-the build fixes it to `[0.3, 0.3]` inside the axmodel.
+This is the Smoked Cheddar graph (openpilot e170f08, 2026-11-24). The heads
+are separate outputs so each gets its own U16 range. The release graph's
+`action_t` input feeds the plan in this model, and the build fixes it to
+`[0.3, 0.3]` inside the axmodel.
 
 Both image towers are active: the runtime warps one `1280x720` NV12 frame
 through two calibrated virtual cameras (`medmodel` fl=910 and `sbigmodel`
@@ -92,51 +95,100 @@ back through `features_buffer`.
 mismatched model fails loudly instead of being misparsed. The output layout is
 in [Model output](../docs/model-pipeline.md#model-output).
 
+Models of the release before Smoked Cheddar (desire `[1, 25, 8]`, features
+`[1, 24, 512]`) do not meet it. That covers the builds this folder held until
+2026-11-30 (sha256 `70fbc5da…` and, before 2026-11-06, `4ef2b2ab…`), which are
+in the git history.
+
 ## Current build
 
-The current build (2026-11-06, sha256 `70fbc5da…`) is the openpilot master
-weights quantised again without training: calibration on recorded drives, the
-image normalisation folded into the uint8 inputs, AdaRound weight rounding,
-and the first vision Gelu and `Gelu_2` in FP32
-([Current build](../tools/model/axmodel/README.md#current-build)). On the
-board, in closed loop on a held-out drive against the fp32 core, its plan
-lateral error at 2 s is 2.35 cm and its lane-line error 3.33 cm; the build
-before it (2026-10-04, SmoothQuant, sha256 `4ef2b2ab…`) had 7.72 cm and
-13.2 cm.
+The current build (2026-11-29, sha256 `3c4b5704…`, 41,416,610 bytes) is a
+student model: it has Smoked Cheddar's graph and was trained by distillation
+in the model project, where it is build 62 (`62_c3bw10cdthah`). Recorded
+routes name the model they ran by that name or by `supercombo`, with the same
+sha256.
 
-- It follows fp32 closely, including fp32's lateral response, and has not
-  been road-tested yet
-  ([Limits](../tools/model/axmodel/README.md#limits)).
-- Its calibration set is not in this repository. Compare a new build against
-  it on the same inputs before replacing it, as in
-  [step 5](../tools/model/axmodel/README.md#5-compare-on-the-board).
-- The calibration data must carry desire pulses, or the NPU model ignores
-  lane-change desire
-  ([Troubleshooting](../tools/model/axmodel/README.md#troubleshooting)).
+Quantisation, against the same weights in fp32:
+
+| Check | Result |
+| --- | --- |
+| Pulsar2 Reference on 32 calibration samples | plan y differs by 0.61 cm at 2 s (at most 1.7) and 2.05 cm at 4 s (at most 8.4), plan x by 0.21 m at 4 s |
+| Sharp-turn samples, NPU against fp32 slope | pose yaw rate 0.994, plan yaw at 2 s 0.998, plan lateral acceleration at 1 s 0.999; no sample at the end of a U16 range in the pose or the plan up to 6 s |
+| Desire pulses, 34 samples | the pulsed desire's probability is 0.76 in fp32 and on the NPU (they differ by 0.04 at most) |
+
+On the board (2026-11-29), eight clips of recorded drives (13.4 min: turns at
+junctions, ramps, a motorway) were replayed through the whole runtime
+([Rehearsal](../docs/rehearsal.md)) and compared with fp32 run on the same
+video, calibration and desire. At 30 km/h and above, away from blinkers and
+lane changes (6.2 min):
+
+| Plan lateral acceleration | Plan yaw at 0.62 s, board against fp32: slope, RMS | Plan y at 1.9 s: slope, RMS |
+| --- | --- | --- |
+| under 0.2 m/s² | 0.98, 0.6 mrad | 1.00, 0.9 cm |
+| 0.5 to 1.0 m/s² | 1.00, 0.7 mrad | 1.00, 1.7 cm |
+| 1.0 to 2.5 m/s² | 1.00, 0.8 mrad | 1.00, 3.1 cm |
+| 2.5 m/s² and above | 0.99, 1.9 mrad | 0.99, 9.0 cm |
+
+- Over all 12.4 min above 10 km/h, the steering request computed from the
+  board's outputs differs from the one computed from fp32's by 0.012 to
+  0.044 m/s² RMS, in Lane and Laneless mode and at every level of lateral
+  acceleration.
+- The build before it had the same weights and a calibration set without
+  sharp turns. Its U16 ranges ended inside the values a sharp turn needs: at
+  2.5 m/s² and above its plan yaw had a slope of 0.87 against fp32. This
+  build's calibration set adds 80 sharp-turn samples (208 in all).
+- Three range ends are still reached: the pose yaw rate at +0.63 rad/s (a
+  full-lock turn at 11 km/h), the plan yaw 10 s ahead, and the lane lines
+  192 m ahead. Steering reads neither of the last two.
+- These comparisons replay recorded video (H.264), not the camera, and the
+  build's check on the road is still open.
 
 ## Verification
 
-On the board the 2026-10-04 build's NPU inference took about 15.5 ms on one
-core and a whole `modeld` frame about 19.5 ms. The current build takes about
-6 % less NPU time (`ax_run_model` back to back on 2026-11-06: 9.79 ms against
-10.39 ms).
+- At load `modeld` checks every input and output against the
+  [contract](#contract).
+- On the board with the camera (2026-11-30, ten minutes): 20 fps, a `modeld`
+  frame (warp, inputs, NPU run, outputs) takes 19.6 ms on average (18.9 to
+  22.5), with no missed frame and no error. The NPU run is 16.8 ms of it
+  (`EDGEPILOT_PROFILE=1`).
+- In the eight rehearsals of 2026-11-29 the model answered every desire pulse
+  (13 lane changes, 9 turns).
 
-- On the 552-frame evaluation set the 2026-10-04 NPU1 build's output is
-  bit-identical to the earlier two-core (NPU2) build.
-- On a 200-frame replay that build's board output matched the host axengine
-  runner to 0.0008 m in plan lateral offset at 2 s, with a hidden-state cosine
-  similarity of 0.9994.
+Compare a new build with the current one on the same clips before replacing
+it, as above. A build is also checked where it is made, against its own fp32
+weights, before it is copied to a board.
 
-The master model replaced v0.9.4 because Pulsar2 6.0 and 7.0 both miscompile
-v0.9.4's Elu at U16
-([Troubleshooting](../tools/model/axmodel/README.md#troubleshooting)).
+## Build
+
+The model project trains the model and compiles it; nothing in this
+repository builds an axmodel. What a build has to do for this runtime, and why:
+
+| Step | Why |
+| --- | --- |
+| Cut the history queues (images, desire, features) off the released graph | they are cheap tensor shuffles; the runtime keeps them on the CPU, and only the network runs on the NPU |
+| Make every head its own output, with the names of `src/model/model_output_assembly.h`, and split the plan into motion, orientation and std | one U16 scale per tensor: with a single `[1, 2576]` output every value had the step of plan x (about 0.007), the plan yaw came out as 0 or ±0.007, and the steering wobbled (2026-09-29 road test) |
+| Fix `action_t` to `[0.3, 0.3]`, openpilot's default, inside the axmodel | the runtime feeds the five inputs of the contract; it applies its own delays after the model |
+| uint8 image inputs, U16 activations with MinMax ranges, S8 conv weights, AX620E target, NPU1 | the AX630C's NPU; one core, because the AI-ISP denoiser uses the other |
+| Run the first and third vision Gelu (`node_gelu`, `node_gelu_2`) in FP32 | a compiled U16 Gelu is a table interpolated over its whole calibrated input range, and these two have wide ranges (in the earlier release the first saw −150 to 138); as tables they were most of that build's error on the board |
+| Round the 61 vision conv weights with the layer's output in view (GPTQ with bias correction), then subtract the plan's remaining mean shift on the NPU from the plan head's bias | S8 weights shift the plan's mean: by up to 0.30 in raw plan values after GPTQ, 0.0007 after the subtraction (160 frames) |
+| Calibrate on recorded drives that include desire pulses and sharp turns | with zero desire only, the desire range is `[0, 0]` and the model ignores a lane change; without sharp turns the ranges clip them |
+
+Three things about Pulsar2 6.0 to know when checking a build:
+
+- **Reference is not the board.** Pulsar2's Reference mode computes Gelu
+  exactly. `pulsar2 run` on the compiled model matches the board bit for bit.
+- **Elu is miscompiled at U16**, by Pulsar2 6.0 and 7.0. That broke
+  openpilot's 0.9.4 model and is why the runtime moved to the master models.
+- **Options that do not build:** every Gelu in FP32 (`ocm alloc with ddr_swap
+  failed`), `highest_mix_precision`, and EasyQuant within Docker's 9.7 GB of
+  memory.
 
 ## Related
 
 - [Model pipeline](../docs/model-pipeline.md): how `modeld` feeds the model and
   reads its output
-- [axmodel pipeline](../tools/model/axmodel/README.md): building and checking a
-  new axmodel
+- [Rehearsal](../docs/rehearsal.md): replaying a recorded drive through the
+  runtime on the board, with any model
 - [Build and deploy](../docs/build-and-deploy.md): the upload that copies the
   model to the board
 

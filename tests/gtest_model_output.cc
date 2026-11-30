@@ -87,10 +87,9 @@ TEST(ModelTemporal, TurnDesireClearsWhenTheTurnEnds) {
     ASSERT_EQ(lane_change, 1.0f) << "차선 변경 펄스는 남긴다";
 }
 
-// 정해진 desire 수열 뒤 이력에 남는 펄스(최신 틱부터 센 칸, desire 번호). make_m2_data.py의 desire_step도 같은 값을
-// 낸다(check_recording_reader.py가 같은 수열과 기준값으로 본다). 둘이 갈리면 eval 기준과 양자화 표본이 보드 입력과
-// 달라진다.
-TEST(ModelTemporal, DesireSequenceMatchesTheToolQueue) {
+// 정해진 desire 수열 뒤 이력에 남는 펄스(최신 틱부터 센 칸, desire 번호). 모델의 양자화 보정 표본과 fp32 기준도 이
+// 규칙으로 만든 desire를 써야 보드 입력과 같다(회전 펄스 지우기가 빠졌던 적이 있다).
+TEST(ModelTemporal, DesireSequenceLeavesTheExpectedPulses) {
     SupercomboTemporalState state;
     for (int desire : {0, 3, 3, 0, 1, 1, 1, 0, 0, 2, 2, 3, 0, 1, 1, 4, 4, 0, 1, 1, 2}) {
         state.set_desire(desire);
@@ -194,7 +193,7 @@ TEST(ModelTemporal, ImageHistory) {
     ASSERT_EQ(input.back(), 7);
 }
 
-// 헤드를 나눈 axmodel 출력(split_outputs.py)을 모으면 2576 레이아웃의 모든 칸이 정확히 한 번씩
+// 헤드를 나눈 axmodel 출력을 모으면 2576 레이아웃의 모든 칸이 정확히 한 번씩
 // 제자리에 온다. 각 출력에 "가야 할 칸 번호"를 채워 확인한다.
 TEST(ModelOutputParser, SplitOutputsReassembleLayout) {
     using namespace model_output_assembly;
