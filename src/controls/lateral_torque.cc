@@ -19,10 +19,9 @@ constexpr float kJerkFilterAlpha = 1.0f / (1.0f + 1.0f / (2.0f * kPiF * 1.2f * k
 // 쓰지 않는다(상류 PR #36364). 마지막 점만 파라미터(torque_kp)다.
 constexpr float kKpSpeedsMps[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 7.5f, 10.0f, 15.0f, 30.0f};
 constexpr float kKpValues[] = {250.0f, 120.0f, 65.0f, 30.0f, 11.5f, 5.5f, 3.5f, 2.0f};
-// 저속 떨림 대책(2026-10-15). 20~50 km/h 직선에서 핸들이 1.7~2.3 Hz, 3~7도로 떨렸다(10-10~10-15 주행 7건, 조향 중
-// 직선 시간의 10~20 km/h 15.5%, 20~30 km/h 11.5%, 30~40 km/h 5.4%, 80 km/h 위 0%). 요청 곡률은 평평한데 P항과 마찰
-// 보상이 조향각을 되밀고, 그 요청이 토크 변화율 한계(3/7)에 걸려 40~50도 늦게 나가 루프가 스스로 돈다. 핸들이 가벼운
-// 저속일수록 루프 이득이 크다. 마찰 보상 deadzone과 직선 이득 배율을 저속에만 건다.
+// 저속 떨림 대책. 20~50 km/h 직선에서 핸들이 약 2 Hz로 떨렸다: 요청 곡률은 평평한데 P항과 마찰 보상이 조향각을
+// 되밀고, 그 요청이 토크 변화율 한계(3/7)에 걸려 늦게 나가 루프가 스스로 돈다. 핸들이 가벼운 저속일수록 루프 이득이
+// 크다. 마찰 보상 deadzone과 직선 이득 배율을 저속에만 건다(params/README.md의 Low-speed wheel shake).
 // 조향각 deadzone은 횡가속으로 v^2에 비례해 커진다. 그대로 두면 80 km/h 위에서 마찰 보상의 90%가 사라지므로
 // 40 km/h부터 줄여 60 km/h에서 끈다.
 // 학습한 토크 모델에 마찰 보상을 거는 곡선 범위(|목표 횡가속|, m/s²): 앞 값 아래(직선)는 모델만, 뒤
@@ -99,9 +98,8 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
     error_ = error;
 
     if (!in.active) {  // 비활성(컨트롤러를 끈 것 포함)
-        // 상류(#24606)는 적분기를 지우지 않지만 여기서는 지운다. 2026-09-25~10-06 녹화 18건의 폐루프 재생에서
-        // 남긴 적분(재결합 때 0.2~0.33 m/s²)이 정차 뒤 출발에서 차선 중심 오차를 키웠다(10-04 0.079 → 0.120 m,
-        // 10-06 0.069 → 0.090 m). 지우면 예전과 같다.
+        // 상류(#24606)는 적분기를 지우지 않지만 여기서는 지운다. 남긴 적분이 정차 뒤 출발에서 차선 중심 오차를 키웠다
+        // (docs/lateral-control.md의 Integrator).
         p_ = i_ = f_ = 0.0f;
         normalized_output_ = 0.0f;
         feedforward_ = 0.0f;
@@ -111,8 +109,8 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
     }
     // 조향을 다시 시작한 뒤 지연 틱 수 동안 비교 대상은 쉬는 동안 버퍼에 넣은 요청(측정 곡률, LateralController)이라
     // 조향의 응답이 아니다. 그 오차는 쓰지 않고 피드포워드만 낸다(P·I·마찰 0). 85도 일시정지가 15도에서 풀릴 때 비교
-    // 대상은 0.4~0.55 s 전 핸들이 약 45도였을 때의 곡률이라, 계획은 직진인데 P가 회전 쪽으로 밀었다(2026-10-14~22
-    // 주행의 해제 34번 중 30번에서 |P| > 100, 중앙값 약 360; 운전자는 반대로 잡고 있었다).
+    // 대상은 조금 전 핸들이 약 45도였을 때의 곡률이라, 계획은 직진인데 P가 회전 쪽으로 밀었다(운전자는 반대로 잡고
+    // 있었다. params/README.md의 Steering angle and LKAS fault protection).
     if (active_ticks_ < kRequestBufferLen) ++active_ticks_;
     const float control_error = active_ticks_ < delay_frames ? 0.0f : error;
 
@@ -131,7 +129,7 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
     // 중력의 횡가속 기여(-bank)를 빼려면 bank를 더한다 (2026-08-30 부호 수정)
     feedforward -= tuning.lat_accel_offset;
     // 학습 롤을 쓰면 상류처럼 roll·g를 빼고, 같은 몫인 편향 추정은 쓰지 않는다
-    if (live.use_vehicle)
+    if (live.vehicle_learned)
         feedforward -= live.roll_rad * kGravity;
     else if (params.live_bank_compensation)
         feedforward += in.road_bank_lat_accel;
@@ -146,8 +144,8 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
         // 학습한 토크 모델: 목표 궤적에 드는 토크를 직접 낸다. 편향(직진 토크), 롤·편경사(입력)와 동특성(학습한 궤적
         // 창)이 그 안에 있어 위 선형 피드포워드를 대신한다. PID와 같은 횡가속 공간으로 옮겨 섞는다.
         // 마찰 보상은 곡선에서 남긴다: 모델은 추종 오차를 모르므로 차가 늦을 때 붙는 오차 방향 토크를 내지 못한다
-        // (2026-10-16 주행에서 곡선 진입 횡가속이 요구의 92~93 %, 선형은 100~109 %). 직선에서는 모델만 쓴다(오차
-        // 잡음에 토크가 흔들려 모델의 매끄러움을 잃는다). sunnypilot NNLC의 friction_override와 같은 항이다.
+        // (곡선 진입 횡가속이 요구에 못 미쳤다, docs/lateral-nn.md). 직선에서는 모델만 쓴다(오차 잡음에 토크가 흔들려
+        // 모델의 매끄러움을 잃는다). sunnypilot NNLC의 friction_override와 같은 항이다.
         // 보낸 토크를 그대로 배운 모델은 그 마찰까지 배웠으므로 더하지 않는다(nn.curve_friction).
         const float curve = nn.curve_friction ? interp(std::fabs(desired_lat_accel),
                                                        {kNnCurveStartLatAccel, kNnCurveFullLatAccel}, {0.0f, 1.0f})
@@ -191,12 +189,12 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
 // 상류 VM.update_params(max(x, 0.1), max(sr, 0.1)). 강성 배율은 타이어 계수에 곱해진다.
 VehicleModel VehicleModel::make(const SteeringParams &params, const LiveLateralParams &live) {
     VehicleModel model;
-    const float tire_stiffness_factor = live.use_vehicle
+    const float tire_stiffness_factor = live.vehicle_learned
                                             ? params.tire_stiffness_factor * std::max(live.stiffness_factor, 0.1f)
                                             : params.tire_stiffness_factor;
-    model.steer_ratio = live.use_vehicle ? std::max(live.steer_ratio, 0.1f) : params.steer_ratio;
-    model.angle_offset_deg = live.use_vehicle ? live.angle_offset_deg : params.angle_offset_deg;
-    model.use_roll = live.use_vehicle;
+    model.steer_ratio = live.vehicle_learned ? std::max(live.steer_ratio, 0.1f) : params.steer_ratio;
+    model.angle_offset_deg = live.vehicle_learned ? live.angle_offset_deg : params.angle_offset_deg;
+    model.use_roll = live.vehicle_learned;
     model.roll_rad = live.roll_rad;
     constexpr float center_to_rear = kWheelbaseM - kCenterToFrontM;
     const auto stiffness = scale_tire_stiffness_per_mass(kWheelbaseM, kCenterToFrontM, tire_stiffness_factor);
@@ -257,7 +255,7 @@ float TorqueController::estimate_actual_curvature(float speed_mps, float steerin
 
 TorqueController::TorqueTuning TorqueController::torque_tuning(const SteeringParams &params,
                                                                const LiveLateralParams &live) {
-    const bool learned = live.use_torque;  // torqued가 사전값 ±30 %로 묶고 NaN이면 사전값으로 되돌린다
+    const bool learned = live.torque_learned;  // torqued가 사전값 ±30 %로 묶고 NaN이면 사전값으로 되돌린다
     TorqueTuning tuning;
     tuning.lat_accel_factor = learned ? live.lat_accel_factor : params.torque_lat_accel_factor;
     tuning.friction = learned ? live.friction : params.torque_friction;

@@ -63,6 +63,10 @@ clang-format --dry-run --Werror $(git ls-files '*.cc' '*.h' | grep -v '^firmware
 
 - Comments are `//` only, as Google style uses them, including the comment at
   the top of a file that says what it is for. Do not write `/* */`.
+- A comment gives the rule, its value and the reason in a sentence or two.
+  The drives, the counts and the values that were tried and rejected go to
+  the `## Evidence` section of the topic's document, and the comment names
+  that document (`docs/lateral-control.md의 Lane std`).
 - A header starts with `#pragma once`, then that comment, then the includes.
   A `.cc` file starts with the comment.
 - An `enum class` names its members in PascalCase (`LaneChangeState::Starting`).

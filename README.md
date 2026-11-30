@@ -390,7 +390,8 @@ document that covers it and gives a reading order.
 - **Operate and tune:** [Runtime options](docs/runtime-options.md) · [Parameters](params/README.md) ·
   [Diagnostics](docs/diagnostics.md) · [Verification](docs/verification.md)
 - **Design notes:** [K7 Panda port](docs/k7-panda-port.md) · [Departure alerts](docs/departure-alerts.md) ·
-  [Closed-loop replay](docs/closed-loop-replay.md) · [Flow calibration](docs/flow-calibration.md) ·
+  [Lateral control](docs/lateral-control.md) · [Closed-loop replay](docs/closed-loop-replay.md) ·
+  [Flow calibration](docs/flow-calibration.md) ·
   [Lead flow](docs/lead-flow.md) · [Lane-line filter](docs/lane-line-filter.md) ·
   [Lateral NN](docs/lateral-nn.md)
 - **Code and tools:** [Style guide](docs/style-guide.md) · [Host tests](tests/README.md) ·

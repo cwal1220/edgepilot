@@ -63,7 +63,7 @@ public:
     void update(const VehicleCanState &vehicle, double now_s, bool vehicle_fresh, bool esp12_fresh, double speed_mps,
                 bool lat_active, int apply_torque);
 
-    // use_vehicle = paramsd가 한 번이라도 냈다(상류 sm.seen). use_torque = 봉투가 유효한
+    // vehicle_learned = paramsd가 한 번이라도 냈다(상류 sm.seen). torque_learned = 봉투가 유효한
     // torqued 메시지를 받은 적이 있다. 토크 값은 그 뒤 봉투가 유효한 메시지로만 바뀐다
     // (상류 sm.all_checks(['lateralTorqueParameters'])).
     LiveLateralParams live() const { return live_; }

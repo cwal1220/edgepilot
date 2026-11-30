@@ -21,9 +21,8 @@ constexpr double kMinPlanReachM = 10.0;
 // 경로 인계 램프(1/s). 차선을 버릴 때 0.5초, 되찾을 때 0.25초.
 constexpr double kPlanMixOutRatePerS = 2.0;
 constexpr double kPlanMixInRatePerS = 4.0;
-// Lane MPC 출발 곡률에서 잰 곡률의 몫(solve_lane_mpc). 폐루프 재생(2026-10-22, 주행 다섯, 플랜트 셋)에서 곡선 유지의
-// 안쪽 치우침이 0.25로 절반이 되고(우곡선 11.0 → 5.8 cm) 0.5·1.0은 조금 더 줄 뿐이었다. 대신 차선 측정 잡음을 더
-// 따라가 0.5~3 Hz 횡가속이 0.25에서 16 %, 1.0에서 24 % 늘었다.
+// Lane MPC 출발 곡률에서 잰 곡률의 몫(solve_lane_mpc). 0이면 곡선을 도는 동안 차가 안쪽으로 치우치고, 크면 차선 측정
+// 잡음을 더 따라가 횡가속이 거칠어진다(docs/lateral-control.md의 Lane MPC).
 constexpr double kMeasuredCurvatureSeed = 0.25;
 // Lane 모드에서 모델 경로로 넘어가는 판정(update_path_source, 판정 확률 = 좌우 평균). 0.3 밑에 kFallbackEnterFrames
 // 프레임 머물러야 넘어가고, 0.15 밑이면 바로 넘어간다. 0.4 위에서 차선으로 돌아온다.
@@ -132,11 +131,9 @@ public:
 
         double left_prob = left_prob_;
         double right_prob = right_prob_;
-        // 폭 밴드를 상류 [4, 5]에서 0.5 m 올렸다. 국내 분기구간은 유도선이 차로
-        // 한가운데를 지나 흰 차선 기준 폭이 4.2~5.0 m가 되는데, 상류 값에서는
-        // 확률 0.95가 0.3 밑으로 깎여 laneless로 빠진다(2026-09-22 잠실대교 진입:
-        // 전환 14.7회/분, 우측선 거리 요동 3.7배). 실주행 폭은 p99 4.69 m라
-        // 5.5 m 위는 여전히 막는다.
+        // 폭 밴드를 상류 [4, 5]에서 0.5 m 올렸다. 국내 분기 구간은 유도선이 차로 한가운데를 지나 흰 차선 기준 폭이
+        // 4.2~5.0 m가 되고, 상류 값에서는 거기서 확률이 깎여 모델 경로로 빠진다. 5.5 m 위는 여전히 막는다
+        // (docs/lateral-control.md의 Lane width).
         double width_mod = 1.0;
         for (double t : {0.0, 1.5, 3.0}) {
             const double lane_width = interp(t * (v_ego + 7.0), lane_x_grid().data(), width.data(), width.size());
@@ -150,16 +147,12 @@ public:
         const auto std_mod = [](double value) {
             return value <= 0.15 ? 1.0 : value >= 0.4 ? 0.0 : (0.4 - value) / 0.25;
         };
-        // 모델 경로 대체 판정은 std를 최근 0.5초의 최솟값으로 본다. 차선이 또렷해도 std가 0.4를 잠깐 넘어(15경로에서
-        // 확률 0.5 넘는 프레임의 20~60%가 std 보정 1 미만) 그때마다 대체로 넘어갔다 왔다(분당 3회, 60%가 1초
-        // 안). 높은 std의 차선은 실제로 덜 맞으므로(LKA14와의 오차 p50 3.9 cm → std 0.4~0.6에서 8.5 cm) 블렌드
-        // 가중치는 그 프레임의 std로 낮추고, 0.5초 넘게 이어질 때만 경로 출처를 바꾼다. 확률이 떨어지는 교차로는 그대로다.
-        // 판정의 std 밴드는 블렌드보다 넓다(0.25~0.5, switch_std_mod). 새로 보인 차선은 std가 높아(2026-10-22 시내 주행,
-        // 재획득 88건의 처음 std 중앙값 0.62) 블렌드 밴드로는 양쪽 std가 0.3 밑으로 내려올 때까지 모델 경로에 남았다
-        // (차선이 보인 뒤 전환까지 중앙값 0.70 s, p90 1.81 s). 그 동안 차는 LKA14 차로 중앙에서 중앙값 12~27 cm
-        // 벗어나 있었지만, std 0.4~0.6인 차선의 위치 오차는 중앙값 7 cm였다. 넓힌 밴드로는 0.55 s, p90 1.31 s이고
-        // 1초 안에 다시 모델 경로로 돌아가는 재획득은 오히려 줄었다(분당 0.76 → 0.53). 0.3~0.6은 더 빠르지만 새로 차선을
-        // 쓰는 프레임의 오차 p90이 55 cm까지 갔다.
+        // 모델 경로 대체 판정은 std를 최근 0.5초의 최솟값으로 본다. 차선이 또렷해도 std는 0.4를 잠깐씩 넘는다. 높은
+        // std의 차선은 실제로 덜 맞으므로 블렌드 가중치는 그 프레임의 std로 낮추고, 0.5초 넘게 이어질 때만 경로 출처를
+        // 바꾼다. 확률이 떨어지는 교차로는 그대로다.
+        // 판정의 std 밴드는 블렌드보다 넓다(0.25~0.5, switch_std_mod). 새로 보인 차선은 std가 높아, 블렌드 밴드로는
+        // 차선이 보인 뒤에도 한동안 모델 경로에 남았다. 더 넓히면 새로 쓰는 차선의 오차가
+        // 커진다(docs/lateral-control.md의 Lane std).
         left_std_history_[std_history_index_] = left_std_;
         right_std_history_[std_history_index_] = right_std_;
         std_history_index_ = (std_history_index_ + 1) % kSwitchStdFrames;
@@ -452,13 +445,11 @@ struct LateralPlanner::Impl {
             if (lane_probability > kFallbackExitProbability) laneless_buffer = false;
         }
         const bool use_model_path = laneless_buffer;
-        // 모델 경로 구간(교차로처럼 차선이 안 보일 때)은 laneless 모드와 같은 openpilot
-        // 메인 계산(plan_yaw_target)으로 목표를 낸다. 예전에는 모델 경로 위치를 Lane MPC로 따라갔는데,
-        // 경로를 "지금 속도 x 시간" 거리에서 읽고 MPC가 곡률 변화를 눌러 25 km/h 아래에서 laneless보다
-        // 26~30% 덜 꺾고 0.3~0.4초 늦었다(2026-10-05 재생; 실주행 저속 회전의 운전자 토크 중앙값
-        // 152 vs laneless 80). MPC는 늘 차선 경로를 따르고, 둘 사이의 인계만 출력(psi·곡률)에서 섞는다.
-        // 전환 임계값(유효확률 0.3)에서는 차선 블렌드 가중치가 아직 0.51이라 한 프레임에 바꾸면 튄다
-        // (2026-09-13 실측, 전환 434회). 차선을 버리는 방향은 0.5초, 되찾는 방향은 0.25초에 섞는다.
+        // 모델 경로 구간(교차로처럼 차선이 안 보일 때)은 laneless 모드와 같은 openpilot 메인 계산(plan_yaw_target)으로
+        // 목표를 낸다. 모델 경로 위치를 Lane MPC로 따라가면 저속 회전에서 덜 꺾고 늦는다(params/README.md의 Path mode).
+        // MPC는 늘 차선 경로를 따르고, 둘 사이의 인계만 출력(psi·곡률)에서 섞는다. 전환 임계값(유효확률 0.3)에서는 차선
+        // 블렌드 가중치가 아직 0.51이라 한 프레임에 바꾸면 튄다. 차선을 버리는 방향은 0.5초, 되찾는 방향은 0.25초에
+        // 섞는다.
         const double mix_target = use_model_path ? 1.0 : 0.0;
         const double mix_step = (mix_target > plan_mix ? kPlanMixOutRatePerS : kPlanMixInRatePerS) * kDtMdl;
         plan_mix = std::clamp(mix_target, plan_mix - mix_step, plan_mix + mix_step);
@@ -469,18 +460,12 @@ struct LateralPlanner::Impl {
     // 풀이가 실패하면 MPC를 비우고 실제 곡률에서 다시 시작한다.
     void solve_lane_mpc(const MpcReferences &references, float v_ego, float measured_curvature,
                         const std::array<double, kTrajectorySize> &path_t) {
-        // 회전 반경: 곡선에서 카메라 점(차선 기준점)이 곡률에 비례해 옆으로 움직이는 몫. 잰 카메라 레버(car_specs)를 쓴다.
-        // 예전 값 (L − a) − a/(L·cR)·v²(tire_stiffness_factor 0.83)는 60 km/h에서 0.75 m(잰 값 1.52 m)이고 80 km/h부터
-        // 0이라, MPC가 미끄럼 몫을 작게 보고 곡률을 더 요구해 차가 곡선 안쪽에 섰다(2026-11-07~22 주행 12개, 1 m/s² 넘는
-        // 곡선에서 모델 차선 기준 7~8 cm). 폐루프 재생(Lane 모드 주행 7개, 60 km/h 넘는 자유 주행 97분)에서 안쪽 치우침이
-        // 7.4 → 2.7 cm(유지 5.0 → 1.4, 탈출 4.3 → 0.1), 차로 중앙 RMS 8.2 → 7.7 cm, p95 15.8 → 14.2 cm였고 주행 일곱
-        // 모두 줄었다. 30~60 km/h는 안쪽 6.5 → 2.0 cm, RMS 그대로였고 0.5~3 Hz 횡가속도 그대로였다. 상류(0)는 9.2 cm였다.
-        // 60 km/h 아래에서는 레버를 1.5 m에서 묶는다(car_specs lane_mpc_rotation_radius_m).
+        // 회전 반경: 곡선에서 카메라 점(차선 기준점)이 곡률에 비례해 옆으로 움직이는 몫. 잰 카메라 레버(car_specs)를
+        // 쓰고 60 km/h 아래에서는 1.5 m에서 묶는다(lane_mpc_rotation_radius_m). 예전 값 (L − a) − a/(L·cR)·v²는 미끄럼
+        // 몫을 작게 봐서, MPC가 곡률을 더 요구해 차가 곡선 안쪽에 섰다(docs/closed-loop-replay.md의 Pose correction).
         const double rotation_radius = lane_mpc_rotation_radius_m(v_ego);
-        // lane 모드도 laneless와 같은 스케줄. heading은 차선 경로에서 나오므로
-        // 고속에서 heading 고정 1.0이면 횡 offset에 대한 DC 강성이 0이 되어
-        // 커브에서 바깥쪽 0.3~0.5m 평형이 생긴다(2026-08-25 실측: 요구곡률
-        // 3.4% 부족 + 바깥 offset +0.375m).
+        // lane 모드도 laneless와 같은 스케줄. heading은 차선 경로에서 나오므로 고속에서 heading 고정 1.0이면 횡
+        // offset에 대한 DC 강성이 0이 되어 커브에서 바깥쪽 0.3~0.5 m 평형이 생긴다(docs/lateral-control.md의 Lane MPC).
         const double heading_weight = v_ego <= 5.0f ? 1.0 : v_ego >= 10.0f ? 0.15 : 1.0 - (v_ego - 5.0) * 0.17;
         LateralMpcWeights weights;
         weights.path = lane_path_weight;
@@ -511,7 +496,7 @@ struct LateralPlanner::Impl {
         target->valid = true;
         target->capture_timestamp_ns = model.capture_timestamp_ns;
         target->mpc_solution_valid = mpc_valid;
-        target->laneless_mode = use_model_path;
+        target->uses_model_path = use_model_path;
         target->lane_left_y_m = static_cast<float>(lane_planner.near_left_y());
         target->lane_right_y_m = static_cast<float>(lane_planner.near_right_y());
         target->lane_width_m = static_cast<float>(lane_planner.lane_width());

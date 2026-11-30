@@ -351,6 +351,11 @@ Libraries `control_core` and `controls`, process `controlsd`.
   single-track model (learned or manual steering ratio, stiffness, angle
   offset and roll) as a plain value that the controller and the replay tools
   build where they need it.
+- `engagement.*`: the engagement state machine the controller steps each
+  tick: engage on SET released and disengage on CANCEL, then from the tick's
+  block reason a disengagement, a refused engage request, the 1 s wait for
+  the Panda's permission, or the disengage warning (3 s for a soft-disable
+  reason; after 0.5 s of lost inputs, with a disengagement at 3 s).
 - `angle_fault_guard.*`: the 85° rule's state: counts the time above 85°,
   turns the steer request off before the MDPS fault and decides when a
   driver-held turn may be steered again; the upstream two-frame cut when the
@@ -361,10 +366,10 @@ Libraries `control_core` and `controls`, process `controlsd`.
 - `lateral_nn_select.*`: watches the chosen model, loads a new choice in the
   background, swaps it in and writes the status the web console shows.
 - `lateral_target.h`: declares the controller's two per-tick inputs:
-  `LateralTarget`, the planner-to-controller interface, and `LateralPath`, the
-  steering-usability gate (reach and point count) that `control_holds.*`
-  reduces `modelState` to. There is no path geometry; curvature comes from
-  the MPC.
+  `LateralTarget`, the planner-to-controller interface, and
+  `PathAvailability`, the steering-usability gate (reach and point count)
+  that `control_holds.*` reduces `modelState` to. There is no path geometry;
+  curvature comes from the MPC.
 - `adaptive_cruise.*`, `departure_alert.*`: vision cruise setpoint control and
   departure alerting ([Lead flow](lead-flow.md),
   [Departure alerts](departure-alerts.md)).

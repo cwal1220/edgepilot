@@ -1519,6 +1519,16 @@ class BevTest(unittest.TestCase):
                          (cpp_value(scene, "kMinDrawDistance"), cpp_value(scene, "kMaxDrawDistance")))
         self.assertEqual(js_value(data, "DRIVE_GEAR"),
                          cpp_value(cpp(ROOT / "src" / "car" / "can_frame.h"), "kGearDrive"))
+        # 출발 알림 종류의 번호(DepartureAlertType)와, controlsd가 출발 알림에 넣는 가속 확률의 칸(2초 뒤)
+        alert_enum = re.search(r"enum class DepartureAlertType : uint32_t \{([^}]*)\};",
+                               cpp(ROOT / "src" / "controls" / "departure_alert.h")).group(1)
+        cpp_alerts = {name: float(value) for name, value in re.findall(r"(\w+) = (\d+)", alert_enum)}
+        page_alerts = js_object(data, "DEPARTURE_ALERT")
+        self.assertEqual({name.lower(): value for name, value in page_alerts.items()},
+                         {name.lower(): value for name, value in cpp_alerts.items()})
+        tick = cpp(ROOT / "src" / "controls" / "controls_tick.cc")
+        self.assertEqual(js_value(data, "GAS_PRESS_HORIZON"),
+                         float(re.search(r"input\.gas_press_prob = [^;]*gas_press_probs\[(\d+)\]", tick).group(1)))
         # 곡률 호를 그리는 최저 속도(ARC.speed m/s)는 BEV 안내 문구에 km/h로 적혀 있다(문구는 bev.js보다 먼저 뜬다)
         arc_kph = round(js_object(bev, "ARC")["speed"] * 3.6)
         for lang in LANGUAGES:

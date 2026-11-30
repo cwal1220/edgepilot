@@ -100,8 +100,8 @@ VehicleCanState ready_vehicle(double t = 1.0, float speed_kph = 60.0f) {
     return vehicle;
 }
 
-LateralPath usable_path() {
-    LateralPath path;
+PathAvailability usable_path() {
+    PathAvailability path;
     path.usable_for_steering = true;
     path.point_count = 30;
     path.reach_m = 60.0f;
@@ -324,7 +324,7 @@ TEST(VehicleModel, AngleMapInvertsCurvatureAtAngle) {
     const SteeringParams params;
     LiveLateralParams live;
     for (bool use_vehicle : {false, true}) {
-        live.use_vehicle = use_vehicle;
+        live.vehicle_learned = use_vehicle;
         live.steer_ratio = 15.9f;
         live.stiffness_factor = 1.1f;
         live.angle_offset_deg = -1.4f;

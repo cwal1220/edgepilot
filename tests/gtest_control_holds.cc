@@ -31,7 +31,7 @@ void collapse_plan(ModelState *state) {
 
 TEST(ControlHolds, ModelPathAdapter) {
     const ModelState state = usable_model_state();
-    const LateralPath path = path_from_model_state(state, 1'100'000'000ULL, 250'000'000ULL);
+    const PathAvailability path = path_from_model_state(state, 1'100'000'000ULL, 250'000'000ULL);
     // 모델 경로 변환의 유효 판정
     ASSERT_TRUE(path.usable_for_steering);
     // 모델 경로 변환은 앞쪽 plan 점을 모두 센다
@@ -41,7 +41,7 @@ TEST(ControlHolds, ModelPathAdapter) {
     // 정차에서 plan이 몇 미터로 주저앉으면 점 수는 충분해도 조향에 못 쓴다.
     ModelState short_state = state;
     collapse_plan(&short_state);
-    const LateralPath short_path = path_from_model_state(short_state, 1'100'000'000ULL, 250'000'000ULL);
+    const PathAvailability short_path = path_from_model_state(short_state, 1'100'000'000ULL, 250'000'000ULL);
     // plan 도달 거리가 짧으면 조향 게이트에서 막힌다
     ASSERT_FALSE(short_path.usable_for_steering);
     ASSERT_FALSE(short_path.model_lost) << "모델 끊김이 아니라 짧은 경로";

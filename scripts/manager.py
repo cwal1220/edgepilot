@@ -180,6 +180,84 @@ def write_json_atomic(path: str, document: dict):
         raise
 
 
+class DrivingModel:
+    """주행 모델 고르기와 그 기록. 인자 > EDGEPILOT_MODEL > 웹 콘솔의 고르기 > 기본을 정하고(resolve_model), 매니저가
+    1초마다 부르는 poll이 고르기 파일과 modeld의 거듭된 종료를 보고 다시 정한다. 정한 것은 상태 파일(tmpfs, 웹 콘솔이
+    읽는다)과 모델 기록(params, recordd가 route마다 복사한다)에 남긴다. 프로세스를 다시 띄우는 것은 매니저가 한다."""
+
+    def __init__(self, argument: Optional[str], selection_path: str, status_path: str, record_path: str):
+        self.argument = argument
+        self.selection_path = selection_path
+        self.status_path = status_path
+        self.record_path = record_path
+        self.digests: Dict[str, Tuple[Optional[Tuple[int, int]], str]] = {}  # 경로 -> (파일 stamp, sha256)
+        self.selection_stamp = file_stamp(selection_path)
+        self.failed = ""  # 이번 고르기로 modeld가 거듭 죽은 모델(고르기 파일이 바뀌면 잊는다)
+        self.choice = resolve_model(argument, selection_path)
+
+    @property
+    def path(self) -> str:
+        return self.choice.path
+
+    def poll(self, modeld_quick_exits: int) -> bool:
+        """고르기 파일이 바뀌었거나 고른 모델로 modeld가 거듭 죽었으면(modeld_quick_exits) 모델을 다시 정한다. 정한 것이
+        달라졌으면 상태와 기록을 쓰고 참(모델 경로는 그대로이고 출처나 오류만 바뀐 경우도 참이다)."""
+        stamp = file_stamp(self.selection_path)
+        if stamp != self.selection_stamp:
+            self.selection_stamp = stamp
+            self.failed = ""
+        if (self.choice.source == "selection" and modeld_quick_exits >= MODEL_QUICK_EXITS_FOR_FALLBACK
+                and self.failed != self.choice.path):
+            print(f"manager: modeld keeps exiting with {self.choice.path}, back to {DEFAULT_MODEL_PATH}", flush=True)
+            self.failed = self.choice.path
+        choice = resolve_model(self.argument, self.selection_path, self.failed)
+        if choice == self.choice:
+            return False
+        self.choice = choice
+        self.write_status()
+        return True
+
+    def write_status(self):
+        choice = self.choice
+        try:
+            write_json_atomic(self.status_path, {"model": choice.path, "source": choice.source,
+                                                 "selected": choice.selected, "error": choice.error,
+                                                 "unix_time": time.time()})
+        except OSError as exc:
+            print(f"manager: cannot write {self.status_path}: {exc}", flush=True)
+        self.write_record()
+
+    def digest(self, path: str) -> str:
+        """모델 파일의 sha256(보드에서 37 MB에 약 0.3초라 파일 stamp가 같으면 다시 계산하지 않는다), 못 읽으면 ""."""
+        stamp = file_stamp(path)
+        cached = self.digests.get(path)
+        if cached is None or cached[0] != stamp:
+            try:
+                cached = (stamp, sha256_file(path) if stamp is not None else "")
+            except OSError:
+                cached = (stamp, "")
+            self.digests[path] = cached
+        return cached[1]
+
+    def write_record(self):
+        """params/driving_model_running.json: modeld에 준 모델과 그 sha256, 출처. recordd가 route를 열 때 복사하므로
+        주행 기록마다 실제로 달린 모델이 남는다(고르기 파일은 바라는 것이고, 기본 모델로 돌아갔거나 EDGEPILOT_MODEL이
+        있으면 다르다). 같은 내용이면 다시 쓰지 않는다."""
+        choice = self.choice
+        record = {"model": choice.path, "axmodel_sha256": self.digest(choice.path), "source": choice.source,
+                  "selected": choice.selected, "error": choice.error}
+        try:
+            with open(self.record_path, encoding="utf-8") as file:
+                if json.load(file) == record:
+                    return
+        except (OSError, ValueError):
+            pass
+        try:
+            write_json_atomic(self.record_path, record)
+        except OSError as exc:
+            print(f"manager: cannot write {self.record_path}: {exc}", flush=True)
+
+
 class LatestPublisher:
     def __init__(self, name: str, payload_size: int):
         path = "/dev/shm/" + name.lstrip("/")
@@ -349,16 +427,12 @@ class Manager:
             raise ValueError(
                 f"Usage: {argv[0] if argv else 'manager.py'} [supercombo.axmodel]"
             )
-        self.argument_model = argv[1] if len(argv) >= 2 else None
-        self.selection_path = os.path.join(params_dir(), MODEL_SELECTION_FILE)
-        self.model_status_path = os.environ.get("EDGEPILOT_DRIVING_MODEL_STATUS") or MODEL_STATUS_PATH
-        self.model_record_path = os.path.join(params_dir(), MODEL_RECORD_FILE)
-        self.model_digests: Dict[str, Tuple[Optional[Tuple[int, int]], str]] = {}  # 경로 -> (파일 stamp, sha256)
-        self.selection_stamp = file_stamp(self.selection_path)
-        self.failed_model = ""  # 이번 고르기로 modeld가 거듭 죽은 모델(고르기 파일이 바뀌면 잊는다)
-        self.model_choice = resolve_model(self.argument_model, self.selection_path)
-        self.model = self.model_choice.path
-        print(f"manager: model {self.model} ({self.model_choice.source})", flush=True)
+        self.driving_model = DrivingModel(
+            argv[1] if len(argv) >= 2 else None, os.path.join(params_dir(), MODEL_SELECTION_FILE),
+            os.environ.get("EDGEPILOT_DRIVING_MODEL_STATUS") or MODEL_STATUS_PATH,
+            os.path.join(params_dir(), MODEL_RECORD_FILE))
+        self.model = self.driving_model.path  # modeld에 준 모델
+        print(f"manager: model {self.model} ({self.driving_model.choice.source})", flush=True)
         os.environ.setdefault("EDGEPILOT_PANDA_TX", "1")
         os.environ.setdefault("EDGEPILOT_PANDA_ENGAGED", "1")
         os.environ.setdefault("EDGEPILOT_PANDA_SAFETY", "hyundaiCommunity")
@@ -462,64 +536,14 @@ class Manager:
         except ProcessLookupError:
             pass
 
-    def write_model_status(self):
-        choice = self.model_choice
-        try:
-            write_json_atomic(self.model_status_path, {"model": choice.path, "source": choice.source,
-                                                       "selected": choice.selected, "error": choice.error,
-                                                       "unix_time": time.time()})
-        except OSError as exc:
-            print(f"manager: cannot write {self.model_status_path}: {exc}", flush=True)
-        self.write_model_record()
-
-    def model_digest(self, path: str) -> str:
-        """모델 파일의 sha256(보드에서 37 MB에 약 0.3초라 파일 stamp가 같으면 다시 계산하지 않는다), 못 읽으면 ""."""
-        stamp = file_stamp(path)
-        cached = self.model_digests.get(path)
-        if cached is None or cached[0] != stamp:
-            try:
-                cached = (stamp, sha256_file(path) if stamp is not None else "")
-            except OSError:
-                cached = (stamp, "")
-            self.model_digests[path] = cached
-        return cached[1]
-
-    def write_model_record(self):
-        """params/driving_model_running.json: modeld에 준 모델과 그 sha256, 출처. recordd가 route를 열 때 복사하므로
-        주행 기록마다 실제로 달린 모델이 남는다(고르기 파일은 바라는 것이고, 기본 모델로 돌아갔거나 EDGEPILOT_MODEL이
-        있으면 다르다). 같은 내용이면 다시 쓰지 않는다."""
-        choice = self.model_choice
-        record = {"model": choice.path, "axmodel_sha256": self.model_digest(choice.path), "source": choice.source,
-                  "selected": choice.selected, "error": choice.error}
-        try:
-            with open(self.model_record_path, encoding="utf-8") as file:
-                if json.load(file) == record:
-                    return
-        except (OSError, ValueError):
-            pass
-        try:
-            write_json_atomic(self.model_record_path, record)
-        except OSError as exc:
-            print(f"manager: cannot write {self.model_record_path}: {exc}", flush=True)
-
     def check_model_choice(self):
-        """1초마다: 고르기 파일이 바뀌었거나 고른 모델로 modeld가 거듭 죽었으면 모델을 다시 정하고, 달라졌으면 modeld를
-        새 모델로, recordd를 새 route로 다시 띄운다(매니저가 멈춘 것이라 빠른 종료로 세지 않는다). 모델 기록을 먼저 쓰고
-        recordd는 1초 뒤에 뜨므로 새 route의 params 사본에 새 모델이 들어간다."""
-        stamp = file_stamp(self.selection_path)
-        if stamp != self.selection_stamp:
-            self.selection_stamp = stamp
-            self.failed_model = ""
+        """1초마다: 주행 모델을 다시 정하고(DrivingModel.poll), 달라졌으면 modeld를 새 모델로, recordd를 새 route로 다시
+        띄운다(매니저가 멈춘 것이라 빠른 종료로 세지 않는다). 모델 기록은 poll이 먼저 썼고 recordd는 1초 뒤에 뜨므로 새
+        route의 params 사본에 새 모델이 들어간다."""
         modeld = self.procs.get("modeld")
-        if (modeld is not None and self.model_choice.source == "selection"
-                and modeld.quick_exits >= MODEL_QUICK_EXITS_FOR_FALLBACK and self.failed_model != self.model):
-            print(f"manager: modeld keeps exiting with {self.model}, back to {DEFAULT_MODEL_PATH}", flush=True)
-            self.failed_model = self.model
-        choice = resolve_model(self.argument_model, self.selection_path, self.failed_model)
-        if choice == self.model_choice:
+        if not self.driving_model.poll(modeld.quick_exits if modeld is not None else 0):
             return
-        self.model_choice = choice
-        self.write_model_status()
+        choice = self.driving_model.choice
         if choice.path == self.model:
             return
         print(f"manager: driving model {self.model} -> {choice.path} ({choice.source})", flush=True)
@@ -555,7 +579,7 @@ class Manager:
             signal.signal(sig, self.handle_signal)
 
         self.previous_usb_role = prepare_board("pandad" in self.procs)
-        self.write_model_status()
+        self.driving_model.write_status()
         waiting = []  # camerad가 자리 잡기를 기다리는 화면·기록
         for state in self.procs.values():
             if state.spec.name in CAMERA_DEPENDENTS and not self.camera_settled():

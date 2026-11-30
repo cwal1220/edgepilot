@@ -43,8 +43,8 @@ VehicleCanState ready_vehicle(double timestamp_s = 1.0) {
     return vehicle;
 }
 
-LateralPath replay_path() {
-    LateralPath path;
+PathAvailability replay_path() {
+    PathAvailability path;
     path.usable_for_steering = true;
     path.point_count = 30;
     path.reach_m = 60.0f;
@@ -319,7 +319,7 @@ TEST(LateralController, LargeAngleHoldCoversStopAndEngage) {
     vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = 0.0f;
     vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = 0.0f;
     vehicle.cluster_speed_raw = 0.0f;
-    LateralPath stopped_path = replay_path();
+    PathAvailability stopped_path = replay_path();
     stopped_path.usable_for_steering = false;
     int frame = 0;
     auto step = [&]() {
@@ -371,10 +371,10 @@ TEST(LateralController, PathFlickerDebounce) {
     LateralControllerConfig config;
     config.force_engaged = true;
     LateralController controller(config);
-    LateralPath bad = replay_path();
+    PathAvailability bad = replay_path();
     bad.usable_for_steering = false;
     double t = 1.0;
-    auto step = [&](const LateralPath &path) {
+    auto step = [&](const PathAvailability &path) {
         VehicleCanState vehicle = ready_vehicle(t);
         const auto r = controller.update(path, replay_target(), vehicle, t, 0);
         t += 0.01;
@@ -395,7 +395,7 @@ TEST(LateralController, PathFlickerDebounce) {
 TEST(LateralController, EngageAllowedWithUnavailablePath) {
     LateralControllerConfig config;
     LateralController controller(config);
-    LateralPath bad = replay_path();
+    PathAvailability bad = replay_path();
     bad.usable_for_steering = false;
     VehicleCanState vehicle = ready_vehicle(1.0);
     vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = 0.0f;
@@ -445,7 +445,7 @@ TEST(LateralController, SoftReasonRejectsEngageWhileStopped) {
     LateralControllerConfig config;
     LateralController controller(config);
     controller.set_calibration_status(CalibrationStatus::Uncalibrated);
-    LateralPath stopped_path = replay_path();
+    PathAvailability stopped_path = replay_path();
     stopped_path.usable_for_steering = false;
     VehicleCanState vehicle = ready_vehicle(1.0);
     vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph =
@@ -983,8 +983,8 @@ TEST(LateralController, NewPlanIsBlendedInOverFiveTicks) {
     }
 }
 
-// 모델 경로 읽기 앞섬은 모델 경로 목표(laneless_mode)에만 더한다: 차선 MPC 목표의 목표 곡률은 앞섬과 상관없이 같고, 모델 경로
-// 목표는 경로 지연 + 앞섬에서 읽은 값(lag_adjusted_curvature)이 된다.
+// 모델 경로 읽기 앞섬은 모델 경로 목표(uses_model_path)에만 더한다: 차선 MPC 목표의 목표 곡률은 앞섬과 상관없이 같고,
+// 모델 경로 목표는 경로 지연 + 앞섬에서 읽은 값(lag_adjusted_curvature)이 된다.
 TEST(LateralController, ModelPathReadLeadOnlyForModelPath) {
     LateralTarget target = replay_target();
     for (int i = 0; i < kLateralControlN; ++i) {  // 곡률이 커지는 plan: ψ = 0.002·t²
@@ -993,7 +993,7 @@ TEST(LateralController, ModelPathReadLeadOnlyForModelPath) {
     }
     const auto run = [&](bool model_path, float lead) {
         LateralTarget t = target;
-        t.laneless_mode = model_path;
+        t.uses_model_path = model_path;
         LateralControllerConfig config;
         config.force_engaged = true;
         config.steering_params.model_path_read_lead_s = lead;
@@ -1055,11 +1055,11 @@ TEST(LateralController, InactiveDesiredTracksActual) {
     LateralController controller(config);
     const float v = 60.0f / 3.6f;
     const float step = kMaxLateralJerk / (v * v) * kCurvatureRateWindowS;
-    LateralPath blocked = replay_path();
+    PathAvailability blocked = replay_path();
     blocked.usable_for_steering = false;
     LateralControlOutput r;
     int tick = 0;
-    const auto step_once = [&](const LateralPath &path) {
+    const auto step_once = [&](const PathAvailability &path) {
         const double t = 1.0 + 0.01 * tick;
         VehicleCanState vehicle = ready_vehicle(t);
         vehicle.steering_angle_deg = 10.0f;
@@ -1246,12 +1246,12 @@ TEST(LateralController, HoldAngleCapsOwnSteeringOnly) {
 
 LiveLateralParams odd_live_params() {
     LiveLateralParams live;
-    live.use_vehicle = true;
+    live.vehicle_learned = true;
     live.steer_ratio = 13.1f;
     live.stiffness_factor = 0.7f;
     live.angle_offset_deg = 2.5f;
     live.roll_rad = 0.04f;
-    live.use_torque = true;
+    live.torque_learned = true;
     live.lat_accel_factor = 3.0f;
     live.lat_accel_offset = 0.2f;
     live.friction = 0.05f;
@@ -1315,7 +1315,7 @@ TEST(LateralController, ParamsdInvalidBlocksOnlyWhenUsed) {
     EXPECT_TRUE(invalid.soft_disabling);
     EXPECT_TRUE(invalid.active);
     LiveLateralParams unseen = odd_live_params();
-    unseen.use_vehicle = false;
+    unseen.vehicle_learned = false;
     controller.set_live_params(unseen, false);
     ASSERT_NE(controller.update(replay_path(), replay_target(), vehicle, 1.03, 3).active_block,
               BlockReason::ParamsdInvalid)
@@ -1376,7 +1376,7 @@ struct EngagedDrive {
     int frame = 0;
 
     explicit EngagedDrive(LateralControllerConfig c = {}) : config(c), controller(config) {}
-    LateralControlOutput tick(const LateralPath &path, const LateralTarget &target, bool panda_allowed = true,
+    LateralControlOutput tick(const PathAvailability &path, const LateralTarget &target, bool panda_allowed = true,
                               bool fresh_can = true) {
         t += 0.01;
         if (fresh_can) {
@@ -1399,8 +1399,8 @@ struct EngagedDrive {
     }
 };
 
-LateralPath lost_model_path() {
-    LateralPath path;
+PathAvailability lost_model_path() {
+    PathAvailability path;
     path.model_lost = true;
     return path;
 }
@@ -1491,7 +1491,7 @@ TEST(LateralController, SoftDisableTimerKeepsCountingThroughOtherReasons) {
     EngagedDrive drive;
     ASSERT_TRUE(drive.engage().engaged);
     drive.controller.set_calibration_status(CalibrationStatus::Invalid);
-    LateralPath short_path = replay_path();
+    PathAvailability short_path = replay_path();
     short_path.usable_for_steering = false;
     LateralControlOutput r;
     const double start = drive.t;

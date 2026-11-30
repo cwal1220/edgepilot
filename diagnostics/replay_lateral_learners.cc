@@ -162,7 +162,7 @@ int main(int argc, char **argv) {
         const VehicleParamsInput &in = learners.last_vehicle_input();
         const LiveLateralParams live = learners.live();
         if (count_metric && cs.active && in.inputs_fresh && in.yaw_rate_valid && in.speed_mps > 12.0 &&
-            std::fabs(cs.desired_curvature) < 3e-4f && live.use_vehicle) {
+            std::fabs(cs.desired_curvature) < 3e-4f && live.vehicle_learned) {
             const double angle_curv = VehicleModel::make(sp, live).curvature_at_angle(
                 static_cast<float>(in.speed_mps), static_cast<float>(in.steering_angle_deg));
             const double yaw_curv = -in.yaw_rate_rad_s / in.speed_mps;  // 좌측 양수 → 우측 양수

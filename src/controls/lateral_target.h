@@ -1,7 +1,7 @@
 #pragma once
 
 // LateralController의 틱 입력 둘: LateralPlanner(횡방향 MPC)가 만드는 횡방향 계획(LateralTarget, 생산자는 controlsd의
-// MPC 하나뿐이다)과 모델 plan의 조향 가용성(LateralPath).
+// MPC 하나뿐이다)과 모델 plan의 조향 가용성(PathAvailability).
 
 #include <cstdint>
 
@@ -27,7 +27,7 @@ enum class Desire : int {
 
 // 모델 plan을 조향 가용성 gate로만 환산한 것(control_holds.h path_from_model_state). 목표 곡률은 MPC(LateralTarget)가
 // 내므로 경로 기하는 없다. 쓸 수 없으면 모델이 낡았거나(model_lost) 경로가 짧다.
-struct LateralPath {
+struct PathAvailability {
     int point_count = 0;
     float reach_m = 0.0f;
     bool usable_for_steering = false;
@@ -42,7 +42,9 @@ struct LateralTarget {
     // 취급해 나이 보정을 건너뛴다.
     uint64_t capture_timestamp_ns = 0;
     bool mpc_solution_valid = false;
-    bool laneless_mode = false;
+    // 이 계획이 모델 경로(plan 방향각)에서 왔다: Laneless 모드이거나, Lane 모드에서 차선이 흐려 모델 경로로 간
+    // 구간이다. 설정(SteeringParams::laneless_mode)과 다르다.
+    bool uses_model_path = false;
     float target_y_m = 0.0f;
     Desire desire = Desire::None;
     // 차선 변경 단계와 방향(-1 왼쪽, 1 오른쪽). HUD 표시용.

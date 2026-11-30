@@ -49,7 +49,7 @@ TEST(LateralPlanner, LanelessUsesPlanYawLikeUpstream) {
     // 일정 곡률 plan: 2·ψ(t)/(v·t) − ψ̇/v = 2κ − κ = κ
     LateralTarget turn = planner.update(model_for(0.002f, 0.0f), vehicle, steering_input(v));
     ASSERT_TRUE(turn.valid);
-    ASSERT_TRUE(turn.laneless_mode);
+    ASSERT_TRUE(turn.uses_model_path);
     ASSERT_TRUE(turn.mpc_solution_valid);
     EXPECT_NEAR(lag_adjusted_curvature(turn, v, 0.0f, 0.34f), 0.002f, 1e-5f) << "일정 곡률 plan은 그 곡률";
     EXPECT_NEAR(lag_adjusted_curvature(turn, v, 0.1f, 0.34f), 0.002f, 1e-5f) << "plan 나이와 무관";
@@ -123,7 +123,7 @@ TEST(LateralPlanner, CancelledLaneChangeKeepsTheLanes) {
     VehicleCanState vehicle{};
     LateralTarget r;
     for (int i = 0; i < 40; ++i) r = planner.update(ms, vehicle, steering_input(v));
-    ASSERT_FALSE(r.laneless_mode);
+    ASSERT_FALSE(r.uses_model_path);
     vehicle.left_blinker = true;
     r = planner.update(ms, vehicle, steering_input(v));
     vehicle.driver_torque = 300;  // 깜빡이 쪽(왼쪽)으로 민다
@@ -140,7 +140,7 @@ TEST(LateralPlanner, CancelledLaneChangeKeepsTheLanes) {
     ASSERT_EQ(r.lane_change_state, LaneChangeState::Off);
     vehicle.driver_torque = 0;
     for (int i = 0; i < 20; ++i) {
-        EXPECT_FALSE(r.laneless_mode) << "취소 뒤 " << i << "프레임: 차선이 또렷하면 모델 경로로 빠지지 않는다";
+        EXPECT_FALSE(r.uses_model_path) << "취소 뒤 " << i << "프레임: 차선이 또렷하면 모델 경로로 빠지지 않는다";
         r = planner.update(ms, vehicle, steering_input(v));
     }
 }
@@ -204,15 +204,15 @@ TEST(LateralPlanner, BlinkerAloneKeepsTheModelPathFallback) {
     VehicleCanState vehicle{};
     LateralTarget r;
     for (int i = 0; i < 40; ++i) r = planner.update(ms, vehicle, steering_input(v));
-    ASSERT_TRUE(r.laneless_mode) << "약한 차선이면 모델 경로";
+    ASSERT_TRUE(r.uses_model_path) << "약한 차선이면 모델 경로";
     vehicle.left_blinker = true;
     for (int i = 0; i < 40; ++i) r = planner.update(ms, vehicle, steering_input(v));
     EXPECT_EQ(r.lane_change_state, LaneChangeState::PreLaneChange);
-    EXPECT_TRUE(r.laneless_mode) << "깜빡이만으로는 대체를 끄지 않는다";
+    EXPECT_TRUE(r.uses_model_path) << "깜빡이만으로는 대체를 끄지 않는다";
     vehicle.driver_torque = 300;  // 왼쪽으로 밀어 변경을 시작한다
     r = planner.update(ms, vehicle, steering_pushed_input(v));
     EXPECT_EQ(r.lane_change_state, LaneChangeState::Starting);
-    EXPECT_FALSE(r.laneless_mode) << "변경 중에는 대체하지 않는다";
+    EXPECT_FALSE(r.uses_model_path) << "변경 중에는 대체하지 않는다";
 }
 
 TEST(LateralPlanner, LaneModeFallbackMatchesLaneless) {
@@ -241,7 +241,7 @@ TEST(LateralPlanner, LaneModeFallbackMatchesLaneless) {
     VehicleCanState vehicle{};
     LateralTarget r;
     for (int i = 0; i < 60; ++i) r = lane_mode.update(model_for(0.99f), vehicle, steering_input(v));
-    ASSERT_FALSE(r.laneless_mode);
+    ASSERT_FALSE(r.uses_model_path);
     const float with_lanes = lag_adjusted_curvature(r, v, 0.0f, 0.42f);
     EXPECT_LT(std::fabs(with_lanes), 0.3f * kappa) << "차선이 보이면 차선(직진)을 따른다";
 
@@ -250,7 +250,7 @@ TEST(LateralPlanner, LaneModeFallbackMatchesLaneless) {
         r = lane_mode.update(model_for(0.0f), vehicle, steering_input(v));
         handoff.push_back(lag_adjusted_curvature(r, v, 0.0f, 0.42f));
     }
-    ASSERT_TRUE(r.laneless_mode) << "차선을 잃으면 모델 경로 구간";
+    ASSERT_TRUE(r.uses_model_path) << "차선을 잃으면 모델 경로 구간";
     const LateralTarget ref = laneless.update(model_for(0.0f), vehicle, steering_input(v));
     EXPECT_NEAR(handoff.back(), lag_adjusted_curvature(ref, v, 0.0f, 0.42f), 1e-6f)
         << "자리 잡은 뒤에는 laneless 모드와 같은 목표";
@@ -285,7 +285,7 @@ TEST(LateralPlanner, LaneProbabilityAdjustmentsDifferFromUpstream) {
         for (int i = 0; i < 40; ++i)
             r = planner.update(model_for(1.75f, 0.05f, 0.9f), VehicleCanState{}, steering_input(v));
         for (int i = 0; i < 40; ++i) r = planner.update(model, VehicleCanState{}, steering_input(v));
-        return !r.laneless_mode;
+        return !r.uses_model_path;
     };
     EXPECT_TRUE(lane_mode_after(model_for(2.4f, 0.05f, 0.9f))) << "4.8 m 폭은 차선을 따른다(상류는 0.2배라 대체)";
     EXPECT_FALSE(lane_mode_after(model_for(2.8f, 0.05f, 0.9f))) << "5.6 m는 차선이 아니다";
@@ -300,9 +300,9 @@ TEST(LateralPlanner, LaneProbabilityAdjustmentsDifferFromUpstream) {
     LateralTarget r;
     for (int i = 0; i < 40; ++i)
         r = planner.update(model_for(1.75f, 0.05f, 0.9f), VehicleCanState{}, steering_input(v));
-    ASSERT_FALSE(r.laneless_mode);
+    ASSERT_FALSE(r.uses_model_path);
     int frames = 0;
-    while (!r.laneless_mode && frames < 40) {
+    while (!r.uses_model_path && frames < 40) {
         r = planner.update(model_for(1.75f, 0.05f, 0.0f), VehicleCanState{}, steering_input(v));
         ++frames;
     }
@@ -331,10 +331,10 @@ TEST(LateralPlanner, ReacquiresLanesWhoseStdIsStillHigh) {
         LateralPlanner planner{SteeringParams{}};
         LateralTarget r;
         for (int i = 0; i < 40; ++i) r = planner.update(model_for(0.0f, 1.0f), VehicleCanState{}, steering_input(v));
-        EXPECT_TRUE(r.laneless_mode);
+        EXPECT_TRUE(r.uses_model_path);
         for (int frames = 1; frames <= 40; ++frames) {
             r = planner.update(model_for(0.9f, std_now), VehicleCanState{}, steering_input(v));
-            if (!r.laneless_mode) return frames;
+            if (!r.uses_model_path) return frames;
         }
         return -1;
     };
@@ -363,15 +363,15 @@ TEST(LateralPlanner, BriefLaneStdSpikeKeepsTheLanes) {
     LateralPlanner planner{SteeringParams{}};
     LateralTarget r;
     for (int i = 0; i < 40; ++i) r = planner.update(model_for(0.05f), VehicleCanState{}, steering_input(v));
-    ASSERT_FALSE(r.laneless_mode);
+    ASSERT_FALSE(r.uses_model_path);
     for (int i = 0; i < 9; ++i) {
         r = planner.update(model_for(0.6f), VehicleCanState{}, steering_input(v));
-        ASSERT_FALSE(r.laneless_mode) << "frame " << i;
+        ASSERT_FALSE(r.uses_model_path) << "frame " << i;
     }
     EXPECT_LT(r.lane_d_prob, 0.1f) << "차선 가중치는 그 프레임의 std로 내려간다";
     for (int i = 0; i < 20; ++i) r = planner.update(model_for(0.05f), VehicleCanState{}, steering_input(v));
     int frames = 0;
-    while (!r.laneless_mode && frames < 40) {
+    while (!r.uses_model_path && frames < 40) {
         r = planner.update(model_for(0.6f), VehicleCanState{}, steering_input(v));
         ++frames;
     }
@@ -402,10 +402,10 @@ TEST(LateralPlanner, FallbackEntryWaitsUnlessTheLanesVanish) {
         LateralTarget r;
         for (int i = 0; i < 40; ++i) r = planner.update(model_for(0.9f), VehicleCanState{}, steering_input(v));
         for (int i = 0; i < 20; ++i) r = planner.update(model_for(0.35f), VehicleCanState{}, steering_input(v));
-        EXPECT_FALSE(r.laneless_mode);
+        EXPECT_FALSE(r.uses_model_path);
         for (int frame = 1; frame <= 40; ++frame) {
             r = planner.update(model_for(frame <= low_frames ? low : 0.35f), VehicleCanState{}, steering_input(v));
-            if (r.laneless_mode) return frame;
+            if (r.uses_model_path) return frame;
         }
         return -1;
     };
@@ -434,7 +434,7 @@ TEST(LateralPlanner, MpcStartsPartlyFromTheMeasuredCurvature) {
     LateralPlanner planner{SteeringParams{}};
     LateralTarget r;
     for (int i = 0; i < 40; ++i) r = planner.update(ms, VehicleCanState{}, steering_input(v));
-    ASSERT_FALSE(r.laneless_mode);
+    ASSERT_FALSE(r.uses_model_path);
     ASSERT_NEAR(r.curvatures[0], 0.0f, 1e-6f) << "곧은 차로 가운데: 곡률 0에서 출발";
     LateralPlannerInput turning = steering_input(v);
     turning.measured_curvature = 0.01f;
@@ -465,7 +465,7 @@ TEST(LateralPlanner, LanePathWeightStrengthensCentering) {
         VehicleCanState vehicle{};
         LateralTarget r;
         for (int i = 0; i < 40; ++i) r = planner.update(model_for(), vehicle, steering_input(v));
-        EXPECT_FALSE(r.laneless_mode);
+        EXPECT_FALSE(r.uses_model_path);
         return lag_adjusted_curvature(r, v, 0.0f, 0.42f);
     };
     const float upstream = desired(1.0f);

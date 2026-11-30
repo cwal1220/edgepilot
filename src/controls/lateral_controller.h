@@ -1,7 +1,7 @@
 #pragma once
 
-// 횡제어 한 틱. LateralPlanner의 목표 곡률(LateralTarget)과 모델 경로의 조향 가용성(LateralPath), 차량 상태로 결합과
-// 차단을 정하고(control_block), 토크 제어(lateral_torque)를 거쳐 LKAS11·CLU11·MDPS12 프레임을 만든다
+// 횡제어 한 틱. LateralPlanner의 목표 곡률(LateralTarget)과 모델 경로의 조향 가용성(PathAvailability), 차량 상태로
+// 결합과 차단을 정하고(control_block), 토크 제어(lateral_torque)를 거쳐 LKAS11·CLU11·MDPS12 프레임을 만든다
 // (car/hyundai_can). 학습기 값, 보정 상태, lagd 지연을 받는다.
 
 #include <cstdint>
@@ -17,19 +17,13 @@
 #include "controls/control_holds.h"  // PandaGateOutput
 #include "controls/control_params.h"
 #include "controls/drive_helpers.h"
+#include "controls/engagement.h"
 #include "controls/lateral_nn.h"
 #include "controls/lateral_target.h"
 #include "controls/lateral_torque.h"
 #include "controls/road_bank.h"
 #include "controls/steering_pressed.h"
 
-// openpilot selfdrived SOFT_DISABLE_TIME: 해제 전 경고를 띄운 채 조향을 유지하는 시간.
-constexpr double kSoftDisableS = 3.0;
-// 결합 중 입력이 끊긴 뒤(BlockKind::Interrupt) 해제하기까지의 시간. 조향은 그동안 쉰다. 해제 예고는 끊김이
-// kInterruptAlertS 넘게 이어지면 띄운다: 녹화에서 Panda 허가·계획의 짧은 끊김은 0.3초를 넘지 않았다(2026-09-25
-// ~10-18 route 33개, 해제 없이 지나가야 할 것들). 상류도 서비스가 0.5초쯤 끊겨야 commIssue로 본다.
-constexpr double kInterruptDisengageS = kSoftDisableS;
-constexpr double kInterruptAlertS = 0.5;
 // openpilot LatControl 포화 판정. steerLimitTimer는 opendbc hyundai 값, 속도 하한은
 // sat_check_min_speed.
 constexpr float kSteerLimitTimerS = 0.4f;
@@ -112,7 +106,7 @@ public:
     void update_params(const SteeringParams &steering_params);
     const LateralControllerConfig &config() const { return config_; }
 
-    // 학습기의 최신 출력. use_*는 값이 있다는 뜻이고 실제 사용은 스위치가 정한다.
+    // 학습기의 최신 출력. *_learned는 값이 있다는 뜻이고 실제 사용은 스위치가 정한다(live_params).
     // 차량 값을 쓰는 중 vehicle_valid가 거짓이면 차단한다(상류 paramsdTemporaryError). 보정이 끝나지 않았으면
     // 보정 사유(set_calibration_status)가 먼저다.
     void set_live_params(const LiveLateralParams &live, bool vehicle_valid);
@@ -142,24 +136,19 @@ public:
     // 차량 버튼/상태와 lane path를 바탕으로 LKAS 제어 결과와 CAN frame을 만든다. now_ns는 plan 나이를 재는 시각
     // (monotonic_now_ns 시간축, controlsd는 공유 상태를 다 읽은 직후)이고, 0이면 나이를 0으로 본다(캡처 시각이 없는 검사).
     // panda는 이 틱의 Panda 상태 관문(PandaHealthGate)이다.
-    LateralControlOutput update(const LateralPath &path, const LateralTarget &target,
+    LateralControlOutput update(const PathAvailability &path, const LateralTarget &target,
                                 const VehicleCanState &vehicle_state, double now_s, int frame,
                                 const PandaGateOutput &panda = panda_allows_control(), uint64_t now_ns = 0);
 
 private:
-    // CLU 버튼 edge로 결합·해제 상태를 갱신한다.
-    void update_button_state(int button, double now_s);
     // update의 단계들(순서대로 부른다). 설명은 정의에 있다.
-    LateralPath debounce_path(const LateralPath &path, double now_s);
+    PathAvailability debounce_path(const PathAvailability &path, double now_s);
     // 조향각 유지 한계: 목표 곡률을 [lo, hi]로 묶는다. 묶지 않으면 active가 거짓이고 lo·hi는 곡률 상한이다.
     struct CurvatureBounds {
         bool active = false;
         float lo = -kMaxCurvature;
         float hi = kMaxCurvature;
     };
-    void disengage(double now_s);
-    void resolve_engagement(BlockKind kind, BlockReason soft_reason, bool logical_engaged, bool engage_requested,
-                            double now_s, LateralControlOutput *result);
     // 연이은 계획 사이의 출력 섞기. 새 계획(촬영 시각이 바뀐 것)이 오면 kTargetBlendTicks 틱 동안 직전 계획이 내는
     // 값에서 새 계획이 내는 값으로 옮긴다. 목표 곡률(requested_curvature)과 학습한 토크 모델의 입력이 같이 쓴다.
     struct TargetBlend {
@@ -198,7 +187,7 @@ private:
     void copy_torque_state(LateralControlOutput *result) const;
 
     // active를 막는 현재 gate reason을 계산한다. 앞선 사유가 없으면 soft_reason이다.
-    BlockReason active_block_reason(const LateralPath &path, const LateralTarget &target,
+    BlockReason active_block_reason(const PathAvailability &path, const LateralTarget &target,
                                     const VehicleCanState &vehicle_state, bool seeds_ready, bool vehicle_fresh,
                                     const PandaGateOutput &panda, float speed_kph, float plan_age_s,
                                     BlockReason soft_reason) const;
@@ -230,6 +219,7 @@ private:
     LiveLateralParams live_params() const;
 
     LateralControllerConfig config_{};
+    Engagement engagement_;  // 결합 상태 기계(버튼, 해제·결합 거부, Panda 유예, 해제 예고)
     TorqueController torque_controller_;
     std::shared_ptr<const LateralNnModel> lateral_nn_;
     LateralNnInputs nn_inputs_;
@@ -241,8 +231,6 @@ private:
     float live_delay_s_ = 0.0f;
     bool live_delay_valid_ = false;
     CalibrationStatus calibration_status_ = CalibrationStatus::Calibrated;
-    double soft_disable_start_s_ = -1.0;
-    double interrupt_start_s_ = -1.0;  // 결합 중 입력이 끊긴 시각(BlockKind::Interrupt), 없으면 음수
     // 상류 CarStateBase.v_ego_kf
     SpeedFilter v_ego_filter_;
     // openpilot LatControl.sat_time와 selfdrived의 최근 핸들 조작 시각
@@ -253,7 +241,6 @@ private:
     bool last_steer_fault_ = false;
     bool no_steer_warning_ = false;
     bool silent_steer_warning_ = false;
-    bool engaged_ = false;
     // clip_curvature의 직전 출력. 비활성 중엔 상류 controlsd처럼 실제 곡률을 따라가
     // 재활성 때 거기서 한계 안으로 출발한다.
     float prev_desired_curvature_ = 0.0f;
@@ -263,10 +250,8 @@ private:
     double path_valid_since_s_ = -1.0;
     bool path_usable_debounced_ = false;
     bool path_seen_invalid_ = false;
-    int last_button_ = 0;
     int last_torque_ = 0;
     bool steer_limited_by_safety_ = false;
-    double last_disengage_s_ = -1000.0;
     AngleFaultGuard angle_guard_;  // 큰 조향각 고장 회피(85도 규칙)
     // 지난 프레임에 steer 요청 비트를 실제로 보냈다(85도 위에서 새로 켜지 않기 위해)
     bool steer_req_sent_ = false;
@@ -274,9 +259,4 @@ private:
     RoadBankEstimator road_bank_;             // 라이브 편경사 추정(직선에서만 갱신, 2초 저역통과)
     bool lkas11_counter_valid_ = false;
     int lkas11_counter_ = 0;
-    // Panda health는 100 Hz 컨트롤러보다 낮은 주기로 발행된다.
-    // 비동기 허가가 도착할 때까지 SET 요청을 잠시 보류하고, 이후에도 Panda나
-    // 다른 gate가 차단 중이면 요청을 거부한다.
-    bool panda_engage_pending_ = false;
-    double panda_engage_pending_s_ = -1000.0;
 };

@@ -12,15 +12,16 @@
 // 한다.
 constexpr int kTorqueOutputSign = -1;
 
-// 학습값. 상류 controlsd가 vehicleParameters·lateralTorqueParameters를 쓰는 자리다.
-// 끈 쪽은 SteeringParams를 그대로 쓴다.
+// 학습값. 상류 controlsd가 vehicleParameters·lateralTorqueParameters를 쓰는 자리다. *_learned가 거짓인 쪽은
+// SteeringParams를 그대로 쓴다. 학습기는 값을 낸 적이 있으면 참으로 내고(LateralLearners::live), 컨트롤러는 설정
+// 스위치(use_live_*_params)가 꺼져 있으면 거짓으로 바꿔 넘긴다(LateralController::live_params).
 struct LiveLateralParams {
-    bool use_vehicle = false;  // paramsd: SR·강성·영점 합계·롤
+    bool vehicle_learned = false;  // paramsd: SR·강성·영점 합계·롤
     float steer_ratio = 0.0f;
     float stiffness_factor = 1.0f;
     float angle_offset_deg = 0.0f;
-    float roll_rad = 0.0f;    // 양수 = 오른쪽이 낮다
-    bool use_torque = false;  // torqued 필터값
+    float roll_rad = 0.0f;        // 양수 = 오른쪽이 낮다
+    bool torque_learned = false;  // torqued 필터값
     float lat_accel_factor = 0.0f;
     float lat_accel_offset = 0.0f;
     float friction = 0.0f;
@@ -34,13 +35,13 @@ struct AngleMap {
     float operator()(float curvature) const { return gain * curvature + offset; }
 };
 
-// 단일 트랙 차량 모델(opendbc VehicleModel, 단위 질량). 학습값을 쓰면(live.use_vehicle) paramsd의 SR·강성 배율·조향각
-// 영점 합계·롤, 아니면 SteeringParams의 사전값이다. 값이라 상태도 호출 순서도 없다.
+// 단일 트랙 차량 모델(opendbc VehicleModel, 단위 질량). 학습값을 쓰면(live.vehicle_learned) paramsd의 SR·강성
+// 배율·조향각 영점 합계·롤, 아니면 SteeringParams의 사전값이다. 값이라 상태도 호출 순서도 없다.
 struct VehicleModel {
     float steer_ratio = 1.0f;
     float slip_factor = 0.0f;  // 상류 calc_slip_factor(단위 질량), 늘 음수
     float angle_offset_deg = 0.0f;
-    bool use_roll = false;  // 학습 롤을 곡률에 넣는다(use_vehicle)
+    bool use_roll = false;  // 학습 롤을 곡률에 넣는다(vehicle_learned)
     float roll_rad = 0.0f;
 
     static VehicleModel make(const SteeringParams &params, const LiveLateralParams &live = LiveLateralParams{});

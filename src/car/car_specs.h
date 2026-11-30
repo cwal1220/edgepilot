@@ -12,9 +12,9 @@ constexpr float kCenterToFrontRatio = 0.4f;
 constexpr float kCenterToFrontM = kWheelbaseM * kCenterToFrontRatio;
 
 // 카메라 레버(m) = kCameraLeverM − kCameraLeverPerV2·v²(0 밑이면 0): 곡선에서 카메라 점의 진행 방향이 차체 축보다
-// 레버·곡률만큼 바깥이다(타이어 미끄럼). 정상 곡선에서 카메라 위치의 차선 방향 대 곡률로 쟀다(2026-10-14~22 주행
-// 다섯: 51 km/h 1.74 m, 64 km/h 1.16 m, 78 km/h 0.78 m, 88 km/h 0.59 m). 차선 MPC의 회전 반경(lateral_planner)과
-// 폐루프 재생의 카메라 점 이동(replay_closed_loop)이 같이 쓴다.
+// 레버·곡률만큼 바깥이다(타이어 미끄럼). 정상 곡선에서 카메라 위치의 차선 방향 대 곡률로 쟀다(51~88 km/h의 네 점,
+// docs/closed-loop-replay.md의 Pose correction). 차선 MPC의 회전 반경(lateral_planner)과 폐루프 재생의 카메라 점
+// 이동(replay_closed_loop)이 같이 쓴다.
 constexpr double kCameraLeverM = 2.33;
 constexpr double kCameraLeverPerV2 = 0.0029;
 
@@ -23,11 +23,8 @@ inline double camera_lever_m(double speed_mps) {
 }
 
 // 차선 MPC의 회전 반경(m): 카메라 레버를 이 값에서 묶는다(60 km/h 아래에서만 달라진다). 레버 식은 51~88 km/h의 네 점에
-// 맞춘 것이라 그 아래는 잰 값이 없다. 식 그대로면 폐루프 재생(2026-10-18~11-29 주행 45개, Lane 모드)에서 45~60 km/h
-// 곡선을 도는 동안 차가 2.4 cm 바깥에 섰고(추종 비율 1.01), 1.5 m로 묶으면 1.4 cm다. 곡선 탈출의 바깥 치우침도
-// 6.8 → 5.7 cm(30~45 km/h는 8.4 → 5.4 cm)로 줄고, 30 km/h 넘는 구간의 차로 중앙 RMS는 45개 중 40개에서 줄었다(평균
-// 0.08 cm). 60 km/h 위와 직선의 0.5~3 Hz 횡가속은 그대로다. 도로(레버를 넣은 뒤의 Lane 주행 셋, 순정 카메라 차선)도
-// 30~60 km/h 유지 구간이 3.1 cm 바깥이었다.
+// 맞춘 것이라 그 아래는 잰 값이 없고, 식 그대로면 60 km/h 아래 곡선에서 차가 바깥에 섰다(docs/closed-loop-replay.md의
+// Pose correction).
 constexpr double kLaneMpcRotationRadiusMaxM = 1.5;
 
 inline double lane_mpc_rotation_radius_m(double speed_mps) {

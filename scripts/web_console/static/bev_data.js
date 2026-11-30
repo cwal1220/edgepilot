@@ -46,6 +46,8 @@ export const DEPARTURE_ALERT = {none: 0, leadDeparted: 1, greenLight: 2};  // de
 // docs/lead-flow.md가 이들을 검증하는 방식대로다. 추세는 half s 늦게 알게 된다.
 export const LEAD_HISTORY_S = 20;
 const TREND = {half: 2, jump: 4, points: 60, edge: 0.1};
+// 화면에 "멈췄다"고 알리는 나이. 제어기가 계획을 버리는 나이(control_params.h kModelTimeoutS 0.25 s)나 서버가 상태를
+// 읽을 때 믿는 나이(state_layout.py <STRUCT>_MAX_AGE_S)와는 다른 물음이라 값이 다르다.
 const MODEL_STALE_S = 0.5, CONTROL_STALE_S = 1.0;
 const RETRY_MS = [500, 5000];
 // 스트림이 이만큼 조용하면 끊긴 것으로 보고 다시 연결한다. 서버는 모델이 멈춰도 1초마다 보내므로

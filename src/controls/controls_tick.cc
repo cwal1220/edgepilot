@@ -132,7 +132,7 @@ ControlState ControlsTick::make_control_state(const DepartureAlertOutput &depart
     state.active = result.active ? 1U : 0U;
     state.should_send = result.should_send ? 1U : 0U;
     state.path_usable = result.path_usable ? 1U : 0U;
-    state.hud_flags = (target.laneless_mode ? kHudFlagLaneless : 0U) |
+    state.hud_flags = (target.uses_model_path ? kHudFlagLaneless : 0U) |
                       (result.vehicle_fresh && vehicle.brake_hold ? kHudFlagBrakeHold : 0U) |
                       (result.soft_disabling ? kHudFlagSoftDisabling : 0U) |
                       (result.steer_saturated ? kHudFlagSteerSaturated : 0U) |
@@ -257,8 +257,8 @@ LearnerState ControlsTick::make_learner_state() const {
                   (v.angle_offset_average_valid ? kLearnerOffsetAverageValid : 0U) |
                   (v.angle_offset_valid ? kLearnerOffsetValid : 0U) | (t.inputs_ok ? kLearnerTorqueInputsOk : 0U) |
                   (t.valid ? kLearnerTorqueValid : 0U) |
-                  (live.use_vehicle && params.use_live_vehicle_params ? kLearnerUseVehicle : 0U) |
-                  (live.use_torque && params.use_live_torque_params ? kLearnerUseTorque : 0U) |
+                  (live.vehicle_learned && params.use_live_vehicle_params ? kLearnerUseVehicle : 0U) |
+                  (live.torque_learned && params.use_live_torque_params ? kLearnerUseTorque : 0U) |
                   (learners.vehicle_restored() ? kLearnerVehicleRestored : 0U) |
                   (learners.torque_restore_status() == TorqueRestore::Restored ? kLearnerTorqueRestored : 0U) |
                   (controller_.live_delay_in_use() ? kLearnerUseDelay : 0U) |

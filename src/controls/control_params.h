@@ -16,10 +16,10 @@
 // 호스트 검사·재생 도구가 실제로 쓰는 값이다.
 struct SteeringParams {
     bool enabled = true;
-    int steering_pressed_threshold = 200;  // 상류 150. 보드는 2026-10-02부터 200
+    int steering_pressed_threshold = 200;  // 상류는 150
 
     // openpilot 토크 튜닝 그대로(횡가속도 공간). 토크 = (FF + P + I) / 배율 + 마찰.
-    // 배율·편향·마찰은 보드 설정(2026-11-27)이다. torqued가 이 값에서 시작해 학습한다.
+    // 배율·편향·마찰은 보드 설정과 같다. torqued가 이 값에서 시작해 학습한다.
     float torque_lat_accel_factor = 2.66f;
     // KP_INTERP의 30 m/s 끝점. 나머지 점은 상류 고정값이다.
     float torque_kp = 0.8f;
@@ -33,7 +33,7 @@ struct SteeringParams {
     // 곡률 0.008 쪽으로 가며 1로 돌린다(lateral_torque.cc). 1이면 상류 그대로다.
     float torque_straight_kp_scale = 0.7f;
 
-    // 조향비·타이어 강성·영점은 보드 설정(2026-11-27)이다. paramsd가 이 값에서 시작해 학습한다.
+    // 조향비·타이어 강성·영점은 보드 설정과 같다. paramsd가 이 값에서 시작해 학습한다.
     float steer_ratio = 16.23f;
     float tire_stiffness_factor = 0.83f;
     float steer_actuator_delay = 0.42f;
@@ -47,8 +47,7 @@ struct SteeringParams {
     float avoid_lkas_fault_hold_angle_deg = 83.0f;
     // avoid_lkas_fault_enabled를 끈 경우에만: 85도 위에서 요청을 max_frames 낸 뒤 끊는 프레임 수. 상류
     // MAX_ANGLE_CONSECUTIVE_FRAMES와 같은 값이고 파일에서 읽지 않는다. 켠 경우 85도 위에서는 짧게 끊지 않고
-    // 85도 아래로 올 때까지 끈다. K7에서 2프레임 컷 뒤 다시 켜면 3~14 ms 안에 fault가 났다(2026-10-03,
-    // 4번 중 4번).
+    // 85도 아래로 올 때까지 끈다: K7은 끊은 요청을 85도 위에서 다시 켜면 곧 고장을 낸다(params/README.md).
     int avoid_lkas_fault_cut_frames = 2;
     float angle_offset_deg = -1.77f;
     // openpilot latAccelOffset(m/s^2). 상수 횡가속 편향을 FF에서 뺀다.
@@ -65,26 +64,20 @@ struct SteeringParams {
     // 시점), 토크 컨트롤러의 요청 지연(torque_compare_delay가 0일 때), torqued 지연에 추정값을 쓴다(상류 lat_delay).
     bool use_live_delay = true;
     // 토크 컨트롤러가 현재 측정(조향각 곡률)과 비교하는 요청의 지연(초). 0이면 경로 지연(lagd 또는 steer_actuator_delay)을
-    // 그대로 쓴다(상류). 조향각은 3~8초 대역에서 요청을 0.56~0.73 s 늦게 따른다(2026-11-07, 10월 주행도 같다). 그보다
-    // 짧게 비교하면 요청 변화의 일부가 오차에 남아 PID가 핸들을 더 일찍 돌린다(앞섬): 루프 여유를 사고 잔 핸들 움직임을
-    // 낸다. lagd 추정이 틀린 것이 아니다(학습값은 10월과 같다). 2026-11-07 폐루프 재생(shippedadag 주행 둘, 10월 출시
-    // 주행 둘)에서 0.30이면 Lane 모드 직선의 3~8초 흔들림이 경로 지연은 그대로 둔 채 12~15 % 줄었다(모델이 차 움직임을
-    // 0.15 s 늦게 보는 조건에서는 25~35 %). 실차(2026-11-08 밤, shippedadag, 0.30)에서는 조향각이 요청을 0.43 s에
-    // 따랐고(11-07 0.60~0.65 s), 직선 흔들림이 11-07 주행보다 약 4분의 1 작았다(다른 길). 0.5~2 Hz 조향은 +9 %.
+    // 그대로 쓴다(상류). 조향각이 요청을 따르는 지연보다 짧게 비교하면 요청 변화의 일부가 오차에 남아 PID가 핸들을 더
+    // 일찍 돌린다(앞섬): 직선의 느린 흔들림이 줄고 잔 핸들 움직임이 는다. 경로 지연은 바꾸지 않는다. 측정은
+    // params/README.md의 torque_compare_delay에 있다.
     float torque_compare_delay = 0.3f;
-    // 모델 경로(Laneless 모드, Lane 모드의 모델 경로 구간)를 읽는 시점에 더하는 앞섬(초). 목표 곡률은 경로 지연 + plan 나이에서
-    // 읽는데(lag_adjusted_curvature), 상류 0.9.x는 여기에 0.2 s를 더했다(steerActuatorDelay + 0.2). edgepilot은 lagd 추정(0.39~0.44 s)
-    // + plan 나이(약 0.09 s)라 앞섬이 없다. 차선 MPC 경로에는 더하지 않는다(10월 Lane 모드 폐루프 재생에서 늦게 읽을수록 나빴다).
-    // 2026-11-15 cl_sim(학생 모델, 지연 0.5 s): 0.49 s에서 읽으면 5초 흔들림이 출시 모델보다 컸고(5.4~6.3 대 3.6 cm), 0.7 s에서
-    // 읽으면 30~50 % 줄어 출시 수준이 됐다(외란 유지 오프셋은 그대로). 0이면 예전과 같다.
+    // 모델 경로(Laneless 모드, Lane 모드의 모델 경로 구간)를 읽는 시점에 더하는 앞섬(초). 목표 곡률은 경로 지연 + plan
+    // 나이 + 이 값에서 읽는다(lag_adjusted_curvature). 상류 0.9.x가 더하던 0.2 s와 같은 앞섬이고, 0이면 없다. 차선 MPC
+    // 경로에는 더하지 않는다(늦게 읽을수록 나빴다). 측정은 params/README.md의 model_path_read_lead_s에 있다.
     float model_path_read_lead_s = 0.2f;
     // 학습한 토크 모델로 피드포워드를 낸다(docs/lateral-nn.md). 웹 콘솔에서 고른 모델 파일(파라미터 디렉터리의
     // lateral_nn.json이 가리키는 models/lateral_nn/<차종>_v<버전>.json, common/lateral_nn_path.h)이 있어야 하고, 없으면
     // 켜도 선형 피드포워드를 쓴다. PID는 그대로다.
     bool nn_feedforward = true;
-    // Lane 모드 MPC의 경로(횡위치) 가중치. 상류 0.9.4 PATH_COST는 1이다. 2026-10-05 폐루프 재생에서
-    // 3이면 고속도로 오른쪽 커브의 안쪽 치우침이 13.4 -> 10.6 cm로 줄고 횡저크는 12~19% 는다.
-    // laneless 모드에는 쓰지 않는다.
+    // Lane 모드 MPC의 경로(횡위치) 가중치. 상류 0.9.4 PATH_COST는 1이다. 올리면 곡선 안쪽 치우침이 줄고 횡저크가
+    // 는다(params/README.md의 lane_path_weight). laneless 모드에는 쓰지 않는다.
     float lane_path_weight = 3.0f;
     float min_steer_speed_mps = 0.5f;
     // 경로 모드. false면 Lane 모드로 차선 확률이 높으면 차선 중심 경로를 섞고 낮으면 모델 경로만 쓴다. true면

@@ -9,7 +9,6 @@
 
 namespace {
 
-constexpr double kPandaEngageGraceS = 1.0;
 // 운전자가 넘겨받은 정지에서 다시 조향할 때 계획 곡률이 지금 핸들 곡률과 맞다고 보는 폭(±25 %, 같은 쪽).
 // AngleFaultGuard가 이것과 다른 조건으로 1초를 센다.
 constexpr float kHeldTurnPlanTolerance = 0.25f;
@@ -35,7 +34,8 @@ float plan_age_s(const LateralTarget &target, uint64_t now_ns) {
 
 }  // namespace
 
-LateralController::LateralController(LateralControllerConfig config) : config_(config) {}
+LateralController::LateralController(LateralControllerConfig config)
+    : config_(config), engagement_(config.force_engaged) {}
 
 // 제어 상태를 유지한 채 런타임 파라미터를 즉시 교체한다.
 void LateralController::update_params(const SteeringParams &steering_params) {
@@ -68,24 +68,21 @@ float LateralController::torque_compare_delay_s() const {
 
 LiveLateralParams LateralController::live_params() const {
     LiveLateralParams live = live_;
-    live.use_vehicle = live_.use_vehicle && config_.steering_params.use_live_vehicle_params;
-    live.use_torque = live_.use_torque && config_.steering_params.use_live_torque_params;
+    live.vehicle_learned = live_.vehicle_learned && config_.steering_params.use_live_vehicle_params;
+    live.torque_learned = live_.torque_learned && config_.steering_params.use_live_torque_params;
     return live;
 }
 
 // 차량 버튼/상태와 lane path를 바탕으로 LKAS 제어 결과와 CAN frame을 만든다.
-LateralControlOutput LateralController::update(const LateralPath &path, const LateralTarget &target,
+LateralControlOutput LateralController::update(const PathAvailability &path, const LateralTarget &target,
                                                const VehicleCanState &vehicle_state, double now_s, int frame,
                                                const PandaGateOutput &panda, uint64_t now_ns) {
     nn_evaluated_ = false;
-    const bool engage_requested =
-        !config_.force_engaged && !engaged_ && vehicle_state.clu_button == 0 && last_button_ == kCruiseButtonSet;
-    update_button_state(vehicle_state.clu_button, now_s);
-    const bool logical_engaged = config_.force_engaged || engaged_;
+    // CLU 버튼으로 결합·해제한다. CANCEL로 해제했으면 제어 상태를 처음으로 돌린다.
+    if (engagement_.on_button(vehicle_state.clu_button, now_s)) reset_control_state();
 
     LateralControlOutput result;
-    result.engaged = logical_engaged;
-    const LateralPath gated_path = debounce_path(path, now_s);
+    const PathAvailability gated_path = debounce_path(path, now_s);
     result.path_usable = gated_path.usable_for_steering;
     result.seeds_ready = seed_frames_ready(vehicle_state);
     result.vehicle_fresh = vehicle_state_fresh(vehicle_state, now_s, kVehicleStateTimeoutS);
@@ -109,7 +106,17 @@ LateralControlOutput LateralController::update(const LateralPath &path, const La
         active_block_reason(gated_path, target, vehicle_state, result.seeds_ready, result.vehicle_fresh, panda,
                             result.control_speed_kph, plan_age, soft_reason);
     const BlockKind kind = block_kind(result.active_block);
-    resolve_engagement(kind, soft_reason, logical_engaged, engage_requested, now_s, &result);
+    // 해제·결합 거부·Panda 허가 유예·해제 예고(Engagement). 해제했으면 제어 상태를 처음으로 돌린다.
+    const EngagementOutput engagement = engagement_.update(kind, soft_reason != BlockReason::None, now_s);
+    if (engagement.disengaged) reset_control_state();
+    result.engaged = engagement.engaged;
+    result.active = engagement.active;
+    result.soft_disabling = engagement.soft_disabling;
+    result.engage_rejected = engagement.engage_rejected;
+    // 앞선 사유(정차, Panda 대기)는 혼자서는 거부하지 않으므로 거부 알림에는 실제 이유를 보인다
+    if (engagement.engage_rejected && soft_reason != BlockReason::None &&
+        (kind == BlockKind::Availability || kind == BlockKind::Transient))
+        result.active_block = soft_reason;
     // 가용성 대기와 입력 끊김 동안에는 토크만 0으로 하고 steer_req/MDPS 속도 스푸프는
     // 유지한다 — 매 정차마다 끊기면 MDPS/클러스터가 천이 경보를 낸다.
     // 결함/해제는 즉시 끊는다.
@@ -144,7 +151,7 @@ LateralControlOutput LateralController::update(const LateralPath &path, const La
     result.desired_curvature = clip_curvature(speed_mps, prev_desired_curvature_,
                                               requested_curvature(target, vehicle_state, speed_mps, plan_age, steering,
                                                                   yaw_rate_valid, live, hold, &plan_curvature),
-                                              live.use_vehicle ? live.roll_rad : 0.0f, &curvature_limited);
+                                              live.vehicle_learned ? live.roll_rad : 0.0f, &curvature_limited);
     prev_desired_curvature_ = result.desired_curvature;
     const float nn_feedforward =
         lateral_nn_feedforward(target, vehicle_state, speed_mps, plan_age, steering, live, hold);
@@ -174,7 +181,8 @@ LateralControlOutput LateralController::update(const LateralPath &path, const La
     }
 
     // 결합 중이거나 해제 직후(kInactiveReleaseS) 동안은 토크 0으로 계속 보내 MDPS가 부드럽게 놓게 한다(활성이면 결합 중이다).
-    result.should_send = result.seeds_ready && (result.engaged || now_s - last_disengage_s_ < kInactiveReleaseS);
+    result.should_send =
+        result.seeds_ready && (result.engaged || now_s - engagement_.last_disengage_s() < kInactiveReleaseS);
     // 보내는 요청 비트: 큰 조향각에서 요청을 끈 동안은 내리고, cut_steer_temp(상류 2프레임 컷)는 패커가 내린다
     const bool steer_req_bit = steer_request && !result.large_angle_hold;
     if (result.should_send) {
@@ -196,7 +204,7 @@ LateralControlOutput LateralController::update(const LateralPath &path, const La
 
 // path 복귀 디바운스: 무효는 즉시 반영, 무효를 겪은 뒤의 복귀는 0.5s
 // 연속 유효를 요구한다(경계 깜빡임 차단). 최초 유효는 바로 통과.
-LateralPath LateralController::debounce_path(const LateralPath &path, double now_s) {
+PathAvailability LateralController::debounce_path(const PathAvailability &path, double now_s) {
     if (!path.usable_for_steering) {
         path_valid_since_s_ = -1.0;
         path_usable_debounced_ = false;
@@ -205,99 +213,15 @@ LateralPath LateralController::debounce_path(const LateralPath &path, double now
         if (path_valid_since_s_ < 0.0) path_valid_since_s_ = now_s;
         if (!path_seen_invalid_ || now_s - path_valid_since_s_ >= 0.5) path_usable_debounced_ = true;
     }
-    LateralPath gated_path = path;
+    PathAvailability gated_path = path;
     gated_path.usable_for_steering = path_usable_debounced_;
     return gated_path;
 }
 
-// 결합과 Panda 유예를 풀고 제어 상태를 처음으로 돌린다(해제·결합 거부·CANCEL 공통).
-void LateralController::disengage(double now_s) {
-    panda_engage_pending_ = false;
-    engaged_ = false;
-    reset_control_state();
-    last_disengage_s_ = now_s;
-}
-
-// 이번 틱의 차단 사유(kind)와 SoftDisable 사유(soft_reason)로 해제·결합 거부·Panda 유예를 정하고, result의
-// engaged, soft_disabling, engage_rejected, active를 채운다.
-void LateralController::resolve_engagement(BlockKind kind, BlockReason soft_reason, bool logical_engaged,
-                                           bool engage_requested, double now_s, LateralControlOutput *result) {
-    const bool soft_condition = soft_reason != BlockReason::None;
-    // SoftDisable: 결합 중 사유가 이어지는 동안 3초를 세며 경고하고, 그 뒤에는 Hard처럼 해제한다. 정차·경로 무효
-    // 같은 앞선 사유가 끼어도 타이머는 이어 센다(상류 softDisabling). 그 사유가 첫 사유일 때만 조향을 이어 간다.
-    // 결합 요청이 Panda 허가를 기다리는 동안은 세지 않는다: 허가가 오면 이 사유로 결합을 거부한다(상류 NO_ENTRY).
-    bool soft_disable_expired = false;
-    if (logical_engaged && !engage_requested && !panda_engage_pending_ && soft_condition) {
-        if (soft_disable_start_s_ < 0.0) soft_disable_start_s_ = now_s;
-        soft_disable_expired = now_s - soft_disable_start_s_ >= kSoftDisableS;
-    } else {
-        soft_disable_start_s_ = -1.0;
-    }
-    const bool soft_disabling = soft_disable_start_s_ >= 0.0 && !soft_disable_expired;
-    // 입력 끊김(Interrupt)과 결합 중 Panda 허가 철회(핸드셰이크가 아닌 Transient): 조향은 바로 쉬고 같은 해제
-    // 예고를 띄운 채 센다. 그 안에 돌아오면 다시 조향하고, 넘으면 해제한다. 예전에는 해제도 경고도 없이 쉬다가
-    // 입력이 돌아오면 운전자 확인 없이 다시 조향했다.
-    const bool interrupted = logical_engaged && !engage_requested &&
-                             (kind == BlockKind::Interrupt || (kind == BlockKind::Transient && !panda_engage_pending_));
-    bool interrupt_expired = false;
-    if (interrupted) {
-        if (interrupt_start_s_ < 0.0) interrupt_start_s_ = now_s;
-        interrupt_expired = now_s - interrupt_start_s_ >= kInterruptDisengageS;
-    } else {
-        interrupt_start_s_ = -1.0;
-    }
-    result->soft_disabling =
-        soft_disabling || (interrupted && !interrupt_expired && now_s - interrupt_start_s_ >= kInterruptAlertS);
-    if (logical_engaged && (kind == BlockKind::Hard || soft_disable_expired || interrupt_expired)) {
-        disengage(now_s);
-        result->engaged = config_.force_engaged;
-        result->soft_disabling = false;
-    }
-
-    if (engage_requested) {
-        if (kind == BlockKind::Transient) {
-            panda_engage_pending_ = true;
-            panda_engage_pending_s_ = now_s;
-        } else {
-            panda_engage_pending_ = false;
-        }
-    }
-
-    // 차량/컨트롤러의 정적 gate와 SoftDisable 사유는 결합 요청 실패로 처리한다(상류 NO_ENTRY, 그 요청의 Panda
-    // 유예는 위에서 내렸다). SoftDisable 사유는 정차·경로 무효(Availability)나 Panda 대기(Transient)가 앞선 사유일
-    // 때도 본다: 예전에는 보정이 덜 된 채 신호 대기 중에 결합하면 받아들인 뒤 3초 해제 예고로 풀었고, Panda를
-    // 기다리는 동안은 결합으로 보였다가 허가가 오면 거부했다.
-    const bool waits = kind == BlockKind::None || kind == BlockKind::Transient || kind == BlockKind::Availability;
-    bool rejected = engage_requested && (soft_condition || !waits);
-    if (panda_engage_pending_) {
-        const bool panda_waiting = kind == BlockKind::Transient;
-        const bool grace_elapsed = now_s - panda_engage_pending_s_ >= kPandaEngageGraceS;
-        if (kind == BlockKind::None || kind == BlockKind::Availability) {
-            // Panda 허가가 도착했고 나머지는 가용성 상태뿐이면 결합을 유지한다.
-            panda_engage_pending_ = false;
-        } else if (!panda_waiting || grace_elapsed) {
-            // 정적 실패를 저장했다가 gate가 해소되면 조용히 결합하지 않는다. Panda에는
-            // 짧은 비동기 health handshake 유예만 허용하며, 완료되지 않으면 실제 차단
-            // 사유를 한 번 보고한다.
-            rejected = true;
-        }
-    }
-    if (rejected) {
-        disengage(now_s);
-        result->engaged = config_.force_engaged;
-        result->engage_rejected = true;
-        // 앞선 사유(정차, Panda 대기)는 혼자서는 거부하지 않으므로 거부 알림에는 실제 이유를 보인다
-        if (soft_condition && (kind == BlockKind::Availability || kind == BlockKind::Transient))
-            result->active_block = soft_reason;
-    }
-    result->active = kind == BlockKind::None || (kind == BlockKind::SoftDisable && soft_disabling);
-}
-
 // 연이은 계획 사이의 출력 섞기. 계획은 20 Hz로 바뀌는데 목표 곡률은 100 Hz 틱마다 새 계획 위로 계단처럼 뛰고, 토크
-// 변화율 한계(올림 3, 내림 7)가 그 계단에 비대칭으로 걸려 곡선에서 보낸 토크가 요구의 0.81~0.90에 머물렀다(2026-10-10~
-// 10-18 주행). 상류 modeld의 LAT_SMOOTH_SECONDS 거르기가 같은 자리였는데 2026-01부터 0이다. 섞는 50 ms는 폐루프 재생(2026-10-22)에서 토크
-// 단계 RMS를 2.65 → 2.18, 곡선의 변화율 한계 걸림을 59 → 37 %로 줄였다(100 ms는 덜 줄었다). 혼자서는 곡선에서 차가
-// 0.6~1.3 cm 안쪽으로 갔고, Lane MPC의 출발 곡률 섞기(lateral_planner)와 함께면 남지 않았다.
+// 변화율 한계(올림 3, 내림 7)가 그 계단에 비대칭으로 걸려 곡선에서 보낸 토크가 요구에 못 미쳤다. 상류 modeld의
+// LAT_SMOOTH_SECONDS 거르기가 같은 자리였는데 2026-01부터 0이다. 50 ms에 걸쳐 섞는다(docs/lateral-control.md의
+// Request between plans).
 void LateralController::update_target_blend(const LateralTarget &target) {
     TargetBlend &blend = target_blend_;
     if (!blend.have_current || target.capture_timestamp_ns != blend.current.capture_timestamp_ns) {
@@ -330,7 +254,7 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
     const SteeringParams &control_params = config_.steering_params;
     // 모델 경로(plan 방향각을 그대로 쓰는 목표)만 model_path_read_lead_s만큼 더 앞에서 읽는다. 차선 MPC 경로는 그대로다.
     const auto read_delay = [&](const LateralTarget &t) {
-        return plan_delay_s() + (t.laneless_mode ? control_params.model_path_read_lead_s : 0.0f);
+        return plan_delay_s() + (t.uses_model_path ? control_params.model_path_read_lead_s : 0.0f);
     };
     float requested_curvature =
         steering ? lag_adjusted_curvature(target, speed_mps, plan_age_s, read_delay(target))
@@ -339,8 +263,8 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
                                                                 vehicle_state.yaw_rate_rad_s, yaw_rate_valid);
     const TargetBlend &blend = target_blend_;
     if (steering && blend.weight < 1.0f) {
-        const float previous = lag_adjusted_curvature(blend.previous, speed_mps,
-                                                      plan_age_s + blend.previous_extra_age_s, read_delay(blend.previous));
+        const float previous = lag_adjusted_curvature(
+            blend.previous, speed_mps, plan_age_s + blend.previous_extra_age_s, read_delay(blend.previous));
         if (std::isfinite(previous)) requested_curvature = previous + blend.weight * (requested_curvature - previous);
     }
     *plan_curvature = requested_curvature;
@@ -405,7 +329,7 @@ float LateralController::lateral_nn_feedforward(const LateralTarget &target, con
     if (!lateral_nn_) return NAN;
     const float speed = std::isfinite(speed_mps) ? std::max(speed_mps, 0.0f) : 0.0f;
     const float age = clamp_float(plan_age_s, 0.0f, kMaxPlanAgeCompS);
-    const float roll_rad = live.use_vehicle ? live.roll_rad : 0.0f;
+    const float roll_rad = live.vehicle_learned ? live.roll_rad : 0.0f;
     const TargetBlend &blend = target_blend_;
     const auto curvature_at = [&](float delta_s) {
         float curvature = interp_lateral(delta_s + age, target.curvatures);
@@ -488,17 +412,6 @@ void LateralController::update_saturation(float plan_curvature, float speed_mps,
     result->steer_saturated = !recent_steer_pressed && undershooting && turning && lac_saturated;
 }
 
-// CLU 버튼 edge로 결합·해제 상태를 갱신한다.
-void LateralController::update_button_state(int button, double now_s) {
-    if (button == last_button_) return;
-    if (button == kCruiseButtonCancel) {
-        disengage(now_s);
-    } else if (button == 0 && last_button_ == kCruiseButtonSet) {
-        engaged_ = true;
-    }
-    last_button_ = button;
-}
-
 // 상류 car_events: MDPS 일시 고장이 운전자가 핸들을 잡은 채 시작했으면 경고하지 않고, 운전자가 놓은 지
 // 1.5초가 안 됐거나 정차면 조용한 경고(그 고장 동안 유지), 그 밖에는 steerTempUnavailable이다. 어느 쪽이든
 // 고장 동안 조향은 쉰다.
@@ -541,14 +454,14 @@ bool LateralController::plan_matches_wheel(const LateralTarget &target, float sp
 }
 
 // active를 막는 현재 gate reason을 계산한다.
-BlockReason LateralController::active_block_reason(const LateralPath &path, const LateralTarget &target,
+BlockReason LateralController::active_block_reason(const PathAvailability &path, const LateralTarget &target,
                                                    const VehicleCanState &vehicle_state, bool seeds_ready,
                                                    bool vehicle_fresh, const PandaGateOutput &panda, float speed_kph,
                                                    float plan_age_s, BlockReason soft_reason) const {
     // 순서 규칙: 데이터 유효성 -> 차량 결함(즉시 해제) -> 핸드셰이크 ->
     // 가용성 대기. 결함이 뒤로 밀리면 앞선 일시적 사유가 결함을 가리고, 그
     // 사이 결합이 유예되어 톤만 울렸다가 해제된다.
-    if (!config_.force_engaged && !engaged_) return BlockReason::NotEngaged;
+    if (!engagement_.engaged()) return BlockReason::NotEngaged;
     if (!config_.steering_params.enabled) return BlockReason::ControllerDisabled;
     if (!seeds_ready) return BlockReason::SeedsMissing;
     if (!vehicle_fresh) return BlockReason::VehicleStateStale;  // 바퀴 속도도 같은 시간 안에 왔다(유한하다)
@@ -588,7 +501,7 @@ BlockReason LateralController::soft_disable_reason(bool steer_fault_alert) const
     if (calibration_status_ == CalibrationStatus::Uncalibrated) return BlockReason::CalibrationIncomplete;
     if (calibration_status_ == CalibrationStatus::Recalibrating) return BlockReason::CalibrationRecalibrating;
     if (calibration_status_ != CalibrationStatus::Calibrated) return BlockReason::CalibrationInvalid;
-    if (live_params().use_vehicle && !live_vehicle_valid_) return BlockReason::ParamsdInvalid;
+    if (live_params().vehicle_learned && !live_vehicle_valid_) return BlockReason::ParamsdInvalid;
     return BlockReason::None;
 }
 

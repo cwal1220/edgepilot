@@ -443,7 +443,8 @@ int main(int argc, char **argv) {
         // 경로 게이트와 plan 나이의 시각: 녹화 시각(sim_t)으로 잰 나이만큼 캡처 시각 뒤(호스트 시간과 무관하다)
         const uint64_t path_now_ns = ms_sim.capture_timestamp_ns + static_cast<uint64_t>(age_s * 1e9);
         // controlsd(ControlsTick)처럼 무효 plan 한 프레임은 PathHoldGate가 덮는다
-        LateralPath path = have_model ? path_gate.update(ms_sim, path_now_ns, kModelTimeoutNs).path : LateralPath{};
+        PathAvailability path =
+            have_model ? path_gate.update(ms_sim, path_now_ns, kModelTimeoutNs).path : PathAvailability{};
 
         const LateralControlOutput r =
             controller.update(path, target, vehicle, sim_t, frame++, panda_allows_control(), path_now_ns);
@@ -459,7 +460,7 @@ int main(int argc, char **argv) {
         // 곡률 -> 조향각. 컨트롤러와 같은 차량 모델(학습값을 쓰면 그 SR·강성·영점·롤)을 역으로
         // 써서, 컨트롤러가 재는 곡률이 시뮬 곡률과 같다.
         const LiveLateralParams live_vm = steering.use_live_vehicle_params ? live_now : LiveLateralParams{};
-        const float offset_deg = live_vm.use_vehicle ? live_vm.angle_offset_deg : steering.angle_offset_deg;
+        const float offset_deg = live_vm.vehicle_learned ? live_vm.angle_offset_deg : steering.angle_offset_deg;
         const VehicleModel model = VehicleModel::make(steering, live_vm);
         // 바퀴 속도가 끊긴 틱은 곡률 0(컨트롤러의 estimate_actual_curvature와 같다)
         const auto curvature_at = [&](float angle_deg) {
@@ -564,18 +565,18 @@ int main(int argc, char **argv) {
         LearnerState ls;
         if (type == RecordType::LearnerState && read_record(buf, &ls)) {
             LiveLateralParams live;
-            live.use_vehicle = (ls.flags & kLearnerUseVehicle) != 0;
+            live.vehicle_learned = (ls.flags & kLearnerUseVehicle) != 0;
             live.steer_ratio = ls.steer_ratio;
             live.stiffness_factor = ls.stiffness_factor;
             live.angle_offset_deg = ls.angle_offset_deg;
             live.roll_rad = ls.roll_rad;
-            live.use_torque = (ls.flags & kLearnerUseTorque) != 0;
-            if (live.use_torque && opt.laf && !opt.torque) ++laf_ignored_learner_states;
+            live.torque_learned = (ls.flags & kLearnerUseTorque) != 0;
+            if (live.torque_learned && opt.laf && !opt.torque) ++laf_ignored_learner_states;
             live.lat_accel_factor = ls.lat_accel_factor;
             live.lat_accel_offset = ls.lat_accel_offset;
             live.friction = ls.friction;
             if (opt.torque) {
-                live.use_torque = true;
+                live.torque_learned = true;
                 live.lat_accel_factor = (*opt.torque)[0];
                 live.lat_accel_offset = (*opt.torque)[1];
                 live.friction = (*opt.torque)[2];

@@ -11,8 +11,8 @@
 
 namespace {
 
-// 깜빡이를 켠 채 핸들을 이만큼 돌리면 회전이다. 차선 변경은 훨씬 덜 돌린다: 2026-10-14·15 주행에서 차선 변경은
-// 최대 29도였고, 차선 변경으로 시작해 버린 교차로 회전 4번은 48~128도까지 돌렸다.
+// 깜빡이를 켠 채 핸들을 이만큼 돌리면 회전이다. 차선 변경은 훨씬 덜 돌린다: 주행에서 차선 변경은 최대 29도였고,
+// 차선 변경으로 시작해 버린 교차로 회전은 48도부터였다(docs/lateral-control.md의 Lane changes and turns).
 constexpr float kTurnAngleDeg = 45.0f;
 // 이 속도 밑에서 1초 동안 이만큼 넘게 감속 중이면 회전하려고 서행하는 것으로 보고 차선 변경 시작을 미룬다. 같은
 // 주행에서 잘못 시작한 회전은 시작 직전 1초에 0.8~1.3 m/s²를 줄였고, 55 km/h 밑의 차선 변경은 0.4 m/s² 이하였다.
@@ -42,14 +42,10 @@ double DesireHelper::record_speed(float v_ego) {
     return (second_ago - v_ego) / ((n - 1) * kDtMdl);
 }
 
-// openpilot desire_helper(0.9.4 차선선 페이드 포함)와 같다. 꺼지는 조건은 조향 비활성과 10초 초과다. 예전에는
-// 포크에서 온 두 가지가 더 있었다: 출력 0.8 이상이 0.5초 이어지면 차선 변경 취소(차선이 차를 붙잡아 운전자와
-// 싸우는 바로 그 순간 취소됐다), 속도별로 느린 차선선 페이드(60 km/h에서 2.5초). 2026-09-27 실차에서 운전자가
-// 핸들을 한참 잡아야 해서 둘 다 upstream으로 되돌렸다. 그 위에 회전 판단, 깜빡이 한 번에 한 번, 반대로 밀면
-// 취소를 더한다: 깜빡이를 켜고 교차로를 돌면 회전 쪽으로 미는 핸들이 차선 변경을 시작했다(2026-10-14·15, 27번
-// 중 4번). 회전으로 보면 차선 변경 대신 회전 desire를 줘 모델 경로가 회전을 따르게 한다. 2026-10-15 좌회전
-// 출구에서 커브 쪽으로 이어진 토크가 안정적이었는데, 잘못 시작한 차선 변경 desire가 경로를 회전 쪽으로 휘게
-// 만든 우연이었다.
+// openpilot desire_helper(0.9.4 차선선 페이드 포함)와 같다. 꺼지는 조건은 조향 비활성과 10초 초과다. 그 위에 회전 판단,
+// 깜빡이 한 번에 한 번, 반대로 밀면 취소를 더한다: 깜빡이를 켜고 교차로를 돌면 회전 쪽으로 미는 핸들이 차선 변경을
+// 시작했다. 회전으로 보면 차선 변경 대신 회전 desire를 줘 모델 경로가 회전을 따르게 한다(params/README.md의 Lane
+// change; 예전에 있던 포크의 규칙 둘은 docs/lateral-control.md).
 // 깜빡이 쪽으로 크게 돌리면 회전이다(조향각은 왼쪽이 +). 도중에 깜빡이를 꺼도 회전은 이어지므로 각도로만 끝낸다.
 void DesireHelper::update_turn(float steering_angle_deg, bool one_blinker, int blinker_direction) {
     if (turn_direction_ == 0) {
@@ -170,7 +166,7 @@ void DesireHelper::step_lane_change(const VehicleCanState &vehicle, float v_ego,
         lane_change_lane_prob_ = std::min(1.0, lane_change_lane_prob_ + 2.0 * kDtMdl);
         if (lane_change_lane_prob_ > 0.99) {
             // 상류는 깜빡이가 켜져 있으면 다음 변경을 기다린다. 여기서는 깜빡이를 껐다 켜야 다시 한다:
-            // 램프나 회전 출구에서 켜 둔 깜빡이가 4.5초마다 차선 변경을 다시 시작했다(2026-10-05, 10-15).
+            // 램프나 회전 출구에서 켜 둔 깜빡이가 4.5초마다 차선 변경을 다시 시작했다.
             // 마친 쪽 깜빡이를 켜 둔 채면 막는다. 끝나 가는 동안 반대쪽으로 바꿨으면 상류처럼 그쪽으로 기다린다
             // (깜빡이가 꺼진 틈이 없어 새로 켠 것으로 잡히지 않는다).
             if (one_blinker && blinker_direction != direction_) {

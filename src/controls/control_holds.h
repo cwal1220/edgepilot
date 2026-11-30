@@ -48,11 +48,11 @@ private:
 };
 
 // 모델 plan의 점 개수와 도달 거리로 조향 가용성을 정한다. 모델이 timeout_ns보다 낡았으면 model_lost.
-LateralPath path_from_model_state(const ModelState &state, uint64_t now_ns, uint64_t timeout_ns);
+PathAvailability path_from_model_state(const ModelState &state, uint64_t now_ns, uint64_t timeout_ns);
 
 struct PathHoldOutput {
-    LateralPath raw;
-    LateralPath path;
+    PathAvailability raw;
+    PathAvailability path;
     bool hold_applied = false;
 };
 
@@ -61,6 +61,6 @@ public:
     PathHoldOutput update(const ModelState &model, uint64_t now_ns, uint64_t model_timeout_ns);
 
 private:
-    LateralPath last_usable_;
+    PathAvailability last_usable_;
     uint64_t last_usable_model_timestamp_ns_ = 0;
 };

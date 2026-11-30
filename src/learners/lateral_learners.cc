@@ -168,7 +168,7 @@ void LateralLearners::feed(Tick tick) {
     vehicle_persist_due_ = vehicle_persist_due_ || vehicle_.persist_due();
     const VehicleParams &vp = vehicle_.params();
     if (vehicle_published) {
-        live_.use_vehicle = true;
+        live_.vehicle_learned = true;
         live_.steer_ratio = static_cast<float>(vp.steer_ratio);
         live_.stiffness_factor = static_cast<float>(vp.stiffness_factor);
         live_.angle_offset_deg = static_cast<float>(vp.angle_offset_deg);
@@ -188,7 +188,7 @@ void LateralLearners::feed(Tick tick) {
     torque_persist_due_ = torque_persist_due_ || torque_.persist_due();
     const TorqueParams &tp = torque_.params();
     if (torque_published && tp.inputs_ok && tp.use_params) {
-        live_.use_torque = true;
+        live_.torque_learned = true;
         live_.lat_accel_factor = static_cast<float>(tp.lat_accel_factor);
         live_.lat_accel_offset = static_cast<float>(tp.lat_accel_offset);
         live_.friction = static_cast<float>(tp.friction);

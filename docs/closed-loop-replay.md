@@ -83,8 +83,12 @@ own pose correction keeps the uncapped lever. The lever formula was fitted to
 four points from 51 to 88 km/h, so below that it is an extrapolation. On 45
 drives from 2026-10-18 to 11-29 the uncapped radius held the car 2.4 cm
 outside in 45–60 km/h curves (tracking ratio 1.01) and 6.8 cm outside on the
-way out. The cap gives 1.4 and 5.7 cm, a lower lane-centre RMS on 40 of the
-45 drives, and no change above 60 km/h.
+way out. The cap gives 1.4 and 5.7 cm (from 30 to 45 km/h the exit offset
+goes from 8.4 to 5.4 cm), a lower lane-centre RMS on 40 of the 45 drives
+above 30 km/h (by 0.08 cm on average), and no change above 60 km/h or in the
+0.5–3 Hz lateral acceleration on straights. On the road, the three Lane-mode
+drives after the lever went in held 3.1 cm outside from 30 to 60 km/h on the
+stock camera's lanes.
 
 `k_path` is the path the car travels: the steering angle's curvature delayed
 by the angle-to-path lag (`--path-lag`, 0.11 s). The recorded side goes

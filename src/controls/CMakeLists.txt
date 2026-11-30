@@ -6,6 +6,7 @@ add_edgepilot_library(control_core
   control_holds.cc
   control_params.cc
   departure_alert.cc
+  engagement.cc
   lateral_controller.cc
   lateral_nn.cc
   lateral_nn_select.cc

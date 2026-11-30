@@ -381,12 +381,12 @@ TEST(ControlsTick, ReloadedParamsReachThePlanner) {
         tick.on_model(lane_model(now_ns));
         tick.update(static_cast<double>(now_ns) * 1e-9, now_ns);
     }
-    ASSERT_FALSE(tick.target().laneless_mode) << "차선이 자리 잡으면 Lane 모드로 계획한다";
+    ASSERT_FALSE(tick.target().uses_model_path) << "차선이 자리 잡으면 Lane 모드로 계획한다";
     params.steering.laneless_mode = true;
     tick.update_params(params);
     tick.on_model(lane_model(now_ns));
     tick.update(static_cast<double>(now_ns) * 1e-9, now_ns);
-    EXPECT_TRUE(tick.target().laneless_mode) << "다시 읽은 뒤 첫 프레임부터 Laneless로 계획한다";
+    EXPECT_TRUE(tick.target().uses_model_path) << "다시 읽은 뒤 첫 프레임부터 Laneless로 계획한다";
 }
 
 // 파라미터 파일은 감시자가 1초마다 보는 것으로만 다시 읽힌다: 웹 콘솔은 임시 파일 + rename으로 쓰고 알리지 않는다.

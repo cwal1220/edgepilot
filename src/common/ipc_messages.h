@@ -402,6 +402,8 @@ struct PandaState {
 };
 
 // ---- ControlState::hud_flags 비트 ----
+// 이름과 달리 HUD만 읽지 않는다: 제어 상태를 한 비트씩 싣는 자리라 lagd(13~15), 데이터 추출기와 재생 도구, 웹 콘솔,
+// 주행 요약 도구도 읽는다. 녹화와 Python·JS 읽기 코드가 이 필드 이름과 비트 번호를 쓰므로 이름은 그대로 둔다.
 constexpr uint32_t kHudFlagLaneless = 1U << 0;
 constexpr uint32_t kHudFlagBrakeHold = 1U << 1;
 constexpr uint32_t kHudFlagSoftDisabling = 1U << 2;        // 3초 뒤 해제 예고(active_block이 사유)

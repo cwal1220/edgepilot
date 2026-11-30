@@ -159,24 +159,19 @@ class DrivingModelTest(unittest.TestCase):
         self.selection.write_text("[]")
         self.assertEqual(self.resolve(), (default, "default", "", "unreadable"))
 
-    def manager_with_modeld(self) -> manager.Manager:
+    def manager_with_modeld(self, argument=None) -> manager.Manager:
         m = object.__new__(manager.Manager)
-        m.argument_model = None
-        m.selection_path = str(self.selection)
-        m.model_status_path = str(self.root / "driving_model_status.json")
-        m.model_record_path = str(self.root / "params" / manager.MODEL_RECORD_FILE)
-        m.model_digests = {}
-        m.selection_stamp = manager.file_stamp(m.selection_path)
-        m.failed_model = ""
-        m.model_choice = manager.resolve_model(None, m.selection_path)
-        m.model = m.model_choice.path
+        m.driving_model = manager.DrivingModel(argument, str(self.selection),
+                                               str(self.root / "driving_model_status.json"),
+                                               str(self.root / "params" / manager.MODEL_RECORD_FILE))
+        m.model = m.driving_model.path
         state = manager.ProcState(manager.ProcSpec("modeld", ["./modeld", m.model]))
         state.proc = subprocess.Popen(["/bin/sh", "-c", "sleep 30"], start_new_session=True)
         m.procs = {"modeld": state}
         return m
 
     def status(self, m) -> dict:
-        return json.loads(Path(m.model_status_path).read_text())
+        return json.loads(Path(m.driving_model.status_path).read_text())
 
     def test_restarts_only_modeld_on_a_new_choice_and_falls_back(self):
         m = self.manager_with_modeld()
@@ -205,7 +200,7 @@ class DrivingModelTest(unittest.TestCase):
         self.assertEqual(self.status(m)["error"], "")
 
     def record(self, m) -> dict:
-        return json.loads(Path(m.model_record_path).read_text())
+        return json.loads(Path(m.driving_model.record_path).read_text())
 
     def test_records_the_running_model_and_opens_a_new_route(self):
         """녹화 중에 바꿔도 route마다 실제로 달린 모델 하나만 남는다: 모델 기록(params, recordd가 route를 열 때 복사)을
@@ -215,13 +210,13 @@ class DrivingModelTest(unittest.TestCase):
         recordd = manager.ProcState(manager.ProcSpec("recordd", ["./recordd"]))
         recordd.proc = subprocess.Popen(["/bin/sh", "-c", "sleep 30"], start_new_session=True)
         m.procs["recordd"] = recordd
-        m.write_model_status()  # run()이 자식을 띄우기 전에 한다
+        m.driving_model.write_status()  # run()이 자식을 띄우기 전에 한다
         self.assertEqual(self.record(m), {"model": manager.DEFAULT_MODEL_PATH,
                                           "axmodel_sha256": hashlib.sha256(b"x").hexdigest(), "source": "default",
                                           "selected": "", "error": ""})
-        stamp = manager.file_stamp(m.model_record_path)
-        m.write_model_status()
-        self.assertEqual(manager.file_stamp(m.model_record_path), stamp, "같은 내용이면 SD에 다시 쓰지 않는다")
+        stamp = manager.file_stamp(m.driving_model.record_path)
+        m.driving_model.write_status()
+        self.assertEqual(manager.file_stamp(m.driving_model.record_path), stamp, "같은 내용이면 SD에 다시 쓰지 않는다")
 
         self.choose("ea2a_gnb")
         m.check_model_choice()
@@ -243,7 +238,7 @@ class DrivingModelTest(unittest.TestCase):
 
         # 모델은 그대로이고 기록의 고르기만 바뀌면(EDGEPILOT_MODEL이 이긴다) recordd는 그대로다
         recordd.proc = subprocess.Popen(["/bin/sh", "-c", "sleep 30"], start_new_session=True)
-        m.argument_model = manager.DEFAULT_MODEL_PATH
+        m.driving_model.argument = manager.DEFAULT_MODEL_PATH
         self.choose("supercombo")
         m.check_model_choice()
         self.assertEqual(self.record(m)["source"], "argument")
@@ -252,11 +247,7 @@ class DrivingModelTest(unittest.TestCase):
         recordd.proc.wait(timeout=5)
 
     def test_override_ignores_the_choice(self):
-        m = self.manager_with_modeld()
-        m.argument_model = "/tmp/test.axmodel"
-        m.model_choice = manager.resolve_model(m.argument_model, m.selection_path)
-        m.model = m.model_choice.path
-        m.procs["modeld"].spec.cmd = ["./modeld", m.model]
+        m = self.manager_with_modeld("/tmp/test.axmodel")
         self.choose("ea2a_gnb")
         m.check_model_choice()
         self.assertTrue(m.procs["modeld"].running())

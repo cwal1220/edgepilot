@@ -1,0 +1,232 @@
+# Lateral control
+
+[← Documentation](README.md)
+
+Where edgepilot's lateral planner and torque controller differ from
+openpilot's, and the measurements each difference rests on. Read it before
+changing one of the constants in `src/planning/` or `src/controls/`; what
+each setting does is in [Parameters](../params/README.md).
+
+## Why
+
+The lateral stack is openpilot's, ported to C++: the lane planner and lateral
+MPC of 0.9.4 for Lane mode, master's plan-yaw law for the model path, and the
+torque controller. Some of upstream's constants were wrong for this car, its
+MDPS and Korean lane markings. Each was changed only after a recording or a
+replay showed the problem.
+
+The comment at a constant says what the rule is and why in a sentence. The
+drives, the counts and the values that were tried and rejected are here, so
+the code stays readable and the reasons are not lost.
+
+## How
+
+Each rule, where it lives, and where its evidence is:
+
+| Rule | Code | Evidence |
+| --- | --- | --- |
+| Lane probability falls with lane width from 4.5 to 5.5 m (upstream 4 to 5 m) | `lateral_planner.cc`, lane probabilities | [Lane width](#lane-width) |
+| The switch to the model path reads the smallest lane std of the last 0.5 s, on a 0.25 to 0.5 band | `lateral_planner.cc`, `switch_std_mod` | [Lane std](#lane-std) |
+| Without lanes the target is the plan-yaw law, mixed in over 0.5 s and out over 0.25 s | `lateral_planner.cc`, `update_path_source` | [Model path](#model-path) |
+| The lane MPC starts from 25 % measured curvature | `kMeasuredCurvatureSeed` | [Lane MPC](#lane-mpc) |
+| The lane MPC's rotation radius is the camera lever, capped at 1.5 m | `car_specs.h` | [Pose correction](closed-loop-replay.md#pose-correction) |
+| The lane MPC's heading weight falls from 1 to 0.15 between 5 and 10 m/s | `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
+| The request moves from one plan to the next over 50 ms | `LateralController::update_target_blend` | [Request between plans](#request-between-plans) |
+| The integrator is cleared while steering is inactive | `TorqueController::update` | [Integrator](#integrator) |
+| After a pause the error is ignored for one steering delay | `TorqueController::update` | [Steering angle and LKAS fault protection](../params/README.md#steering-angle-and-lkas-fault-protection) |
+| Lower gain and a friction dead zone on slow straights | `lateral_torque.cc` | [Low-speed wheel shake](../params/README.md#low-speed-wheel-shake) |
+| Friction compensation stays in curves under the learned feed-forward | `lateral_torque.cc` | [Lateral NN](lateral-nn.md) |
+| The steer request goes off above 85° and comes back by rule | `angle_fault_guard.*` | [Large steering angles](#large-steering-angles) |
+| A blinker turn is a turn; one lane change per blinker | `desire_helper.cc` | [Lane changes and turns](#lane-changes-and-turns) |
+| Lost inputs pause steering, warn after 0.5 s and disengage after 3 s | `lateral_controller.h` | [Interrupted inputs](#interrupted-inputs) |
+
+## Evidence
+
+### Lane width
+
+Upstream scales the lane probabilities down when the lane is wider than 4 m
+and to zero at 5 m. Where a road splits, Korean guide lines run down the
+middle of the lane, and the white lines are then 4.2 to 5.0 m apart. With
+upstream's band a probability of 0.95 fell below 0.3 there and the planner
+went to the model path: on the approach to Jamsil bridge on 2026-09-22 it
+switched 14.7 times a minute, and the distance to the right line moved 3.7
+times as much as elsewhere. The band is 0.5 m higher. On the drives the 99th
+percentile of the lane width was 4.69 m, so a width above 5.5 m is still
+refused.
+
+### Lane std
+
+A lane line's std lowers its weight in the blend from 0.15 and removes it at
+0.4 (upstream 0.3; a line that has just appeared has a high std, and the
+wider band lets its weight rise sooner).
+
+The switch to the model path reads the std differently from the blend:
+
+| Finding | Measured |
+| --- | --- |
+| Clear lanes pass 0.4 for a moment | on 15 routes, 20 to 60 % of the frames with a probability above 0.5 had a std factor below 1; each one switched to the model path and back, 3 times a minute, 60 % of them within 1 s |
+| A high std is a worse line | the error against the stock camera's `LKA14` is 3.9 cm at the median, 8.5 cm with a std of 0.4 to 0.6 |
+| So the blend uses the frame's std and the switch the smallest of the last 0.5 s | only a std that stays high changes the path's source; junctions, where the probability falls, switch as before |
+
+The switch also uses a wider band, 0.25 to 0.5. On the city drive of
+2026-10-22 a lane line that came back started with a std of 0.62 (median of
+88). With the blend's band the planner stayed on the model path until both
+stds were under 0.3:
+
+| Switch band | Lane seen to switch, median | p90 | Back on the model path within 1 s |
+| --- | --- | --- | --- |
+| 0.15 to 0.4, the blend's | 0.70 s | 1.81 s | 0.76 a minute |
+| 0.25 to 0.5 | 0.55 s | 1.31 s | 0.53 a minute |
+
+During that wait the car was 12 to 27 cm (median) from `LKA14`'s lane centre,
+while a line with a std of 0.4 to 0.6 was 7 cm off. A band of 0.3 to 0.6
+switched sooner still, but the frames it newly used had errors up to 55 cm at
+the 90th percentile.
+
+### Model path
+
+Where no lane is visible, Lane mode uses the same plan-yaw law as Laneless
+mode. It used to follow the model path's position with the lane MPC; the
+replay of 2026-10-05 that ended that is with `laneless_mode` in
+[Path mode](../params/README.md#path-mode).
+
+The hand-over between the two is mixed in the output (heading and curvature).
+At the switching threshold, an effective probability of 0.3, the lane blend
+still gives the lanes a weight of 0.51, so a switch in one frame is a jump
+(434 switches measured on 2026-09-13). Leaving the lanes takes 0.5 s and
+returning 0.25 s.
+
+### Lane MPC
+
+**Start curvature.** The MPC starts each solve from its own last solution
+mixed with the measured curvature. From the last solution alone, that
+solution's error carries into the next one, and the pull back to the centre
+weakens as the steering delay grows; the car then stays on the inside of a
+curve once it has turned slightly more than asked. In closed-loop replay on
+2026-10-22 (five drives, three plants):
+
+| Share of measured curvature | Inside offset while holding a right curve | 0.5 to 3 Hz lateral acceleration |
+| --- | --- | --- |
+| 0, as openpilot 0.8 | 11.0 cm | reference |
+| 0.25 | 5.8 cm | +16 % |
+| 0.5 | slightly less than at 0.25 | |
+| 1.0, as openpilot 0.7 | slightly less than at 0.25 | +24 % |
+
+More of the measured curvature follows the lane measurement's noise, so the
+share stays at 0.25.
+
+**Heading weight.** Lane mode uses Laneless mode's schedule. The heading
+comes from the lane path, so with the heading weight fixed at 1.0 at speed
+the lateral offset has no DC stiffness, and in curves the car settles 0.3 to
+0.5 m outside (2026-08-25: requested curvature 3.4 % short and an outside
+offset of 0.375 m).
+
+**Path weight** is a setting; see `lane_path_weight` in
+[Vehicle model and delay](../params/README.md#vehicle-model-and-delay).
+
+### Request between plans
+
+The plan changes at 20 Hz and the controller runs at 100 Hz, so the desired
+curvature stepped onto each new plan. The torque rate limit (3 up, 7 down per
+frame) caught those steps unevenly, and in curves the torque sent stayed at
+0.81 to 0.90 of the request (drives of 2026-10-10 to 10-18). Upstream
+`modeld`'s `LAT_SMOOTH_SECONDS` filter sat in the same place and has been 0
+since 2026-01.
+
+Mixing from the previous plan to the new one over 50 ms, in closed-loop replay
+on 2026-10-22:
+
+| Measure | Stepped | Mixed over 50 ms |
+| --- | --- | --- |
+| Torque step RMS | 2.65 | 2.18 |
+| Curve time on the rate limit | 59 % | 37 % |
+
+100 ms reduced them less. On its own the mixing moved the car 0.6 to 1.3 cm
+to the inside of curves; with the MPC's start curvature above, nothing was
+left.
+
+### Integrator
+
+Upstream (#24606) keeps the integrator while lateral control is inactive.
+Here it is cleared. In closed-loop replay of 18 recordings from 2026-09-25 to
+10-06, the integral that was kept (0.2 to 0.33 m/s² at the next engagement)
+made the lane-centre error larger when setting off after a stop:
+
+| Drive | Cleared | Kept |
+| --- | --- | --- |
+| 2026-10-04 | 0.079 m | 0.120 m |
+| 2026-10-06 | 0.069 m | 0.090 m |
+
+### Large steering angles
+
+The MDPS fault above 85°, the frame counts and the rule that the request is
+never newly turned on above 85° are in [Steering angle and LKAS fault
+protection](../params/README.md#steering-angle-and-lkas-fault-protection).
+Two cases shaped the rule for a turn the driver took over:
+
+| Case | What happened | Rule |
+| --- | --- | --- |
+| Leaving a junction, 2026-10-03 02:54 | the plan was straight, the wheel at 77°; steering came back on and pushed against the driver unwinding the wheel, with a torque of up to 213 | the request stays off until the wheel is under 15° and the hands are off |
+| A ramp held by the driver after a brief pass over 85°, 2026-10-05 16:46 | the torque was 0 for 14 s, to the end of the curve | it also comes back under 80° once the plan has matched the wheel's curvature for 1 s |
+
+How long the plan has to match was chosen in a replay of 15 recordings:
+
+| Match time | Resumes | Of them leaving a junction | Earlier than the 15° rule alone |
+| --- | --- | --- | --- |
+| 0.3 s | 26 | 25 | |
+| 1 s | 9 | 8 | 0.5 to 2.2 s |
+
+At 0.3 s a wheel that paused for a moment while unwinding turned steering
+back on. The ramp of 2026-10-05 resumed with either, 7 to 10 s earlier.
+
+Above 85° the torque is kept as long as the down rate limit can still bring
+it to 0 by the frame the request goes off: at full torque about 0.35 s as it
+was, then 0.55 s down. Until 2026-10-03 it was a linear ramp to 0 over
+0.69 s.
+
+### Lane changes and turns
+
+What the planner adds to upstream's desire helper, and the replay of 12
+drives, is in [Lane change](../params/README.md#lane-change). Two things
+came before it:
+
+- Until 2026-09-27 two rules from a fork were in: a lane change was cancelled
+  when the output stayed at 0.8 or more for 0.5 s, and the lane lines faded
+  more slowly with speed (2.5 s at 60 km/h). The cancel fired at the moment
+  the lanes held the car against the driver, and the driver had to hold the
+  wheel for a long time, so both went back to upstream.
+- The 45° that makes a blinker turn a turn: on the drives of 2026-10-14 and
+  15 a lane change turned the wheel 29° at most, and the four junction turns
+  that had started as lane changes went to 48° to 128°. On the left-turn exit
+  of 2026-10-15 the torque was steady only because the mistaken lane-change
+  desire happened to bend the path into the turn.
+
+### Interrupted inputs
+
+While engaged, a lost Panda permission or plan pauses steering at once. In
+33 routes from 2026-09-25 to 10-18 the short losses that should pass without
+a disengagement never lasted more than 0.3 s, so the warning shows after
+0.5 s (upstream also takes about 0.5 s of a missing service for a
+`commIssue`) and the controller disengages after 3 s, the soft-disable time.
+
+## Limits
+
+- The closed-loop numbers depend on the simulated car
+  ([Limits](closed-loop-replay.md#limits)); they rank alternatives better
+  than they predict centimetres on the road.
+- Every drive is one car on its usual roads. A constant that a new road
+  proves wrong is changed with a new measurement, added here.
+
+## Related
+
+- [Parameters](../params/README.md): what each steering setting does, and
+  the evidence that belongs to a setting
+- [Closed-loop replay](closed-loop-replay.md): the replay most of these
+  comparisons ran in, and the camera lever
+- [Lane-line filter](lane-line-filter.md): the filter in front of the lane
+  planner
+- [Lateral NN](lateral-nn.md): the learned feed-forward and its curve
+  friction
+- [K7 Panda port](k7-panda-port.md): the car's signals and the send gates
+- [Source layout](source-layout.md): where the planner and the controller
+  live

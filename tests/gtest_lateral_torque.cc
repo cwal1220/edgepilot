@@ -205,12 +205,12 @@ TEST(LateralTorque, LatAccelOffsetShiftsFeedforward) {
 
 LiveLateralParams odd_live_params() {
     LiveLateralParams live;
-    live.use_vehicle = true;
+    live.vehicle_learned = true;
     live.steer_ratio = 13.1f;
     live.stiffness_factor = 0.7f;
     live.angle_offset_deg = 2.5f;
     live.roll_rad = 0.04f;
-    live.use_torque = true;
+    live.torque_learned = true;
     live.lat_accel_factor = 3.0f;
     live.lat_accel_offset = 0.2f;
     live.friction = 0.05f;
@@ -237,7 +237,7 @@ TEST(LateralTorque, LiveVehicleParamsFollowVehicleModel) {
     SteeringParams params;
     params.enabled = true;
     LiveLateralParams live = odd_live_params();
-    live.use_torque = false;
+    live.torque_learned = false;
     for (float u : {3.0f, 12.0f, 27.0f}) {
         for (float angle : {-30.0f, 0.0f, 4.0f}) {
             TorqueController torque;
@@ -273,7 +273,7 @@ TEST(LateralTorque, LiveTorqueParamsMatchUpstreamStructure) {
     auto run = [&](bool use, float factor, float offset, float friction, std::vector<float> *out) {
         TorqueController torque;
         LiveLateralParams live;
-        live.use_torque = use;
+        live.torque_learned = use;
         live.lat_accel_factor = factor;
         live.lat_accel_offset = offset;
         live.friction = friction;
@@ -443,7 +443,7 @@ TEST(LateralTorque, NonFiniteInputsGiveZeroTorque) {
     SteeringParams params;
     // 학습 조향비가 NaN이면 실제 곡률이 NaN이 된다: 토크는 0이고 적분기에 NaN이 남지 않는다
     LiveLateralParams nan_ratio;
-    nan_ratio.use_vehicle = true;
+    nan_ratio.vehicle_learned = true;
     nan_ratio.steer_ratio = NAN;
     TorqueController torque;
     for (int i = 0; i < 100; ++i) {

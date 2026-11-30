@@ -1022,8 +1022,8 @@ TEST(LateralLearners, LearnersGlue) {
         ASSERT_FALSE(l.vehicle_restored());
         ASSERT_FALSE(l.vehicle_restore_rejected());
         ASSERT_EQ(l.torque_restore_status(), TorqueRestore::None);
-        ASSERT_FALSE(l.live().use_vehicle);
-        ASSERT_FALSE(l.live().use_torque);
+        ASSERT_FALSE(l.live().vehicle_learned);
+        ASSERT_FALSE(l.live().torque_learned);
         update_learners(&l, vehicle, 1.0, 100);
         // paramsd 입력의 부호·배율은 재생 도구와 같다
         ASSERT_TRUE(l.last_vehicle_input().inputs_fresh);
@@ -1044,9 +1044,9 @@ TEST(LateralLearners, LearnersGlue) {
         ASSERT_TRUE(l.torque_persist_due());
         const LiveLateralParams live = l.live();
         // 첫 메시지는 사전값을 싣는다
-        ASSERT_TRUE(live.use_vehicle);
+        ASSERT_TRUE(live.vehicle_learned);
         ASSERT_EQ(live.steer_ratio, sp.steer_ratio);
-        ASSERT_TRUE(live.use_torque);
+        ASSERT_TRUE(live.torque_learned);
         ASSERT_EQ(live.lat_accel_factor, sp.torque_lat_accel_factor);
         ASSERT_EQ(live.friction, sp.torque_friction);
         ASSERT_EQ(live.lat_accel_offset, 0.0f);

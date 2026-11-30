@@ -25,8 +25,8 @@ PandaGateOutput PandaHealthGate::update(const PandaState &state, uint64_t now_ns
     return out;
 }
 
-LateralPath path_from_model_state(const ModelState &state, uint64_t now_ns, uint64_t timeout_ns) {
-    LateralPath path;
+PathAvailability path_from_model_state(const ModelState &state, uint64_t now_ns, uint64_t timeout_ns) {
+    PathAvailability path;
     // modeld는 유효한 출력만 낸다. 무효(valid 0)는 시작할 때의 빈 상태뿐이고 그 시각은 0이라 여기서 걸린다.
     if (!timestamp_fresh_ns(state.model_timestamp_ns, now_ns, timeout_ns)) {
         path.model_lost = true;

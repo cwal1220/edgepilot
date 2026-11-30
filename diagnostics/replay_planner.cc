@@ -52,7 +52,7 @@ void write_exact_header(std::FILE *out) {
 void write_exact_row(std::FILE *out, uint64_t timestamp_ns, const LateralTarget &t, float des) {
     std::fprintf(out, "%llu,%d,%llu,%d,%d,%a,%a,%a,%d,%d,%d", static_cast<unsigned long long>(timestamp_ns),
                  t.valid ? 1 : 0, static_cast<unsigned long long>(t.capture_timestamp_ns), t.mpc_solution_valid ? 1 : 0,
-                 t.laneless_mode ? 1 : 0, t.target_y_m, t.psis[0], t.curvatures[0], static_cast<int>(t.desire),
+                 t.uses_model_path ? 1 : 0, t.target_y_m, t.psis[0], t.curvatures[0], static_cast<int>(t.desire),
                  static_cast<int>(t.lane_change_state), t.lane_change_direction);
     for (float v : t.psis) std::fprintf(out, ",%a", v);
     for (float v : t.curvatures) std::fprintf(out, ",%a", v);
@@ -178,7 +178,7 @@ int main(int argc, char **argv) {
                          "%.3f,%.3f,%.2f,%.2f,%.2f,%d,%.2f,%d,%.4f,%.4f\n",
                          record_time_s(rh), v_kph, measured, des_rec, des, t.curvatures[0], t.target_y_m,
                          t.lane_left_y_m, t.lane_right_y_m, t.lane_left_prob, t.lane_right_prob, t.lane_d_prob,
-                         t.laneless_mode ? 1 : 0, t.lane_width_m, t.mpc_solution_valid ? 1 : 0, t.psis[0],
+                         t.uses_model_path ? 1 : 0, t.lane_width_m, t.mpc_solution_valid ? 1 : 0, t.psis[0],
                          t.psis[kLateralControlN - 1]);
         }
     }

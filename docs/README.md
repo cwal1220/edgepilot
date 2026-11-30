@@ -77,6 +77,7 @@ flowchart TB
 | --- | --- |
 | [K7 Panda port](k7-panda-port.md) | the K7's CAN signals, the Panda link and the transmit gates |
 | [Departure alerts](departure-alerts.md) | the lead-departure and green-light alerts at a stop |
+| [Lateral control](lateral-control.md) | where the planner and the torque controller differ from openpilot's, and the measurements behind it |
 | [Closed-loop replay](closed-loop-replay.md) | replaying a drive with the car's response simulated |
 | [Flow calibration](flow-calibration.md) | the camera mount measured from optical flow |
 | [Lead flow](lead-flow.md) | the lead's closing speed from optical flow, the lead track, the vision cruise |

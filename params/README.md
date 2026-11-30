@@ -176,7 +176,7 @@ itself (`avoid_lkas_fault_enabled`) must stay on: the measurements of
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
 | `enabled` | true | bool | | `false` disables the steering controller. |
-| `steering_pressed_threshold` | 200 | MDPS raw torque | 0 to 500 | Driver steering threshold that stops the torque PID's integral. It goes through a 5-frame filter, as in RK openpilot, and is separate from `steer_driver_allowance`, the CAN safety limit. |
+| `steering_pressed_threshold` | 200 | MDPS raw torque | 0 to 500 | Driver steering threshold that stops the torque PID's integral. It goes through a 5-frame filter, as in RK openpilot, and is separate from `steer_driver_allowance`, the CAN safety limit. Upstream's Hyundai value is 150; this car has used 200 since 2026-10-02. |
 
 ### openpilot torque controller
 
