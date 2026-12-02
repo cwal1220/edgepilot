@@ -10,6 +10,9 @@ namespace {
 constexpr uint64_t kRejectLabelNs = 3'000'000'000ULL;
 constexpr uint64_t kTurnSignalStepNs = 50'000'000ULL;
 constexpr uint64_t kNetworkCardNs = 10'000'000'000ULL;
+// 다른 알림이 울린 뒤 이 시간 안에 시작한 차선 변경은 시작음을 내지 않는다. 알림음은 대기 칸이 하나라 새 소리가
+// 재생 중인 소리를 끊으므로, 미뤄 내면 자주 울리는 시작음이 경고음을 덮었다. 알림은 들리는 길이가 0.6~1.0초다.
+constexpr uint64_t kLaneChangeQuietNs = 1'000'000'000ULL;
 
 }  // namespace
 
@@ -102,12 +105,15 @@ HudSoundDecision HudAlertPolicy::update(const ControlState &control, bool contro
     }
     previous_unavailable_ = unavailable;
 
-    // 차선 변경 시작(기다림 → 변경 중). 경고가 먼저라 맨 뒤에 보고, 다른 알림이 울린 프레임에는 이전 값을 두어
-    // 다음 프레임에 울린다.
-    if (decision.sound == HudSound::None) {
-        const bool changing = hud->lane_change == HudLaneChange::Changing;
-        if (changing && !previous_lane_changing_) decision.sound = HudSound::LaneChange;
-        previous_lane_changing_ = changing;
+    // 차선 변경 시작(기다림 → 변경 중). 다른 알림이 이 프레임이나 1초 안에 울렸으면 내지 않는다(미루지 않는다).
+    const bool changing = hud->lane_change == HudLaneChange::Changing;
+    const bool started = changing && !previous_lane_changing_;
+    previous_lane_changing_ = changing;
+    if (decision.sound != HudSound::None) {
+        last_alert_ns_ = now_ns;
+        alerted_ = true;
+    } else if (started && (!alerted_ || now_ns - last_alert_ns_ >= kLaneChangeQuietNs)) {
+        decision.sound = HudSound::LaneChange;
     }
     return decision;
 }

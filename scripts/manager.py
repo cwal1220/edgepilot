@@ -332,11 +332,17 @@ def process_specs(model: str) -> List[ProcSpec]:
         specs.append(ProcSpec("imud", ["./imud"], 10))
         # 자세 추정(paramsd·torqued 입력)과 조향 지연 학습. IMU가 없으면 발행 없이 기다린다.
         specs.append(ProcSpec("locationd", ["./locationd"], 5))
+        # GPS 측정을 받아 녹화에 남긴다(제어에는 쓰지 않는다). 지금 소스는 아이폰 앱(TCP 8766)이다.
+        specs.append(ProcSpec("gpsd", ["./gpsd"], 15))
     # Panda는 USB-C를 호스트로 바꿔 쓰므로 명시적으로 켤 때만 띄운다(edgepilot.service가 켠다).
     if env_enabled("EDGEPILOT_ENABLE_PANDA") and not replay:
         specs.append(ProcSpec("pandad", ["./pandad"], -10))
     if enable_control:
         specs.append(ProcSpec("controlsd", ["./controlsd"], -8))
+        # OBD-II 포트의 ELM327(블루투스, /dev/rfcomm0)을 맡는다. 지금은 controlsd가 켜 달라는 방향지시등을 게이트웨이에
+        # 켠다. 리허설에는 차가 없다.
+        if not replay:
+            specs.append(ProcSpec("obdd", ["./obdd"], 10))
     if env_enabled("EDGEPILOT_ENABLE_WEB_CONSOLE", enable_control):
         specs.append(ProcSpec("web_console", [sys.executable, "-m", "web_console"], 10,
                               installed="web_console/__main__.py"))

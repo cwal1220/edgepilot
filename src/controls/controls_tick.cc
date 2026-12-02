@@ -145,7 +145,11 @@ ControlState ControlsTick::make_control_state(const DepartureAlertOutput &depart
                       (result.vehicle_fresh && brake_lights_on(vehicle, now_s) ? kHudFlagBrakeLights : 0U) |
                       (result.nn_feedforward_used ? kHudFlagNnFeedforward : 0U) |
                       (result.steering_pressed ? kHudFlagSteeringPressed : 0U) |
-                      (result.lat_saturated ? kHudFlagLatSaturated : 0U) | kHudFlagLagInputs;
+                      (result.lat_saturated ? kHudFlagLatSaturated : 0U) | kHudFlagLagInputs |
+                      (learners_.steering_pressed() ? kHudFlagLearnerSteeringPressed : 0U) | kHudFlagLearnerInputs;
+    // 켜 달라는 방향지시등(obdd가 켠다). 결합을 풀면 끈다.
+    if (result.engaged && target.blinker_request != 0)
+        state.hud_flags |= target.blinker_request < 0 ? kHudFlagBlinkerRequestLeft : kHudFlagBlinkerRequestRight;
     state.seeds_ready = result.seeds_ready ? 1U : 0U;
     state.vehicle_fresh = result.vehicle_fresh ? 1U : 0U;
     // 결합 중 MDPS 일시 고장(상류도 결합 중에만 경고한다)

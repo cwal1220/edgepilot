@@ -19,7 +19,10 @@ export function createDrivingModelCard() {
   let busy = false;
 
   const choose = async name => {
-    if (busy || !latest || latest.blocker || name === latest.selected) return;
+    // 고른 모델을 다시 누르는 것은 그 모델이 실패해 기본 모델로 돌아갔을 때뿐이다(고르기 파일을 다시 써서 매니저가 다시
+    // 시도한다)
+    const retry = latest?.manager?.error === "failed" && latest.manager.selected === name;
+    if (busy || !latest || latest.blocker || (name === latest.selected && !retry)) return;
     const using = latest.manager ? nameOf(latest.manager.model) : "";
     const result = await runAction({
       confirm: [t("driving_model.confirm", {model: fileName(name)}),

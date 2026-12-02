@@ -43,7 +43,7 @@ processes it starts, so a variable set for the manager reaches every process.
 | `EDGEPILOT_DRIVING_MODEL_STATUS=path` | `/dev/shm/edgepilot_driving_model.json` | Where the manager writes the model it gave `modeld` and why (`source`: argument, env, selection, default; `error`: missing, failed, ...). |
 | `EDGEPILOT_STOP_LAUNCHER=0` | on | Leaves the stock `launcher.service` and `/maixapp/apps/` running. The default stops them, since they hold the camera and NPU. |
 | `EDGEPILOT_LOG_DIR=dir` | unset: output goes to the terminal | Writes each process's output to `<name>.log` in that directory; a log above 1 MiB is copied to `<name>.log.1` and emptied. `edgepilot.service` sets `/run/edgepilot`, on tmpfs, so logs never reach the SD card. |
-| `EDGEPILOT_REPLAY_ROUTE=route` | unset | Rehearsal: `replayd` plays the recorded route in place of `camerad`, from `EDGEPILOT_REPLAY_START` for `EDGEPILOT_REPLAY_DURATION` seconds; `imud`, `locationd` and `pandad` are not started ([Rehearsal](rehearsal.md)). |
+| `EDGEPILOT_REPLAY_ROUTE=route` | unset | Rehearsal: `replayd` plays the recorded route in place of `camerad`, from `EDGEPILOT_REPLAY_START` for `EDGEPILOT_REPLAY_DURATION` seconds; `imud`, `locationd`, `gpsd` and `pandad` are not started ([Rehearsal](rehearsal.md)). |
 
 The variables that choose which processes start (`EDGEPILOT_ENABLE_CONTROL`,
 `EDGEPILOT_ENABLE_PANDA`, `EDGEPILOT_ENABLE_WEB_CONSOLE`) are listed with their
@@ -54,8 +54,9 @@ parts below.
 `modeld <supercombo.axmodel>` takes one argument, the model. The runtime
 targets the Smoked Cheddar supercombo core (openpilot e170f08): 5 inputs
 (`input_imgs` and `big_input_imgs` uint8 `[1,12,128,256]`, `desire` `[1,33,8]`,
-`features_buffer` `[1,32,512]`, `traffic_convention` `[1,2]`) and 15 head
-outputs reassembled into 2576 floats; an extra `out_action` is ignored. Models
+`features_buffer` `[1,32,512]`, `traffic_convention` `[1,2]`) and 12 head
+outputs reassembled into 2576 floats; `out_desire_pred`, `out_wide_from_device`,
+`out_plan_std` and `out_action` are not read. Models
 built from the earlier release (desire `[1,25,8]`, features `[1,24,512]`) do
 not load. `modeld` checks
 names, shapes, dtypes, and buffer sizes at startup and refuses any other
@@ -88,6 +89,19 @@ axmodel rather than misreading it.
 | --- | --- | --- |
 | `EDGEPILOT_IMU_DEV` | `/dev/i2c-1` | The I²C bus where `imud` finds the LSM6DSOW. |
 | `EDGEPILOT_IMU_ADDR` | `0x6B` | Its address. Both defaults are the MaixCAM2's. |
+
+### GPS
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `EDGEPILOT_GPS_PHONE_PORT` | `8766` | The TCP port `gpsd` listens on for the edgepilot GPS app ([GPS](gps.md)). |
+
+### OBD-II
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `EDGEPILOT_ELM327_PORT` | `/dev/rfcomm0` | The serial port of the OBD-II port's ELM327 that `obdd` uses ([`obdd`](runtime.md#obdd)). |
+| `EDGEPILOT_OBD_STATUS_PATH` | `/dev/shm/edgepilot_obd.json` | The status file `obdd` writes and the web console's lane-change card reads. Both sides read the same variable. |
 
 ### Panda
 
@@ -284,7 +298,7 @@ press. A value is written as soon as it is changed.
 
 | Tab | Address | Holds |
 | --- | --- | --- |
-| Steering | `#steering` | the controller tuning, the driving model card, the learned torque model card, the path mode (Laneless) and the lane-change minimum speed; searching it for a moved value links to Vehicle |
+| Steering | `#steering` | the lane-change card, the path mode (Laneless), the driving model card, the controller tuning, the learned torque model card and the lane-change minimum speed; searching it for a moved value links to Vehicle |
 | Vehicle | `#vehicle` | the steering values that belong to the car rather than to the controller, the learners' trend and the camera calibration |
 | Vision cruise | `#adaptive_cruise` | `adaptive_cruise.json` |
 | Recording | `#recording` | `recording.json`, and the recording files card: the routes on the SD card with their length and size, the free space, and deleting the selected routes |
@@ -304,12 +318,15 @@ flowchart LR
     vehicle --> sj["steering.json"]
     steering["Steering"] --> sj
     steering --> lj["lateral_nn.json"]
+    steering --> mj["driving_model.json"]
+    steering --> lcr["lane change<br>request"]
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
-    class steering,vehicle,cruise,rec,device,sj,lj,reset,dj,aj,rj,flash proc
+    class steering,vehicle,cruise,rec,device,sj,lj,mj,lcr,reset,dj,aj,rj,flash proc
 ```
 
-The BEV tab writes nothing. The two request files sit in `/dev/shm`: `modeld`
-acts on the calibration reset, and `pandad` on the flash request.
+The BEV tab writes nothing. The three request files sit in `/dev/shm`:
+`modeld` acts on the calibration reset, `pandad` on the flash request and
+`controlsd` on the lane-change request.
 
 ### Vehicle tab
 
@@ -467,8 +484,8 @@ shows in its language. Each live state carries `available` (there is one),
 | `GET /api/learners/trend` | the learned values over the last 10 minutes |
 | `POST /api/calibration/reset` | reset the camera calibration (disengaged only) |
 | `POST /api/calibration/source` | choose the calibration source, `{"use_flow": ...}` (disengaged only) |
-| `GET /api/lane_change` | the lane change in progress (waiting or changing, and its side), the speed and why a command would be refused |
-| `POST /api/lane_change` | start a lane change without the blinker, `{"side": "left"\|"right"}` (only while steering, above the lane-change minimum speed and not during a lane change) |
+| `GET /api/lane_change` | the lane change in progress (waiting or changing, and its side), the speed, why a command would be refused and the board time of the reading (`board_ns`) |
+| `POST /api/lane_change` | start a lane change without the blinker, `{"side": "left"\|"right", "seen_ns": <board_ns of the reading the press was made on>}` (only while steering without a pause or fault, above the lane-change minimum speed, not during a lane change, and within 2 s of that reading) |
 | `GET /api/driving_model` | the driving models in `models/` (size, sha256), the choice, the one the manager gave `modeld`, and why a change would be refused |
 | `POST /api/driving_model` | choose a driving model, `{"model": ...}` (disengaged only); the manager restarts `modeld` alone |
 | `GET /api/lateral_nn` | the learned torque models, the choice, the default and what `controlsd` loaded |

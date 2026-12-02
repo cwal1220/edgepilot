@@ -34,14 +34,16 @@ MODEL_OUTPUT = (ROOT / "src" / "common" / "model_output.h").read_text(encoding="
 
 
 def struct_fields(name: str, text: str) -> list[tuple[str, str, int]]:
-    """C++ 구조체의 (형식, 이름, 배열 길이) 목록. uint64_t·uint32_t·int32_t·float·uint8_t 필드만 있는 구조체용."""
+    """C++ 구조체의 (형식, 이름, 배열 길이) 목록. uint64_t·int64_t·uint32_t·int32_t·double·float·uint8_t 필드만 있는
+    구조체용."""
     body = re.search(r"struct " + name + r" \{(.*?)\n\};", text, re.S).group(1)
     return [(kind, field, int(count or 1)) for kind, field, count in
-            re.findall(r"(uint64_t|uint32_t|int32_t|float|uint8_t) (\w+)(?:\[(\d+)\])?", body)]
+            re.findall(r"(uint64_t|int64_t|uint32_t|int32_t|double|float|uint8_t) (\w+)(?:\[(\d+)\])?", body)]
 
 
 def dtype_fields(dtype) -> list[tuple[str, str, int]]:
-    kinds = {"<u8": "uint64_t", "<u4": "uint32_t", "<i4": "int32_t", "<f4": "float", "|u1": "uint8_t"}
+    kinds = {"<u8": "uint64_t", "<i8": "int64_t", "<u4": "uint32_t", "<i4": "int32_t", "<f8": "double", "<f4": "float",
+             "|u1": "uint8_t"}
     out = []
     for name in dtype.names:
         field = dtype.fields[name][0]
@@ -83,8 +85,17 @@ class RecordingReaderLayout(unittest.TestCase):
         self.assertEqual(dtype_fields(rr.IMU_SAMPLE), struct_fields("ImuSample", IPC))
         self.assertEqual(rr.IMU_BATCH_HEAD.size, pinned(r"sizeof\(ImuBatch\) == (\d+) \+"), "ImuBatch head")
 
+    def test_gps_location(self):
+        self.assertEqual(rr.GPS_LOCATION.itemsize, cpp_size("GpsLocation"))
+        self.assertEqual(dtype_fields(rr.GPS_LOCATION), struct_fields("GpsLocation", IPC))
+        for name in ("GPS_SPEED_VALID", "GPS_COURSE_VALID", "GPS_ALTITUDE_VALID", "GPS_SIMULATED"):
+            cpp = "kGps" + "".join(part.capitalize() for part in name.split("_")[1:])
+            self.assertEqual(getattr(rr, name), 1 << pinned(cpp + r" = 1U << (\d+);"), name)
+        self.assertEqual(rr.GPS_SOURCE_PHONE, pinned(r"kGpsSourcePhone = (\d+);"))
+
     def test_model_state(self):
         self.assertEqual(rr.RECORDING_VERSION, pinned(r"kRecordingVersion = (\d+)", FORMAT))
+        self.assertEqual(rr.OLDEST_READABLE_VERSION, pinned(r"kOldestReadableRecordingVersion = (\d+)", FORMAT))
         layout = {name: rr.MODEL_STATE.fields[name][1] for name in rr.MODEL_STATE.names}
         self.assertEqual(rr.MODEL_STATE.itemsize, cpp_size("ModelState"))
         offsets = cpp_offsets("MODEL_STATE")
@@ -118,7 +129,7 @@ class RecordingReaderLayout(unittest.TestCase):
         self.assertEqual(rr.FRAME_INDEX_RECORD.itemsize, cpp_size("FrameIndexRecord", FORMAT))
         body = re.search(r"enum class RecordType : uint16_t \{(.*?)\};", FORMAT, re.S).group(1)
         types = {name: int(value) for name, value in re.findall(r"(\w+) = (\d+),", body)}
-        self.assertEqual(len(types), 8)
+        self.assertEqual(len(types), 9)
         for name, value in types.items():
             constant = "RECORD_" + re.sub(r"(?<!^)(?=[A-Z])", "_", name).upper()
             self.assertEqual(getattr(rr, constant), value, constant)

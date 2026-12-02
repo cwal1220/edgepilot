@@ -53,7 +53,18 @@ export async function loadParams() {
   return snapshot;
 }
 
-// 저장된 값이 바뀔 때(이 페이지에서 저장한 뒤)와 런타임 사실이 바뀔 때 listener를 부른다.
+// 파일의 값만 다시 읽는다(구성·메타데이터는 그대로). 이 페이지 밖에서 바뀐 값이 있다: HUD 상태 알약을 길게 눌러
+// 바꾼 녹화 켜고 끄기, 다른 기기의 웹 콘솔. 바뀐 그룹마다 listener를 불러 항목 카드가 다시 그린다.
+export async function reloadValues() {
+  const next = await api.get("/api/params");
+  for (const [group, values] of Object.entries(next.params)) {
+    if (JSON.stringify(values) === JSON.stringify(snapshot.params[group])) continue;
+    snapshot.params[group] = values;
+    notifyChanged(group, null);
+  }
+}
+
+// 저장된 값이 바뀔 때(이 페이지에서 저장했거나 다시 읽은 값이 달랐을 때)와 런타임 사실이 바뀔 때 listener를 부른다.
 export function onParamsChanged(listener) {
   changeListeners.add(listener);
 }

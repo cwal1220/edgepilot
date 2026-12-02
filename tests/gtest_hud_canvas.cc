@@ -244,6 +244,30 @@ TEST(HudRenderer, ReusedBufferMatchesFreshBuffer) {
     EXPECT_TRUE(reused.pixels == fresh.pixels);
 }
 
+// ELM327이 붙어 있으면 상태 알약의 와이파이 왼쪽에 OBD 단자 아이콘이 생기고 알약이 그만큼 넓어진다. 알약 밖은 그대로다.
+TEST(HudRenderer, StatusPillShowsTheObdLink) {
+    using namespace hud_draw;
+    HudState plain;
+    plain.services_healthy = plain.network_connected = true;
+    HudState obd = plain;
+    obd.obd_connected = true;
+    Surface without(640, 480), with(640, 480);
+    HudRenderer first, second;
+    first.draw(HudTarget{without.pixels.data(), 640, 480, 640 * 4}, ParsedModelOutput{}, make_projection_state(0, 0, 0),
+               plain);
+    second.draw(HudTarget{with.pixels.data(), 640, 480, 640 * 4}, ParsedModelOutput{}, make_projection_state(0, 0, 0),
+                obd);
+    int changed = 0, outside = 0;
+    for (int y = 0; y < 480; ++y)
+        for (int x = 0; x < 640; ++x) {
+            if (without.at(x, y) == with.at(x, y)) continue;
+            ++changed;
+            outside += y < kMargin || y >= kMargin + kChipH || x < 640 - 120;
+        }
+    EXPECT_GT(changed, 200);
+    EXPECT_EQ(outside, 0);
+}
+
 // 세로 패널 버퍼(480x640)에 화면 좌표로 그린 HUD가 가로 버퍼 그림을 transpose한 것과 같다.
 // 글자·사각형은 화소까지 같고, 다각형은 부표본 행 방향이 바뀌어 가장자리만 조금 다르다.
 TEST(HudRenderer, PortraitBufferMatchesTransposedLandscape) {

@@ -1,12 +1,11 @@
 #include "hud/recording_switch.h"
 
 #include "common/json_value.h"
-#include "common/utils_file.h"
 #include "common/utils_json.h"
 
 #include <cctype>
-#include <cerrno>
 #include <cstring>
+#include <utility>
 
 namespace {
 
@@ -47,10 +46,9 @@ bool enabled_of(const std::string &text, bool *enabled, std::string *error) {
 
 }  // namespace
 
-bool toggle_recording_enabled(const std::string &path, bool *enabled, std::string *error) {
-    const std::string text = read_text_file(path);
+bool toggle_recording_text(const std::string &text, std::string *next_text, bool *enabled, std::string *error) {
     if (text.empty()) {
-        if (error) *error = "cannot read " + path;
+        if (error) *error = "empty or missing file";
         return false;
     }
     bool current = false;
@@ -68,10 +66,7 @@ bool toggle_recording_enabled(const std::string &path, bool *enabled, std::strin
         if (error) *error = "enabled did not change";
         return false;
     }
-    if (!write_file_atomic(path, next)) {
-        if (error) *error = "write " + path + ": " + std::strerror(errno);
-        return false;
-    }
+    *next_text = std::move(next);
     *enabled = flipped;
     return true;
 }

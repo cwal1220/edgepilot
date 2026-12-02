@@ -31,6 +31,7 @@ struct K7Inputs {
     float brake_stroke_mm = 0.0f;
     bool wheel_speed = true;  // WHL_SPD11을 보낼지
     int driver_torque = 0;    // MDPS12 CR_Mdps_StrColTq
+    int blinker = 0;          // CGW1 방향지시등(-1 왼쪽, 1 오른쪽)
 };
 
 void add_frame(CanBatch *batch, uint32_t address, uint8_t bus, const std::array<uint8_t, 8> &data,
@@ -78,6 +79,8 @@ CanBatch k7_batch(const K7Inputs &in, uint64_t now_ns) {
     d = {};
     set_signal_le(&d, 10, 2, 1);  // 안전벨트 착용
     if (in.door_open) set_signal_le(&d, 8, 2, 1);
+    if (in.blinker < 0) set_signal_le(&d, 19, 2, 1);
+    if (in.blinker > 0) set_signal_le(&d, 62, 2, 1);
     add_frame(&batch, kHyundaiCgw1Address, kPowertrainBus, d);
     d = {};
     set_signal_le(&d, 8, 16, static_cast<uint32_t>(std::lround(in.brake_stroke_mm * 10.0f)));
@@ -214,8 +217,9 @@ TEST(ControlsTick, EngagesOnSetAndDisengagesWhenADoorOpens) {
     ASSERT_EQ(state.disengage_event_id, 1);
 }
 
-// 웹 콘솔의 차선 변경 명령은 다음 모델 프레임에 한 번 플래너로 간다. straight_model은 차선선이 없어 오른쪽이 도로
-// 경계로 읽히므로 왼쪽으로 명령한다.
+// 웹 콘솔의 차선 변경 명령은 다음 모델 프레임에 한 번 플래너로 간다. 플래너는 먼저 방향지시등을 켜 달라고
+// 내고(hud_flags 18, obdd가 켠다) 등이 켜진 지 1초 뒤에 시작한다. 변경이 끝나면 등을 끈다. straight_model은
+// 차선선이 없어 오른쪽이 도로 경계로 읽히므로 왼쪽으로 명령한다.
 TEST(ControlsTick, LaneChangeRequestStartsAtTheNextModelFrame) {
     Drive drive;
     K7Inputs in;
@@ -231,13 +235,32 @@ TEST(ControlsTick, LaneChangeRequestStartsAtTheNextModelFrame) {
 
     drive.request_lane_change(-1);
     state = drive.run(0.1, in);
-    ASSERT_NE(state.hud_flags & kHudFlagLaneChanging, 0U) << "깜빡이 없이 시작한다";
+    ASSERT_EQ(state.hud_flags & kHudFlagLaneChanging, 0U) << "깜빡이부터 켠다";
+    ASSERT_NE(state.hud_flags & kHudFlagBlinkerRequestLeft, 0U);
+    ASSERT_EQ(state.hud_flags & kHudFlagBlinkerRequestRight, 0U);
+    in.blinker = -1;  // 게이트웨이가 켠 등이 CGW1에 보인다
+    state = drive.run(0.9, in);
+    ASSERT_EQ(state.hud_flags & kHudFlagLaneChanging, 0U) << "켜진 지 1초가 안 됐다";
+    state = drive.run(0.2, in);
+    ASSERT_NE(state.hud_flags & kHudFlagLaneChanging, 0U);
+    ASSERT_NE(state.hud_flags & kHudFlagBlinkerRequestLeft, 0U) << "변경 중에도 켠다";
     ASSERT_EQ(state.hud_flags & kHudFlagLaneChangeRight, 0U);
     ASSERT_EQ(state.desire, static_cast<uint32_t>(Desire::LaneChangeLeft));
     state = drive.run(1.5, in);
     ASSERT_EQ(state.hud_flags & kHudFlagLaneChanging, 0U) << "모델이 끝났다고 하면 끝난다";
+    ASSERT_EQ(state.hud_flags & (kHudFlagBlinkerRequestLeft | kHudFlagBlinkerRequestRight), 0U) << "끝나면 끈다";
+    in.blinker = 0;
     state = drive.run(1.0, in);
     ASSERT_EQ(state.hud_flags & kHudFlagLaneChanging, 0U) << "명령은 한 번만 쓴다";
+
+    // 결합을 풀면 켜 달라던 등도 끈다
+    drive.request_lane_change(-1);
+    state = drive.run(0.1, in);
+    ASSERT_NE(state.hud_flags & kHudFlagBlinkerRequestLeft, 0U);
+    in.door_open = true;
+    state = drive.run(0.1, in);
+    ASSERT_EQ(state.engaged, 0U);
+    ASSERT_EQ(state.hud_flags & (kHudFlagBlinkerRequestLeft | kHudFlagBlinkerRequestRight), 0U);
 }
 
 // 모델이 멈춘 동안 받은 명령은 모델이 돌아와도 시작하지 않는다: 그 사이 조향이 쉬어 첫 프레임에서 버려진다.
@@ -270,8 +293,8 @@ TEST(LaneChangeRequest, FileIsReadOnceAndRemoved) {
     }
 }
 
-// lagd(locationd)는 controlsd의 핸들 조작·포화 판정을 hud_flags로 받는다(상류 lagd의 입력). 비트 15는 늘 켜서 옛
-// 녹화와 가린다.
+// lagd(locationd)는 controlsd의 핸들 조작·포화 판정을 hud_flags로 받는다(상류 lagd의 입력). 비트 15와 17은 늘 켜서 옛
+// 녹화와 가린다. 핸들 조작은 컨트롤러 판정(13, 설정 문턱)과 학습기 판정(16, 150)을 따로 싣는다.
 TEST(ControlsTick, ControlStateCarriesTheLagdInputs) {
     Drive drive;
     K7Inputs in;
@@ -285,6 +308,12 @@ TEST(ControlsTick, ControlStateCarriesTheLagdInputs) {
     in.driver_torque = 0;
     state = drive.run(0.1, in);
     EXPECT_FALSE(state.hud_flags & kHudFlagSteeringPressed);
+    EXPECT_TRUE(state.hud_flags & kHudFlagLearnerInputs);
+    EXPECT_FALSE(state.hud_flags & kHudFlagLearnerSteeringPressed);
+    in.driver_torque = 170;
+    state = drive.run(0.1, in);
+    EXPECT_TRUE(state.hud_flags & kHudFlagLearnerSteeringPressed) << "학습기 판정은 상류처럼 150";
+    EXPECT_FALSE(state.hud_flags & kHudFlagSteeringPressed) << "컨트롤러 판정은 설정 문턱(200)";
 }
 
 // 끝낼 때는 마지막 저장 뒤 바뀐 학습값만 내놓고, 그대로면 아무것도 내놓지 않는다

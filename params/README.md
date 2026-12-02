@@ -285,11 +285,25 @@ On top of openpilot:
   replay behind 150 is in
   [Lane changes and turns](../docs/lateral-control.md#lane-changes-and-turns).
 - **A command from the web console.** The lane-change card on the Steering
-  tab starts a lane change to the left or right without the blinker and the
-  push; with that side's blinker already waiting it stands in for the push.
-  The turn signal does not come on and nothing checks the next lane. The
-  server refuses the command when `controlsd` is not steering, below
-  `lane_change_min_speed_kph` or during a lane change, and the planner drops
+  tab asks for a lane change to the left or right without the blinker and the
+  push. The planner asks for that side's turn signal, which `obdd` lights
+  through the car's gateway over the ELM327 in the OBD port
+  ([Turn signal](../docs/lateral-control.md#turn-signal)), and starts 1 s
+  after `CGW1` shows it on; if it is not on within 2 s (no ELM327, or the
+  gateway refused) it starts without it. With that side's blinker already on,
+  or a push that way while it waits, it starts at once. Pushing the wheel the
+  other way while it waits, or steering stopping, gives up. The turn signal
+  stays on until the change ends (done, cancelled, or steering off). Nothing
+  checks the next lane. Any blinker on that side during such a change belongs
+  to it, so the change does not wait for another push afterwards: the lit
+  lamp's flashes are off for 0.55 s, longer than the 0.5 s the blinker is held
+  between flashes, so it reads as switched on again every second. A lane
+  change started with the lever and a push leaves the turn signal to the
+  driver. The server refuses the command when
+  `controlsd` is not steering, when steering is paused or faulted, below
+  `lane_change_min_speed_kph`, during a lane change or its turn signal, or
+  when it arrives more than 2 s after the reading the press was made on (a
+  Wi-Fi stall). The planner drops
   it when that side is a road edge, during a blinker turn, or with the other
   blinker (or one that already made its lane change) on. A dropped command
   is gone: nothing starts later. The command is a file in `/dev/shm` that
@@ -307,8 +321,10 @@ On top of openpilot:
   does not start while the car slows by more than 0.75 m/s² (the driver is
   braking for a turn). Turning the wheel 45° or more with the blinker on ends
   any lane change and blocks another for that blinker. Turned toward the
-  blinker, the model gets a turn desire (repeated every 2.5 s, since the model
-  input is a pulse it remembers for 6.6 s) and Lane mode follows the model path,
+  blinker, the model gets a turn desire (repeated after 6.5 s, just before the
+  pulse leaves the 6.6 s history; the repeat costs one frame without the turn,
+  as modeld clears turn pulses on a frame without one, so it is not repeated
+  sooner) and Lane mode follows the model path,
   until the wheel is back under 15° or 15 s have passed; then modeld drops the
   turn from the model's desire history. On the drives of 2026-10-14 and 15,
   4 of 27 lane changes were really intersection turns; replaying 12 drives, a
@@ -326,7 +342,7 @@ it was deleted on 2026-09-27.
 ### Path limits
 
 The lateral path limits are not runtime keys but fixed constants in
-`src/controls/lateral_controller.h`: the largest lateral jerk `5.0 m/s³`, the
+`src/controls/drive_helpers.h`: the largest lateral jerk `5.0 m/s³`, the
 largest lateral acceleration `3.0 m/s²` (shifted by the learned road roll),
 and the absolute cap on the final desired curvature, openpilot's `0.2 1/m`
 (`kMaxCurvature`). None of them is exposed as a setting.
@@ -365,7 +381,8 @@ avoidance off (2 frames) is also a code constant, the same as upstream
 earlier, lower this constant.
 
 When steering starts again, after this pause or any other, the torque
-controller sends only the feed-forward for one steering delay: no P, I or
+controller sends only the feed-forward for the compare delay
+(`torque_compare_delay`, 0.3 s): no P, I or
 friction from the error. Its error compares the request from one delay ago
 with the wheel now, and while steering rested those requests were the
 measured curvature. When the pause releases at 15°, that is the curvature of

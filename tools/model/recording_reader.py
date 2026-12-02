@@ -17,9 +17,10 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 
-# recording_format.h kRecordingVersion: recordd가 쓰는 배치(check_recording_reader.py가 대조한다). 옛 녹화는 모두 이
-# 버전으로 다시 썼으므로 이 버전만 읽는다.
-RECORDING_VERSION = 14
+# recording_format.h kRecordingVersion: recordd가 쓰는 배치(check_recording_reader.py가 대조한다). v15는 v14에 GPS
+# 레코드만 더했으므로 v14 녹화도 읽는다(kOldestReadableRecordingVersion). 그보다 옛 녹화는 모두 v14로 다시 썼다.
+RECORDING_VERSION = 15
+OLDEST_READABLE_VERSION = 14
 FRAME_INDEX_MAGIC = b"EDGEIDX1"
 EVENT_LOG_MAGIC = b"EDGELOG1"
 EVENT_RECORD_HEADER = struct.Struct("<QHHI")  # timestamp_ns, type, flags, size
@@ -33,7 +34,8 @@ RECORD_PANDA_STATE = 5
 RECORD_LEARNER_STATE = 6
 RECORD_IMU = 7
 RECORD_LOCALIZATION = 8
-LAST_RECORD_TYPE = RECORD_LOCALIZATION  # 범위 밖 타입은 끊긴 꼬리다(EventLogReader와 같다)
+RECORD_GPS_LOCATION = 9  # v15
+LAST_RECORD_TYPE = RECORD_GPS_LOCATION  # 범위 밖 타입은 끊긴 꼬리다(EventLogReader와 같다)
 
 FRAME_INDEX_RECORD = np.dtype([
     ("frame_id", "<u8"),
@@ -227,8 +229,9 @@ class SegmentInfo:
 def read_segment_index(segment_dir: Path) -> SegmentInfo:
     data = (segment_dir / "frames.bin").read_bytes()
     magic, version, header_size, record_size, width, height = struct.unpack_from("<8sIIIII", data, 0)
-    if magic != FRAME_INDEX_MAGIC or version != RECORDING_VERSION:
-        raise ValueError(f"{segment_dir}: frames.bin is {magic!r} v{version}, not v{RECORDING_VERSION}")
+    if magic != FRAME_INDEX_MAGIC or not OLDEST_READABLE_VERSION <= version <= RECORDING_VERSION:
+        raise ValueError(f"{segment_dir}: frames.bin is {magic!r} v{version}, "
+                         f"not v{OLDEST_READABLE_VERSION}-v{RECORDING_VERSION}")
     if record_size != FRAME_INDEX_RECORD.itemsize:
         raise ValueError(f"{segment_dir}: index record size {record_size} != "
                          f"{FRAME_INDEX_RECORD.itemsize}")
@@ -381,8 +384,8 @@ def record_index(path: Path, data: bytes) -> np.ndarray:
     if len(data) < 16:
         return np.zeros(0, RECORD_INDEX)
     magic, version, header_size = struct.unpack_from("<8sII", data, 0)
-    if magic != EVENT_LOG_MAGIC or version != RECORDING_VERSION:
-        raise ValueError(f"{path}: event log is {magic!r} v{version}, not v{RECORDING_VERSION}")
+    if magic != EVENT_LOG_MAGIC or not OLDEST_READABLE_VERSION <= version <= RECORDING_VERSION:
+        raise ValueError(f"{path}: event log is {magic!r} v{version}, not v{OLDEST_READABLE_VERSION}-v{RECORDING_VERSION}")
     rows = []
     offset, end = header_size, len(data)
     while offset + EVENT_RECORD_HEADER.size <= end:
@@ -395,6 +398,21 @@ def record_index(path: Path, data: bytes) -> np.ndarray:
     return np.array(rows, RECORD_INDEX)
 
 
+# GpsLocation: GPS 측정 하나(gpsd). 위치는 WGS84 도, timestamp_ns는 보드가 받은 시각(BOOTTIME),
+# fix_unix_ms는 소스의 측정 시각(UTC)이다. flags는 GPS_*_VALID와 GPS_SIMULATED, source는 GPS_SOURCE_*.
+GPS_LOCATION = np.dtype([
+    ("timestamp_ns", "<u8"), ("fix_unix_ms", "<i8"), ("latitude_deg", "<f8"), ("longitude_deg", "<f8"),
+    ("altitude_m", "<f4"), ("horizontal_accuracy_m", "<f4"), ("vertical_accuracy_m", "<f4"),
+    ("speed_mps", "<f4"), ("speed_accuracy_mps", "<f4"), ("course_deg", "<f4"), ("course_accuracy_deg", "<f4"),
+    ("flags", "<u4"), ("sequence", "<u4"), ("source", "<u4"),
+])
+GPS_SPEED_VALID = 1 << 0
+GPS_COURSE_VALID = 1 << 1
+GPS_ALTITUDE_VALID = 1 << 2
+GPS_SIMULATED = 1 << 3
+GPS_SOURCE_PHONE = 0  # 아이폰 앱(source를 더하기 전 v15 녹화도 0)
+
+
 # 고정 크기 상태 레코드: 타입 -> (dtype, 페이로드 크기). ControlState 페이로드는 C++ 꼬리 패딩만큼 dtype보다 길다.
 STATE_RECORDS = {
     RECORD_MODEL_STATE: (MODEL_STATE, MODEL_STATE.itemsize),
@@ -402,6 +420,7 @@ STATE_RECORDS = {
     RECORD_PANDA_STATE: (PANDA_STATE, PANDA_STATE_SIZE),
     RECORD_LEARNER_STATE: (LEARNER_STATE, LEARNER_STATE.itemsize),
     RECORD_LOCALIZATION: (LOCALIZATION_STATE, LOCALIZATION_STATE.itemsize),
+    RECORD_GPS_LOCATION: (GPS_LOCATION, GPS_LOCATION.itemsize),
 }
 # 묶음 레코드: 타입 -> (머리 크기, 항목 dtype). recordd는 머리 뒤에 count개 항목만 쓰므로 항목이 페이로드를 꼭 채운다.
 BATCH_RECORDS = {

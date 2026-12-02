@@ -175,6 +175,47 @@ writes `maix_npu_ai_isp=1` into `/boot/configs`, which splits the NPU at boot;
 `camerad` refuses to start without it, so reboot the board once after the
 script first writes it.
 
+## The ELM327 link
+
+A Bluetooth ELM327 in the car's OBD port reaches the ECUs' diagnostic
+servers, which the Panda's buses do not (the gateway, for one, answers only on
+the OBD port's CAN). `edgepilot-elm327.service` keeps the board connected to
+it over RFCOMM as `/dev/rfcomm0`, and `obdd` lights the turn signal
+through it during lane changes ([`obdd`](runtime.md#obdd)).
+
+Pair the ELM327 on the board once, with the car on. The PIN is the dongle's,
+often `1234`:
+
+```sh
+bluetoothctl
+# agent KeyboardOnly
+# default-agent
+# scan on          (until the dongle shows up, often as OBDII; then scan off)
+# pair <address>   (enter the PIN)
+# trust <address>
+# quit
+```
+
+Then install the service from the host:
+
+```sh
+scripts/install_elm327.sh <address> root@<board-ip>
+```
+
+- It needs `bluetooth.service`, which the boot tuning keeps on
+  ([Boot time](boot-time.md#what-the-tuning-changes)).
+- The service runs `rfcomm connect` and starts it again 5 s after it fails or
+  the link drops, so it connects whenever the dongle answers. On 2026-12-02 the
+  first try at 5.5 s into the boot came before the adapter was up; the second
+  connected at 10.8 s. With the dongle unplugged and plugged back, it
+  reconnected within one 5 s retry.
+- `rfcomm -r` opens the TTY raw. A default TTY echoes what it receives: a
+  freshly powered dongle's start-up banner came back to it as a command, and
+  its error replies looped between the two at 7 KB in 2 s.
+- The dongle takes one host at a time: while the board holds it, a phone or
+  computer cannot connect.
+- `scripts/install_elm327.sh --remove root@<board-ip>` removes the service.
+
 ## Things to avoid
 
 - **Do not build the runtime on the board.** A native build runs out of the

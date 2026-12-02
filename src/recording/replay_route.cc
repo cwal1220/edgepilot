@@ -36,7 +36,7 @@ bool read_frame_index(const std::string &seg_dir, FrameIndex *out) {
     FrameIndexHeader header;
     std::memcpy(&header, index.data(), sizeof(header));
     // header_size가 파일보다 크면(깨진 머리) 아래 레코드 수 계산이 size_t로 넘친다
-    if (std::memcmp(header.magic, kFrameIndexMagic, 8) != 0 || header.version != kRecordingVersion ||
+    if (std::memcmp(header.magic, kFrameIndexMagic, 8) != 0 || !recording_version_readable(header.version) ||
         header.record_size != sizeof(FrameIndexRecord) || header.header_size < sizeof(FrameIndexHeader) ||
         header.header_size > index.size())
         return false;

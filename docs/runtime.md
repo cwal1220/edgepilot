@@ -25,14 +25,18 @@ flowchart TB
     locationd --> controlsd
     controlsd <-- "CAN, sendcan" --> pandad
     pandad <-- USB --> car(["Panda and K7"])
+    phone(["iPhone app"]) --> gpsd
+    gpsd --> recordd
+    controlsd -- "turn signal" --> obdd
+    obdd -- Bluetooth --> elm(["ELM327 and<br>K7 gateway"])
     classDef pixel fill:#e7f5f4,stroke:#1f9e9a,color:#1f2328
     classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
     classDef external fill:#fff3e8,stroke:#f0883e,color:#1f2328
     class cam,camerad,ring,overlayd pixel
     class modeld,controlsd,locationd compute
-    class recordd,imud,pandad,imu proc
-    class car external
+    class recordd,imud,pandad,imu,gpsd,obdd proc
+    class car,phone,elm external
 ```
 
 What `overlayd` draws is in [HUD](hud.md), and what `recordd` writes is in
@@ -108,7 +112,7 @@ the AX common pools they hold:
 ```mermaid
 flowchart TB
     prep["stop launcher,<br>set USB-C role"] --> cam["camerad"]
-    cam --> rest["modeld, imud,<br>locationd,<br>pandad,<br>controlsd,<br>web console"]
+    cam --> rest["modeld, imud,<br>locationd,<br>gpsd,<br>pandad,<br>controlsd,<br>obdd,<br>web console"]
     rest --> settle["camerad has<br>run for 1.5 s"]
     settle --> late["overlayd,<br>recordd"]
     late --> watch["supervise,<br>managerState<br>every 1 s"]
@@ -118,9 +122,10 @@ flowchart TB
     class prep,rest,settle,watch proc
 ```
 
-`imud`, `locationd` and `pandad` are never started in rehearsal mode. Otherwise
-`pandad` starts only with `EDGEPILOT_ENABLE_PANDA=1`, and `controlsd` and the
-web console only when they are enabled. Binaries that are not installed are
+`imud`, `locationd`, `gpsd`, `pandad` and `obdd` are never started
+in rehearsal mode. Otherwise `pandad` starts only with
+`EDGEPILOT_ENABLE_PANDA=1`, `controlsd` and the web console only when they are
+enabled, and `obdd` with `controlsd`. Binaries that are not installed are
 skipped.
 
 ### Restarts
@@ -165,8 +170,9 @@ The processes are described in the order data passes through them.
   (`/sys/class/usb_role/8000000.dwc3-role-switch/role`) and restores the
   previous role on exit; `EDGEPILOT_USB_ROLE=host|device` instead fixes the
   role at start and leaves it (the boot service sets `host`)
-- starts, in this order: `camerad`, `modeld`, `imud` and `locationd` (not in
-  rehearsal mode), then `pandad` (not in rehearsal mode), `controlsd`, and the
+- starts, in this order: `camerad`, `modeld`, `imud`, `locationd` and
+  `gpsd` (not in rehearsal mode), then `pandad` (not in rehearsal mode),
+  `controlsd`, `obdd` (with `controlsd`, not in rehearsal mode), and the
   web console when enabled; `overlayd` and `recordd` start once `camerad` has
   run for 1.5 s (opening VI resets the AX pools); binaries that are not
   installed are skipped ([Start order](#start-order))
@@ -177,7 +183,8 @@ The processes are described in the order data passes through them.
   web console do not log one
 - publishes `managerState` to `/dev/shm/edgepilot_manager_state` every second
 - nice levels: `camerad=0`, `overlayd=10`, `recordd=15`, `modeld=-15`,
-  `imud=10`, `locationd=5`, `pandad=-10`, `controlsd=-8`, `web_console=10`
+  `imud=10`, `locationd=5`, `gpsd=15`, `pandad=-10`, `controlsd=-8`,
+  `obdd=10`, `web_console=10`
 
 ### `camerad`
 
@@ -233,12 +240,15 @@ The processes are described in the order data passes through them.
   camera odometry (`ModelState` pose) and `controlState`, and the lagd
   steering-delay estimate (`src/localization/localization_pipeline.*`)
 - leaves out of lagd the moments the driver holds the wheel or the controller
-  is saturated, as `controlsd` decides them (its pressed threshold and
-  hysteresis, the 0.4 s saturation timer) and passes them in
+  is saturated, as `controlsd` decides them and passes them in
   `controlState.hud_flags`, like openpilot's `steeringPressed` and
-  `lateralControlState.saturated`; for recordings made before 2026-10-19, which
-  lack these flags, it falls back to a 150 driver-torque threshold and the
-  instant output limit
+  `lateralControlState.saturated`: the learners' pressed decision (Hyundai's
+  150 with the 5-frame hysteresis, the same as torqued's; bit 16, bit 17 marks
+  it present) and the 0.4 s saturation timer (bit 14). Recordings from
+  2026-10-19 to 2026-11-30 carry only the controller's pressed decision at
+  `steering_pressed_threshold` (bit 13, bit 15 marks it), which it uses there;
+  older ones fall back to a 150 driver-torque threshold and the instant output
+  limit
 - publishes `LocalizationState` to `/dev/shm/edgepilot_localization`; with no
   IMU input it publishes nothing and waits
 - saves the lagd estimate to `params/live_delay.json` every 60 s and on exit,
@@ -246,6 +256,45 @@ The processes are described in the order data passes through them.
   another cache version, its status is invalid, or its estimate or block count
   is out of range; such a file is deleted. A changed `steer_actuator_delay`
   does not discard it
+- is not started in rehearsal mode
+
+### `gpsd`
+
+- publishes GPS fixes to `/dev/shm/edgepilot_gps_location`, the only process
+  that writes it; `recordd` records each as a `GpsLocation` record. It is for
+  logging only: no control reads it ([GPS](gps.md))
+- has one source today, the iPhone: the edgepilot GPS app (repository
+  `edgepilot-gps-ios`) connects to TCP port 8766 (`EDGEPILOT_GPS_PHONE_PORT`)
+  at the board address and port chosen on the phone (the hotspot and home Wi-Fi
+  presets, or one the user added)
+- keeps one phone connection: a new one replaces the old, and one silent for
+  15 s (the app sends a heartbeat every 5 s) is closed. If the port cannot be
+  opened it retries every 5 s
+- logs the fix count, rate, missed sequence numbers and the last accuracy every
+  60 s and when a connection ends
+- is not started in rehearsal mode
+
+### `obdd`
+
+- owns the Bluetooth ELM327 in the OBD-II port, which takes one connection
+  at a time, so every feature that uses the car's diagnostic servers runs here
+- today one feature: it lights the turn signal `controlsd` asks for
+  (`controlState.hud_flags` bits 18 left and 19 right: for a web-console lane
+  change, while it waits and until it ends) through the car's gateway with UDS
+  ([Turn signal](lateral-control.md#turn-signal))
+- reads the ELM327 on `/dev/rfcomm0` (`EDGEPILOT_ELM327_PORT`), which
+  `edgepilot-elm327.service` keeps connected
+  ([The ELM327 link](board-setup.md#the-elm327-link)); when it is missing or
+  does not answer it tries again every 2 s, and a link that drops (seen even
+  while idle) or stops answering is closed and reopened (the gateway turns a
+  lamp off by itself once the tester present stops)
+- opens the extended session and lights the lamp when asked, keeps the session
+  with a tester present every 1.5 s, and gives the lamp back and returns to the
+  default session when the request ends, the control state is older than
+  0.5 s, or it stops. A refused request is asked again after 1 s
+- writes `/dev/shm/edgepilot_obd.json` every second and on a change (the link,
+  and for the turn signal the asked and lit side and the last refusal), which
+  the web console's lane-change card shows
 - is not started in rehearsal mode
 
 ### `controlsd` (K7 controller)
@@ -459,6 +508,7 @@ behind a seqlock; a queue holds up to 64 CAN batches in order. In rehearsal,
 | `edgepilot_panda_state` | `PandaState` | latest | `pandad` | `controlsd`, `overlayd`, `recordd` |
 | `edgepilot_imu` | `ImuBatch` | latest | `imud` | `locationd`, `recordd` |
 | `edgepilot_localization` | `LocalizationState` | latest | `locationd` | `controlsd`, `overlayd`, `recordd`, web console |
+| `edgepilot_gps_location` | `GpsLocation` | latest | `gpsd` | `recordd` |
 | `edgepilot_record_state` | `RecordState` | latest | `recordd` | `overlayd`, web console (recording files card) |
 | `edgepilot_manager_state` | `ManagerState` | latest | `manager.py` | `overlayd`, web console |
 

@@ -68,6 +68,8 @@ public:
     // (상류 sm.all_checks(['lateralTorqueParameters'])).
     LiveLateralParams live() const { return live_; }
     bool vehicle_valid() const { return vehicle_.params().valid; }
+    // 학습기의 운전자 조작(상류 steeringPressed, 150): torqued가 쓰고, ControlState로 lagd에 넘긴다.
+    bool steering_pressed() const { return steering_pressed_; }
     const VehicleParams &vehicle_params() const { return vehicle_.params(); }
     const TorqueParams &torque_params() const { return torque_.params(); }
     double yaw_bias_rad_s() const { return bias_.bias(); }
@@ -123,6 +125,7 @@ private:
     VehicleParamsLearner vehicle_;
     TorqueEstimator torque_;
     SteeringPressedFilter torqued_override_;  // torqued가 점을 거르는 운전자 개입(kTorquedSteerThreshold)
+    bool steering_pressed_ = false;           // 그 판정의 마지막 값(lagd에도 넘긴다)
     LiveLateralParams live_{};
     bool vehicle_published_ = false;
     bool torque_published_ = false;

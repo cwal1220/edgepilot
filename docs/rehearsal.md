@@ -75,7 +75,7 @@ flowchart TB
   `replayd` idles so the manager does not restart it.
 
 The manager starts `replayd` under the name `camerad` and leaves out `pandad`,
-`imud` and `locationd`.
+`imud`, `locationd` and `gpsd`.
 
 ## 1. Copy `replayd` to the board
 

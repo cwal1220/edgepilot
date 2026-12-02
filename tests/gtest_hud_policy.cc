@@ -7,13 +7,9 @@
 #include "hud/touch_gesture.h"
 
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include <cmath>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <limits>
 #include <string>
 
@@ -190,14 +186,23 @@ TEST(HudAlertPolicy, LaneChangeSoundsOnceWhenTheChangeStarts) {
     ASSERT_EQ(f.step(50 * kMs).sound, HudSound::LaneChange) << "다음 변경에 다시 울린다";
 }
 
-TEST(HudAlertPolicy, LaneChangeSoundWaitsForAFrameWithoutAnotherAlert) {
+// 다른 알림이 같은 프레임이나 1초 안에 울렸으면 시작음은 내지 않는다: 대기 칸이 하나라 미뤄 내면 경고음을 덮는다.
+TEST(HudAlertPolicy, LaneChangeSoundIsSkippedNearAnotherAlert) {
     PolicyFrame f;
     f.step(0);
     f.control.steering_fault = 1;
     f.hud.lane_change = HudLaneChange::Changing;
     ASSERT_EQ(f.step(10 * kMs).sound, HudSound::Unavailable) << "경고가 먼저";
-    ASSERT_EQ(f.step(20 * kMs).sound, HudSound::LaneChange) << "시작음은 다음 프레임에 울린다";
-    ASSERT_EQ(f.step(30 * kMs).sound, HudSound::None);
+    ASSERT_EQ(f.step(20 * kMs).sound, HudSound::None) << "같은 프레임에 시작한 변경은 소리 없이";
+    f.control.steering_fault = 0;
+    f.hud.lane_change = HudLaneChange::None;
+    f.step(500 * kMs);
+    f.hud.lane_change = HudLaneChange::Changing;
+    ASSERT_EQ(f.step(900 * kMs).sound, HudSound::None) << "경고 0.89초 뒤에 시작한 변경도";
+    f.hud.lane_change = HudLaneChange::None;
+    f.step(1500 * kMs);
+    f.hud.lane_change = HudLaneChange::Changing;
+    ASSERT_EQ(f.step(1600 * kMs).sound, HudSound::LaneChange) << "1초가 지났으면 울린다";
 }
 
 TEST(HudSound, Sounds) {
@@ -311,62 +316,38 @@ TEST(TouchGesture, MovingOrReleasingBetweenTheLimitsIsNothing) {
     ASSERT_EQ(g.poll(6000 * kUs).kind, TouchGesture::Kind::None) << "잃은 이벤트가 있으면 그 누름은 버린다";
     ASSERT_EQ(g.report(false, 600, 20, 6100 * kUs).kind, TouchGesture::Kind::None);
 }
-
-struct TempRecordingFile {
-    std::filesystem::path path;
-    TempRecordingFile() {
-        path = std::filesystem::temp_directory_path() /
-               ("edgepilot_recording_" + std::to_string(getpid()) + "_" +
-                ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".json");
-    }
-    ~TempRecordingFile() {
-        std::filesystem::remove(path);
-        std::filesystem::remove(path.string() + ".tmp");
-    }
-    void write(const std::string &text) const { std::ofstream(path) << text; }
-    std::string read() const {
-        std::ifstream file(path);
-        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    }
-};
-
+// 녹화 켜고 끄기: recording.json 글에서 enabled 값 글자만 뒤집는다(웹 콘솔이 쓴 모양을 그대로 둔다).
 TEST(RecordingSwitch, FlipsOnlyEnabledAndKeepsTheConsoleLayout) {
-    TempRecordingFile file;
     // 웹 콘솔이 쓰는 모양(json.dumps indent=2 + 줄바꿈)
     const std::string off = "{\n  \"enabled\": false,\n  \"bitrate_bps\": 8000000\n}\n";
     const std::string on = "{\n  \"enabled\": true,\n  \"bitrate_bps\": 8000000\n}\n";
-    file.write(off);
     bool enabled = false;
-    std::string error;
-    ASSERT_TRUE(toggle_recording_enabled(file.path.string(), &enabled, &error)) << error;
+    std::string next, error;
+    ASSERT_TRUE(toggle_recording_text(off, &next, &enabled, &error)) << error;
     ASSERT_TRUE(enabled);
-    ASSERT_EQ(file.read(), on);
-    ASSERT_TRUE(toggle_recording_enabled(file.path.string(), &enabled, &error)) << error;
+    ASSERT_EQ(next, on);
+    std::string back;
+    ASSERT_TRUE(toggle_recording_text(next, &back, &enabled, &error)) << error;
     ASSERT_FALSE(enabled);
-    ASSERT_EQ(file.read(), off) << "두 번 뒤집으면 처음 글 그대로";
+    ASSERT_EQ(back, off) << "두 번 뒤집으면 처음 글 그대로";
 
-    file.write("{\"bitrate_bps\": 4000000, \"enabled\" :true}");
-    ASSERT_TRUE(toggle_recording_enabled(file.path.string(), &enabled, &error)) << error;
+    const std::string compact = "{\"bitrate_bps\": 4000000, \"enabled\" :true}";
+    ASSERT_TRUE(toggle_recording_text(compact, &next, &enabled, &error)) << error;
     ASSERT_FALSE(enabled);
-    ASSERT_EQ(file.read(), "{\"bitrate_bps\": 4000000, \"enabled\" :false}") << "다른 키, 순서, 공백은 그대로";
+    ASSERT_EQ(next, "{\"bitrate_bps\": 4000000, \"enabled\" :false}") << "다른 키, 순서, 공백은 그대로";
 }
 
-TEST(RecordingSwitch, LeavesABadOrMissingFileAlone) {
-    TempRecordingFile file;
+TEST(RecordingSwitch, RefusesABadOrMissingFile) {
     bool enabled = true;
-    std::string error;
-    ASSERT_FALSE(toggle_recording_enabled(file.path.string(), &enabled, &error)) << "파일이 없다";
-    ASSERT_FALSE(error.empty());
-    ASSERT_FALSE(std::filesystem::exists(file.path)) << "없는 파일을 만들지 않는다";
-
-    for (const std::string bad : {"{\"enabled\": 1, \"bitrate_bps\": 8000000}", "{\"bitrate_bps\": 8000000}",
-                                  "[true]", "{\"enabled\": tru"}) {
-        file.write(bad);
+    std::string next = "untouched", error;
+    for (const std::string &bad :
+         {std::string(), std::string("{\"enabled\": 1, \"bitrate_bps\": 8000000}"),
+          std::string("{\"bitrate_bps\": 8000000}"), std::string("[true]"), std::string("{\"enabled\": tru")}) {
         error.clear();
-        ASSERT_FALSE(toggle_recording_enabled(file.path.string(), &enabled, &error)) << bad;
+        ASSERT_FALSE(toggle_recording_text(bad, &next, &enabled, &error)) << bad;
         ASSERT_FALSE(error.empty()) << bad;
-        ASSERT_EQ(file.read(), bad) << "고치지 않는다";
     }
+    ASSERT_EQ(next, "untouched") << "실패하면 쓸 글을 만들지 않는다";
     ASSERT_TRUE(enabled) << "실패하면 enabled를 건드리지 않는다";
 }
 

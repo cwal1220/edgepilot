@@ -376,8 +376,9 @@ TEST(Localization, PipelineOutputsPoseAndLagIndependentOfImuBatching) {
 }
 
 // lagd의 핸들 조작·포화 입력은 controlsd의 판정(hud_flags 13·14, 15가 있을 때)이다. 상류 lagd처럼
-// carState.steeringPressed(설정 문턱, 히스테리시스)와 lateralControlState.saturated(0.4초 누적)를 쓴다. 비트 15가
-// 없는 옛 녹화는 예전처럼 순간값으로 어림한다.
+// carState.steeringPressed와 lateralControlState.saturated(0.4초 누적)를 쓴다. 핸들 조작은 학습기 판정(16, 상류 현대
+// 150, 17이 있을 때)이고 그 전 녹화는 컨트롤러 판정(13, 설정 문턱)이다. 비트 15가 없는 옛 녹화는 예전처럼 순간값으로
+// 어림한다.
 TEST(Localization, LagdTakesPressedAndSaturatedFromControlsd) {
     const auto points = [](uint32_t flags, int torque) {
         return run_pipeline(0.1, 0.3, 30.0, flags, torque).last.lag_points;
@@ -390,6 +391,10 @@ TEST(Localization, LagdTakesPressedAndSaturatedFromControlsd) {
     EXPECT_EQ(points(kHudFlagLagInputs | kHudFlagLatSaturated, 0), 0u) << "controlsd가 포화라고 했다";
     EXPECT_EQ(points(0, 300), 0u) << "옛 녹화: 토크 150을 넘으면 조작";
     EXPECT_EQ(points(kHudFlagSteeringPressed, 0), points_free) << "비트 15가 없으면 13을 믿지 않는다";
+    const uint32_t learner = kHudFlagLagInputs | kHudFlagLearnerInputs;
+    EXPECT_EQ(points(learner | kHudFlagLearnerSteeringPressed, 0), 0u) << "학습기 판정(150)이 조작이라고 했다";
+    EXPECT_EQ(points(learner | kHudFlagSteeringPressed, 0), points_free)
+        << "학습기 판정이 있으면 컨트롤러 판정(설정 문턱)은 보지 않는다";
 }
 
 // 정차 중 모델이 가짜 움직임(2026-09-29 책상: 전진 15 m/s, 요 −0.25 rad/s)을 내도, CAN 차속이

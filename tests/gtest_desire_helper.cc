@@ -1,13 +1,15 @@
 // 차선 변경 상태 머신(DesireHelper, openpilot desire_helper 이식): 깜빡이 다음 운전자가 깜빡이 쪽으로
 // 핸들을 밀어야 변경이 시작되고, 차선선을 0.5초에 빼고 되돌린다. 사각지대면 기다리고, 10초가 넘으면 끈다.
 // 도로 경계 쪽으로는 시작하지 않다가 경계가 사라지면 시작한다. 깜빡이를 켠 회전은 차선 변경이 아니고, 깜빡이
-// 한 번에 한 번만 바꾸며, 반대로 밀면 취소한다. 모델 프레임(20 Hz)마다 부른다.
+// 한 번에 한 번만 바꾸며, 반대로 밀면 취소한다. 웹 명령으로 시작하는 변경은 방향지시등을 켜 달라고
+// 낸다(blinker_request). 모델 프레임(20 Hz)마다 부른다.
 #include "car/vehicle_can.h"
 #include "planning/desire_helper.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <vector>
 
 namespace {
 
@@ -59,6 +61,7 @@ TEST(DesireHelper, LaneChangeStartsWhenTheDriverPushesTowardTheBlinker) {
     ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Starting);
     ASSERT_EQ(helper.desire(), Desire::LaneChangeLeft);
     ASSERT_TRUE(helper.changing_lanes());
+    ASSERT_EQ(helper.blinker_request(), 0) << "넛지로 시작한 변경은 운전자의 깜빡이 그대로다";
 
     run(&helper, 10, with_blinker(-1), open_road(0.9));
     ASSERT_NEAR(helper.lane_change_lane_prob(), 0.0, 1e-9) << "차선선을 0.5초에 뺀다";
@@ -84,29 +87,113 @@ TEST(DesireHelper, NudgeStartsAboveItsOwnTorque) {
     ASSERT_EQ(helper.desire(), Desire::LaneChangeRight);
 }
 
-// 웹 콘솔의 명령: 깜빡이와 넛지 없이 그쪽으로 시작하고, 넛지로 시작한 변경처럼 끝난다.
-TEST(DesireHelper, WebRequestStartsWithoutABlinker) {
+// 웹 명령을 받아 그쪽 등을 켜 달라고 내고, 등이 없으면 2초 뒤 깜빡이 없이 시작한다(ELM327이 없거나 거절).
+void start_web_change(DesireHelper *helper, int side) {
+    helper->update(with_blinker(0), kHighwaySpeedMps, true, false, open_road(0.9), side);
+    run(helper, 40, with_blinker(0), open_road(0.9));
+}
+
+// 웹 콘솔의 명령: 그쪽 방향지시등을 켜 달라고 내고, 등이 켜진(CGW1) 지 1초 뒤에 시작해 넛지로 시작한 변경처럼
+// 끝난다. 변경이 끝나면 등을 끄고, 켜 두었던 등으로는 다시 기다리지 않는다.
+TEST(DesireHelper, WebRequestSignalsThenStarts) {
     DesireHelper helper;
     const VehicleCanState no_blinker = with_blinker(0);
     run(&helper, 5, no_blinker, open_road());
     helper.update(no_blinker, kHighwaySpeedMps, true, false, open_road(0.9), 1);
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Off) << "깜빡이부터 켠다";
+    ASSERT_EQ(helper.blinker_request(), 1);
+    run(&helper, 4, no_blinker, open_road(0.9));  // obdd와 게이트웨이가 켜는 동안
+    run(&helper, 20, with_blinker(1), open_road(0.9));
+    ASSERT_NE(helper.lane_change_state(), LaneChangeState::Starting) << "켜진 지 1초가 안 됐다";
+    ASSERT_EQ(helper.blinker_request(), 1);
+    run(&helper, 1, with_blinker(1), open_road(0.9));
     ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Starting);
-    ASSERT_EQ(helper.direction(), 1);
     ASSERT_EQ(helper.desire(), Desire::LaneChangeRight);
-    run(&helper, 10, no_blinker, open_road(0.9));
-    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Starting) << "명령은 한 프레임이면 된다";
-    ASSERT_NEAR(helper.lane_change_lane_prob(), 0.0, 1e-9);
-    run(&helper, 1, no_blinker, open_road(0.0));
+    ASSERT_EQ(helper.blinker_request(), 1) << "변경 중에도 켠다";
+    run(&helper, 10, with_blinker(1), open_road(0.9));
+    run(&helper, 1, with_blinker(1), open_road(0.0));
     ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Finishing);
-    run(&helper, 10, no_blinker, open_road(0.0));
+    ASSERT_EQ(helper.blinker_request(), 1) << "마무리하는 동안에도 켠다";
+    run(&helper, 10, with_blinker(1), open_road(0.0));
     ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Off);
-    ASSERT_EQ(helper.desire(), Desire::None);
+    ASSERT_EQ(helper.blinker_request(), 0) << "끝나면 끈다";
+    run(&helper, 10, with_blinker(1, -300), open_road(0.9));  // 등이 마지막 점멸을 마치는 동안 그쪽으로 민다
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Off) << "켜 두었던 등으로 다시 바꾸지 않는다";
 
-    // 반대로 밀면 넛지로 시작한 변경처럼 취소한다
-    helper.update(no_blinker, kHighwaySpeedMps, true, false, open_road(0.9), -1);
-    ASSERT_EQ(helper.desire(), Desire::LaneChangeLeft);
-    run(&helper, 4, with_blinker(0, -300), open_road(0.9));
+    // 반대로 밀면 넛지로 시작한 변경처럼 취소하고 등을 끈다
+    DesireHelper cancel;
+    start_web_change(&cancel, -1);
+    ASSERT_EQ(cancel.desire(), Desire::LaneChangeLeft);
+    run(&cancel, 4, with_blinker(0, -300), open_road(0.9));
+    ASSERT_EQ(cancel.lane_change_state(), LaneChangeState::Off);
+    ASSERT_EQ(cancel.blinker_request(), 0);
+}
+
+// 등이 2초 안에 켜지지 않으면(ELM327이 없거나 게이트웨이가 거절) 깜빡이 없이 시작한다. 그쪽 등이 이미 켜져
+// 있으면 곧바로 시작한다.
+TEST(DesireHelper, WebRequestStartsWithoutTheLampAfterTwoSeconds) {
+    DesireHelper helper;
+    helper.update(with_blinker(0), kHighwaySpeedMps, true, false, open_road(0.9), -1);
+    run(&helper, 39, with_blinker(0), open_road(0.9));
     ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Off);
+    ASSERT_EQ(helper.blinker_request(), -1);
+    run(&helper, 1, with_blinker(0), open_road(0.9));
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Starting);
+    ASSERT_EQ(helper.desire(), Desire::LaneChangeLeft);
+}
+
+// 웹 명령으로 시작한 변경에서는 그쪽 깜빡이가 모두 이 변경의 신호다: 게이트웨이로 켠 등은 꺼진 틈(0.55초)이 CGW1
+// 유지(0.5초)보다 길어 새로 켠 깜빡이로 읽히지만, 마친 뒤 밀기를 기다리지 않는다. 켜고 기다리는 동안 그쪽으로 밀면
+// 곧바로 시작하고 마칠 때까지 등을 켜 둔다.
+TEST(DesireHelper, WebChangeOwnsItsLamp) {
+    DesireHelper helper;
+    helper.update(with_blinker(0), kHighwaySpeedMps, true, false, open_road(0.9), -1);
+    for (int flash = 0; flash < 3; ++flash) {
+        run(&helper, 9, with_blinker(-1), open_road(0.9));
+        run(&helper, 11, with_blinker(0), open_road(0.9));
+    }
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Starting);
+    for (int flash = 0; flash < 2; ++flash) {
+        run(&helper, 9, with_blinker(-1), open_road(0.9));
+        run(&helper, 11, with_blinker(0), open_road(0.9));
+    }
+    run(&helper, 1, with_blinker(-1), open_road(0.0));
+    run(&helper, 10, with_blinker(-1), open_road(0.0));
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Off) << "켜 둔 등의 점멸로 기다리지 않는다";
+    ASSERT_EQ(helper.blinker_request(), 0);
+    run(&helper, 3, with_blinker(-1, 300), open_road(0.9));
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Off) << "밀어도 한 번 더 바꾸지 않는다";
+
+    DesireHelper nudged;
+    nudged.update(with_blinker(0), kHighwaySpeedMps, true, false, open_road(0.9), 1);
+    run(&nudged, 5, with_blinker(1), open_road(0.9));
+    run(&nudged, 1, with_blinker(1, -300), open_road(0.9));  // 오른쪽으로 민다
+    ASSERT_EQ(nudged.lane_change_state(), LaneChangeState::Starting);
+    run(&nudged, 1, with_blinker(1), open_road(0.9));
+    ASSERT_EQ(nudged.blinker_request(), 1) << "마칠 때까지 등을 켜 둔다";
+}
+
+// 기다리는 동안 조건이 깨지거나(조향이 꺼짐) 운전자가 반대로 밀면 등을 끄고 그만둔다. 기다리는 동안 다른 명령은
+// 받지 않는다.
+TEST(DesireHelper, WebSignalStopsWhenItCannotStart) {
+    DesireHelper inactive;
+    inactive.update(with_blinker(0), kHighwaySpeedMps, true, false, open_road(0.9), 1);
+    run(&inactive, 5, with_blinker(1), open_road(0.9));
+    run(&inactive, 1, with_blinker(1), open_road(0.9), kHighwaySpeedMps, false);
+    EXPECT_EQ(inactive.blinker_request(), 0) << "조향이 꺼짐";
+    run(&inactive, 40, with_blinker(1), open_road(0.9));
+    EXPECT_NE(inactive.lane_change_state(), LaneChangeState::Starting) << "나중에도 시작하지 않는다";
+
+    DesireHelper against;
+    against.update(with_blinker(0), kHighwaySpeedMps, true, false, open_road(0.9), 1);
+    run(&against, 5, with_blinker(1), open_road(0.9));
+    run(&against, 1, with_blinker(1, 300), open_road(0.9));  // 왼쪽으로 민다
+    EXPECT_EQ(against.blinker_request(), 0) << "반대로 밀었다";
+
+    DesireHelper other_side;
+    other_side.update(with_blinker(0), kHighwaySpeedMps, true, false, open_road(0.9), 1);
+    other_side.update(with_blinker(0), kHighwaySpeedMps, true, false, open_road(0.9), -1);
+    EXPECT_EQ(other_side.blinker_request(), 1) << "기다리는 동안 반대쪽 명령은 받지 않는다";
 }
 
 // 받을 수 없는 명령은 버린다: 조건이 풀린 뒤에 혼자 시작하지 않는다.
@@ -114,7 +201,8 @@ TEST(DesireHelper, WebRequestThatCannotStartIsDropped) {
     const VehicleCanState no_blinker = with_blinker(0);
     const auto dropped = [&](DesireHelper *helper, const char *why) {
         EXPECT_NE(helper->lane_change_state(), LaneChangeState::Starting) << why;
-        run(helper, 5, no_blinker, open_road(0.9));
+        EXPECT_EQ(helper->blinker_request(), 0) << why << ": 등도 켜지 않는다";
+        run(helper, 40, no_blinker, open_road(0.9));
         EXPECT_EQ(helper->lane_change_state(), LaneChangeState::Off) << why << ": 나중에도 시작하지 않는다";
     };
 
@@ -133,7 +221,7 @@ TEST(DesireHelper, WebRequestThatCannotStartIsDropped) {
     edge_side.update(no_blinker, kHighwaySpeedMps, true, false, edge, 1);
     dropped(&edge_side, "도로 경계 쪽");
     edge_side.update(no_blinker, kHighwaySpeedMps, true, false, edge, -1);
-    EXPECT_EQ(edge_side.desire(), Desire::LaneChangeLeft) << "경계 반대쪽은 받는다";
+    EXPECT_EQ(edge_side.blinker_request(), -1) << "경계 반대쪽은 받는다";
 
     DesireHelper other_blinker;
     run(&other_blinker, 1, with_blinker(-1), open_road());
@@ -142,7 +230,7 @@ TEST(DesireHelper, WebRequestThatCannotStartIsDropped) {
     EXPECT_EQ(other_blinker.direction(), -1);
 
     DesireHelper changing;
-    changing.update(no_blinker, kHighwaySpeedMps, true, false, open_road(0.9), -1);
+    start_web_change(&changing, -1);
     changing.update(no_blinker, kHighwaySpeedMps, true, false, open_road(0.9), 1);
     EXPECT_EQ(changing.desire(), Desire::LaneChangeLeft) << "변경 중에는 방향을 바꾸지 않는다";
 
@@ -152,6 +240,21 @@ TEST(DesireHelper, WebRequestThatCannotStartIsDropped) {
     run(&turning, 2, wheel, open_road(0.9));
     turning.update(wheel, kHighwaySpeedMps, true, false, open_road(0.9), -1);
     EXPECT_EQ(turning.lane_change_state(), LaneChangeState::Off) << "깜빡이를 켜고 회전하는 중";
+}
+
+// 깜빡이 없이 웹 명령으로 시작한 변경(등이 켜지지 않아 2초 뒤 시작) 중에 다른 차에 알리려고 켠 깜빡이는 이 변경의
+// 신호다: 마친 뒤 그쪽으로 밀어도 한 번 더 바꾸지 않는다.
+TEST(DesireHelper, BlinkerTurnedOnDuringAWebChangeBelongsToIt) {
+    DesireHelper helper;
+    run(&helper, 5, with_blinker(0), open_road());
+    start_web_change(&helper, -1);
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Starting);
+    run(&helper, 3, with_blinker(-1), open_road(0.9));  // 변경 중 원터치 깜빡이
+    run(&helper, 7, with_blinker(-1), open_road(0.9));
+    run(&helper, 11, with_blinker(-1), open_road(0.0));
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Off) << "같은 신호라 기다리지 않는다";
+    run(&helper, 3, with_blinker(-1, 300), open_road(0.9));
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Off) << "밀어도 한 번 더 바꾸지 않는다";
 }
 
 // 같은 쪽 깜빡이를 켜고 기다리던 중이면 명령이 넛지를 대신하고, 그 깜빡이로는 한 번만 바꾼다.
@@ -319,8 +422,8 @@ TEST(DesireHelper, FollowsLateralActiveAndTheBlinkerSide) {
 }
 
 // 회전 desire는 깜빡이 쪽으로 45도 넘게 돌릴 때 주고, 핸들이 15도 아래로 돌아올 때까지 이어진다(도중에 깜빡이를
-// 꺼도). 모델 입력은 바뀐 틱의 펄스라 2.5초마다 한 틱 내렸다 다시 준다. 깜빡이 반대쪽으로 돈 것은 회전 desire가
-// 아니다(차선 변경만 막는다).
+// 꺼도). 모델 입력은 바뀐 틱의 펄스라 펄스가 6.6초 이력을 나가기 직전(6.5초)에만 한 틱 내렸다 다시 준다. 깜빡이
+// 반대쪽으로 돈 것은 회전 desire가 아니다(차선 변경만 막는다).
 TEST(DesireHelper, TurnDesireFollowsTheWheel) {
     DesireHelper helper;
     VehicleCanState vehicle = with_blinker(1);
@@ -333,15 +436,15 @@ TEST(DesireHelper, TurnDesireFollowsTheWheel) {
     ASSERT_TRUE(helper.turning());
     ASSERT_EQ(helper.turn_direction(), 1);
     ASSERT_EQ(helper.desire(), Desire::TurnRight);
-    int dropped = 0;
-    for (int i = 0; i < 99; ++i) {
+    std::vector<int> dropped;
+    for (int i = 1; i <= 140; ++i) {
         run(&helper, 1, vehicle, open_road(), 5.0f);
         if (helper.desire() == Desire::None)
-            ++dropped;
+            dropped.push_back(i);
         else
             ASSERT_EQ(helper.desire(), Desire::TurnRight) << i;
     }
-    ASSERT_EQ(dropped, 2) << "5초 동안 2.5초마다 한 틱 내렸다 다시 준다";
+    ASSERT_EQ(dropped, std::vector<int>{129}) << "7초 동안 6.5초에 한 틱만 내렸다 다시 준다";
     vehicle.right_blinker = false;
     vehicle.steering_angle_deg = -40.0f;
     run(&helper, 5, vehicle, open_road(), 5.0f);

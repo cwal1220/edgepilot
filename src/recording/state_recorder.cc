@@ -8,10 +8,10 @@
 #include <thread>
 
 // 기록 버전과 그대로 저장하는 구조체 크기를 한 줄에 묶어, 둘 중 하나만 바꾸면 컴파일이 깨진다.
-static_assert(kRecordingVersion == 14 && sizeof(ModelState) == 2648 && sizeof(ControlState) == 240 &&
+static_assert(kRecordingVersion == 15 && sizeof(ModelState) == 2648 && sizeof(ControlState) == 240 &&
                   sizeof(PandaState) == 96 && sizeof(LearnerState) == 128 && sizeof(ImuSample) == 40 &&
-                  offsetof(ImuBatch, samples) == 16 && sizeof(LocalizationState) == 128,
-              "recording v14 pins these payloads; bump kRecordingVersion together");
+                  offsetof(ImuBatch, samples) == 16 && sizeof(LocalizationState) == 128 && sizeof(GpsLocation) == 72,
+              "recording v15 pins these payloads; bump kRecordingVersion together");
 
 StateRecorder::StateRecorder(const std::string &topic_suffix)
     : model_topic_(kModelStateTopic + topic_suffix),
@@ -19,7 +19,8 @@ StateRecorder::StateRecorder(const std::string &topic_suffix)
       panda_topic_(kPandaStateTopic + topic_suffix),
       learner_topic_(kLearnerStateTopic + topic_suffix),
       imu_topic_(kImuTopic + topic_suffix),
-      localization_topic_(kLocalizationStateTopic + topic_suffix) {}
+      localization_topic_(kLocalizationStateTopic + topic_suffix),
+      gps_topic_(kGpsLocationTopic + topic_suffix) {}
 
 void StateRecorder::record(RecordingWriter &writer, bool include_control) {
     if (model_.attach(model_topic_.c_str()) && model_.poll()) {
@@ -47,6 +48,10 @@ void StateRecorder::record(RecordingWriter &writer, bool include_control) {
     if (localization_.attach(localization_topic_.c_str()) && localization_.poll()) {
         const LocalizationState &localization = localization_.latest();
         writer.write_state(RecordType::Localization, localization.timestamp_ns, &localization, sizeof(localization));
+    }
+    if (gps_.attach(gps_topic_.c_str()) && gps_.poll()) {
+        const GpsLocation &gps = gps_.latest();
+        writer.write_state(RecordType::GpsLocation, gps.timestamp_ns, &gps, sizeof(gps));
     }
 }
 

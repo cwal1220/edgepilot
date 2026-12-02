@@ -22,7 +22,10 @@ void LocalizationPipeline::on_control(const ControlState &control) {
     estimator_.handle_car_speed(s.t, v, control.vehicle_fresh != 0 && std::isfinite(control.ego_speed_kph));
     s.active = control.active != 0;
     if (control.hud_flags & kHudFlagLagInputs) {  // controlsd의 판정(상류 lagd와 같은 입력)
-        s.pressed = (control.hud_flags & kHudFlagSteeringPressed) != 0;
+        // 운전자 조작은 학습기 판정(상류 steeringPressed, 150, torqued와 같다). 그 비트가 없는 12-01 전 녹화는
+        // 컨트롤러의 판정(설정 문턱)을 쓴다.
+        const bool learner = (control.hud_flags & kHudFlagLearnerInputs) != 0;
+        s.pressed = (control.hud_flags & (learner ? kHudFlagLearnerSteeringPressed : kHudFlagSteeringPressed)) != 0;
         s.saturated = (control.hud_flags & kHudFlagLatSaturated) != 0;
     } else {  // 옛 녹화와 controlsd: 순간값으로 어림한다
         s.pressed = std::abs(control.driver_torque) > kSteeringPressedTorque;

@@ -3,11 +3,13 @@
 # common ← car ← controls(control_core) ← planning·learners ← controls(controls).
 add_subdirectory(common)
 add_subdirectory(car)
+add_subdirectory(obd)
 add_subdirectory(panda)
 add_subdirectory(controls)
 add_subdirectory(planning)
 add_subdirectory(learners)
 add_subdirectory(localization)
+add_subdirectory(gps)
 add_subdirectory(model)
 add_subdirectory(camera)
 add_subdirectory(hud)

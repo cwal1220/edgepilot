@@ -43,6 +43,7 @@ struct HudState {
     bool steer_paused_by_driver = false;  // 넘겨받은 회전: 15도 아래에서 손을 떼거나 계획 커브를 1초 따르면 다시 조향
     bool services_healthy = false;
     bool network_connected = false;  // 와이파이가 AP에 붙고 주소가 있다
+    bool obd_connected = false;      // OBD-II 포트의 ELM327이 블루투스로 붙어 있다(obdd가 쓰는 /dev/rfcomm0)
     unsigned panda_faults = 0;
     int gear = 0;
     int wifi_signal_dbm = 0;

@@ -220,7 +220,22 @@ int draw_cruise(HudCanvas &canvas, const HudState &hud) {
     return chip_y + kChipH + kGap;
 }
 
-constexpr float kWifiRadius = 20.5f;  // 와이파이 부채의 바깥 반지름(아이콘 폭 = 2·r·sin45°)
+constexpr float kWifiRadius = 20.5f;   // 와이파이 부채의 바깥 반지름(아이콘 폭 = 2·r·sin45°)
+constexpr int kObdW = 24, kObdH = 14;  // OBD 단자 아이콘
+
+// OBD-II 단자: 위가 넓은 사다리꼴에 핀 두 줄(4개, 3개). (x, top)은 왼쪽 위.
+void draw_obd_icon(HudCanvas &canvas, float x, float top) {
+    constexpr float kInset = 3.0f, kPin = 2.5f, kPitch = 5.0f;
+    const HudPoint body[4] = {{x, top}, {x + kObdW, top}, {x + kObdW - kInset, top + kObdH}, {x + kInset, top + kObdH}};
+    canvas.fill_polygon(body, 4, kText);
+    for (int row = 0; row < 2; ++row) {
+        const int pins = 4 - row;
+        const float left = x + (kObdW - kPitch * static_cast<float>(pins - 1) - kPin) / 2.0f;
+        for (int i = 0; i < pins; ++i)
+            canvas.fill_round_rect(left + kPitch * static_cast<float>(i), top + 3.0f + 5.0f * static_cast<float>(row),
+                                   kPin, kPin, kPin / 2.0f, kCardStrong);
+    }
+}
 
 // 와이파이 부채: 아래 꼭짓점의 점과 그 위 호 셋(45°~135°). 세기만큼 점부터 켜고 나머지 호는
 // 흐리게, 가장 약하면 점만 주황. 무선이 아니면(dbm 0) 다 켠다. (cx, apex)는 꼭짓점.
@@ -242,14 +257,15 @@ void draw_wifi_icon(HudCanvas &canvas, float cx, float apex, int dbm) {
     }
 }
 
-// 오른쪽 위 상태 알약: 녹화 중이면 빨간 점과 REC, 그리고 와이파이 부채(끊기면 OFFLINE).
-// 누르면 네트워크 카드가 열린다(hud_status_touch). 다음 줄 y를 돌려준다.
+// 오른쪽 위 상태 알약: 녹화 중이면 빨간 점과 REC, ELM327이 붙어 있으면 OBD 단자, 그리고 와이파이 부채(끊기면
+// OFFLINE). 누르면 네트워크 카드가 열린다(hud_status_touch). 다음 줄 y를 돌려준다.
 int draw_status_pill(HudCanvas &canvas, const HudState &hud) {
     constexpr int kWifiW = 30, kItemGap = 12;  // kWifiW ≈ 2·kWifiRadius·sin45°
     const int y = kMargin;
     const int rec_w = hud.recording ? kDot + 6 + kHudBodyFont.width("REC") + kItemGap : 0;
+    const int obd_w = hud.obd_connected ? kObdW + kItemGap : 0;
     const int network_w = hud.network_connected ? kWifiW : kHudBodyFont.width("OFFLINE");
-    const int w = 2 * kChipPadX + rec_w + network_w;
+    const int w = 2 * kChipPadX + rec_w + obd_w + network_w;
     int x = canvas.width() - kMargin - w;
     canvas.fill_round_rect(x, y, w, kChipH, kChipH / 2.0f, kCard);
     x += kChipPadX;
@@ -258,6 +274,10 @@ int draw_status_pill(HudCanvas &canvas, const HudState &hud) {
         canvas.fill_round_rect(x, y + (kChipH - kDot) / 2, kDot, kDot, kDot / 2.0f, kRed);
         canvas.text(x + kDot + 6, line, "REC", kHudBodyFont, kText);
         x += rec_w;
+    }
+    if (hud.obd_connected) {
+        draw_obd_icon(canvas, x, y + (kChipH - kObdH) / 2.0f);
+        x += obd_w;
     }
     // 부채 높이(바깥 반지름)를 알약 높이 가운데에
     if (hud.network_connected)

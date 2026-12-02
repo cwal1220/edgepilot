@@ -33,12 +33,13 @@ Each rule, where it lives, and where its evidence is:
 | The lane MPC's heading weight falls from 1 to 0.15 between 5 and 10 m/s | `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
 | The request moves from one plan to the next over 50 ms | `LateralController::update_target_blend` | [Request between plans](#request-between-plans) |
 | The integrator is cleared while steering is inactive | `TorqueController::update` | [Integrator](#integrator) |
-| After a pause the error is ignored for one steering delay | `TorqueController::update` | [Steering angle and LKAS fault protection](../params/README.md#steering-angle-and-lkas-fault-protection) |
+| After a pause the error is ignored for the compare delay (0.3 s) | `TorqueController::update` | [Steering angle and LKAS fault protection](../params/README.md#steering-angle-and-lkas-fault-protection) |
 | Lower gain and a friction dead zone on slow straights | `lateral_torque.cc` | [Low-speed wheel shake](../params/README.md#low-speed-wheel-shake) |
 | Friction compensation stays in curves under the learned feed-forward | `lateral_torque.cc` | [Lateral NN](lateral-nn.md) |
 | The steer request goes off above 85° and comes back by rule | `angle_fault_guard.*` | [Large steering angles](#large-steering-angles) |
 | A blinker turn is a turn; one lane change per blinker | `desire_helper.cc` | [Lane changes and turns](#lane-changes-and-turns) |
-| Lost inputs pause steering, warn after 0.5 s and disengage after 3 s | `lateral_controller.h` | [Interrupted inputs](#interrupted-inputs) |
+| The turn signal stays on through a lane change | `desire_helper.cc`, `src/obd/` | [Turn signal](#turn-signal) |
+| Lost inputs pause steering, warn after 0.5 s and disengage after 3 s | `engagement.h` | [Interrupted inputs](#interrupted-inputs) |
 
 ## Evidence
 
@@ -220,6 +221,33 @@ With 200, 24 lane changes already started just before a junction turn, which
 the 45° rule ends. Lowering the shared threshold to 150 instead would have
 raised the driver-steering decisions outside lane changes, which stop the
 integrator, from 104 to 187 an hour.
+
+### Turn signal
+
+The car's integrated gateway lights a turn signal on a diagnostic request,
+answering on 0x778 (UDS `2F BC 15 03` left, `2F BC 16 03` right, in the
+extended session `10 03` with no security access; `2F BC 15|16 00` gives the
+lamp back; without a tester present every few seconds the session closes and
+the lamp goes off). It answers only on the OBD port's CAN: on 2026-12-02,
+parked, neither the gateway nor any other ECU answered diagnostic requests on
+the Panda's bus 0, while the MDPS and the camera answered on their own buses.
+So `obdd` sends them through a Bluetooth ELM327 in the OBD port
+([The ELM327 link](board-setup.md#the-elm327-link)):
+
+| Measured parked, 2026-12-02 | Value |
+| --- | --- |
+| a request through the ELM327 | 230 ms, 55 to 62 ms with the response count ` 1` |
+| from the request to the lamp on `CGW1` | 0.27 s |
+| a flash's off phase on `CGW1` | 0.55 s, against 0.5 s held |
+
+Only a lane change from the web console asks for the lamp; one started with
+the lever and a push leaves it to the driver. A lamp lit this way reads on
+`CGW1` like the driver's blinker, switched on again after every gap, so such
+a change takes any blinker on its side as its own (see
+[Lane change](../params/README.md#lane-change)).
+Whether the gateway takes the request while moving was not checked yet; a
+refusal (`7F 2F 22` would be the usual answer) shows on the web console's
+lane-change card, and a web command then starts without the lamp after 2 s.
 
 ### Interrupted inputs
 

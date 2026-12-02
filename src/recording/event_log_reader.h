@@ -19,12 +19,12 @@ public:
     explicit EventLogReader(const std::string &path) : file_(path, std::ios::binary) {
         file_.read(reinterpret_cast<char *>(&header_), sizeof(header_));
         ok_ = static_cast<bool>(file_) && std::memcmp(header_.magic, kEventLogMagic, 8) == 0 &&
-              header_.version == kRecordingVersion && header_.header_size >= sizeof(EventFileHeader);
+              recording_version_readable(header_.version) && header_.header_size >= sizeof(EventFileHeader);
         offset_ = header_.header_size;
         if (ok_) file_.seekg(offset_);
     }
 
-    bool ok() const { return ok_; }  // 이벤트 로그 머리가 맞다(지금 녹화 버전)
+    bool ok() const { return ok_; }  // 이벤트 로그 머리가 맞다(읽을 수 있는 녹화 버전)
 
     // 다음 레코드와 페이로드. 끝났거나 끊겼으면 false.
     bool next(EventRecordHeader *record, std::vector<char> *payload) {
@@ -75,7 +75,8 @@ bool read_record(const std::vector<char> &payload, T *out) {
 // 줄 앞에 붙인다. 읽지 못한 파일이면 false.
 inline bool report_event_file_end(const std::string &path, const EventLogReader &reader, const char *prefix = "") {
     if (!reader.ok()) {
-        std::fprintf(stderr, "%scannot read %s: not a version %u event log\n", prefix, path.c_str(), kRecordingVersion);
+        std::fprintf(stderr, "%scannot read %s: not a version %u-%u event log\n", prefix, path.c_str(),
+                     kOldestReadableRecordingVersion, kRecordingVersion);
         return false;
     }
     if (reader.truncated())

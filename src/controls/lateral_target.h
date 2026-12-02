@@ -50,6 +50,8 @@ struct LateralTarget {
     // 차선 변경 단계와 방향(-1 왼쪽, 1 오른쪽). HUD 표시용.
     LaneChangeState lane_change_state = LaneChangeState::Off;
     int lane_change_direction = 0;
+    // 켜 달라는 방향지시등(-1 왼쪽, 1 오른쪽, 0 없음, DesireHelper::blinker_request). obdd가 켠다.
+    int blinker_request = 0;
     // 경로 노드의 방향각(rad)과 곡률(1/m). [0]이 지금이다.
     float psis[kLateralControlN] = {};
     float curvatures[kLateralControlN] = {};

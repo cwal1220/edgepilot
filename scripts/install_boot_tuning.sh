@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MaixCAM2 부팅을 빠르게 한다(docs/boot-time.md). 순정 이미지에서 edgepilot이 늦게 뜨는 이유는 세 가지다:
 #   1) AX 드라이버를 rc.local에서 올리는데 rc-local.service는 Wi-Fi 연결(network-online) 뒤에 돈다.
-#   2) 쓰지 않는 서비스(tailscale·nginx·bluetooth·ttyd·maixvision·rsyslog)가 같은 시각에 떠서
+#   2) 쓰지 않는 서비스(tailscale·nginx·ttyd·maixvision·rsyslog)가 같은 시각에 떠서
 #      느린 SD와 CPU 두 개를 나눠 쓴다.
 #   3) 영구 journal이 700MB 가까이 쌓였고, 선 없는 eth0의 dhclient와 avahi-monitor가 몇 초마다 로그를 쓴다.
 # 모두 되돌릴 수 있다: scripts/install_boot_tuning.sh --remove root@<보드 IP>
@@ -18,10 +18,10 @@ if [ -z "$BOARD" ]; then
 fi
 SSH=(ssh -o StrictHostKeyChecking=no "$BOARD")
 
-# 순정 이미지에서 켜져 있지만 edgepilot에 필요 없는 서비스. bluetooth와 rsyslog는 D-Bus·소켓으로
-# 다시 깨어나므로 mask한다.
+# 순정 이미지에서 켜져 있지만 edgepilot에 필요 없는 서비스. rsyslog는 소켓으로 다시 깨어나므로 mask한다.
+# bluetooth는 ELM327 연결(edgepilot-elm327.service)에 쓰므로 켜 둔다. 예전 튜닝이 mask해 둔 보드는 여기서 푼다.
 DISABLE="tailscaled.service nginx.service ttyd.service maixvision-server.service avahi-monitor.service"
-MASK="bluetooth.service rsyslog.service syslog.socket"
+MASK="rsyslog.service syslog.socket"
 
 if [ "$REMOVE" = 1 ]; then
   "${SSH[@]}" "set -e
@@ -58,6 +58,8 @@ fi
   systemctl enable edgepilot-drivers.service
   systemctl disable $DISABLE
   systemctl mask $MASK
+  systemctl unmask bluetooth.service
+  systemctl enable bluetooth.service
   systemctl restart systemd-journald
   journalctl --vacuum-size=64M >/dev/null
   rm -f /var/log/syslog.[0-9]* /var/log/syslog.*.gz

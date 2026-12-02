@@ -46,7 +46,8 @@ AlertSoundId hud_sound_id(HudSound sound);
 // 그 프레임에 이벤트가 울렸으면 다음 프레임으로 미룬다. 가용 → 불가용 천이에도 울리는데(active
 // 천이는 정차 부근 path 깜빡임마다 울리므로 소리내지 않는다), 같은 프레임에 다른 알림이 울렸으면
 // 넘긴다. 첫 프레임의 가용 상태는 기준값이다. 결합 거부는 HUD 토스트(engage_reject_label)도
-// 3초 띄운다. 차선 변경 시작은 맨 뒤다: 다른 알림이 울린 프레임이면 다음 프레임에 울린다.
+// 3초 띄운다. 차선 변경 시작은 맨 뒤다: 다른 알림이 그 프레임이나 1초 안에 울렸으면 내지 않는다(알림음은 대기 칸이
+// 하나라 미뤄 내면 경고음을 덮었다).
 class HudAlertPolicy {
 public:
     // hud는 이번 프레임의 매핑을 마친 HUD 상태(출발 알림 유형, panda 연결, 해제 예고·조향 한계, 차선
@@ -62,6 +63,8 @@ private:
     bool availability_initialized_ = false;
     bool previous_unavailable_ = false;
     bool previous_lane_changing_ = false;
+    bool alerted_ = false;        // 차선 변경 시작음이 아닌 알림이 울린 적이 있다
+    uint64_t last_alert_ns_ = 0;  // 그 마지막 시각
 };
 
 // 깜빡이 애니메이션 단계: 깜빡이 상태가 바뀐 시각부터 50 ms마다 한 단계, kTurnSignalSteps마다 처음으로.

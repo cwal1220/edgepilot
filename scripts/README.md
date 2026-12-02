@@ -16,13 +16,13 @@ flowchart TB
         fetch["fetch_maixcam2_sdk.sh"] --> build["tools/docker_ax630/build.sh"]
         build --> upload["upload_to_board.sh"]
         autostart["install_autostart.sh"]
-        tuning["install_boot_tuning.sh"]
+        tuning["install_boot_tuning.sh<br>install_elm327.sh"]
     end
     subgraph board["board"]
         dir["/root/edgepilot<br>binaries, manager.py, web_console/"]
         units["edgepilot.service"]
         others["wifi-dhcp-renew.service"]
-        drivers["edgepilot-drivers.service"]
+        drivers["edgepilot-drivers.service<br>edgepilot-elm327.service"]
         manager["manager.py"]
         procs["runtime processes<br>and web console"]
     end
@@ -48,7 +48,8 @@ flowchart TB
 | `fetch_maixcam2_sdk.sh` | `[root@board]` | Fetches the MaixCAM2 cross-build dependencies into `deps/ax630/`. The MSP SDK `v3.0.0_20250319114413` (SHA256 pinned) and the MaixCDK headers (commit `30f4b8b`) come from the network; the board's `/opt/lib`, `libmaixcam_lib.so.1.2.5` and `libsamplerate` are copied from the board over SSH as they are |
 | `upload_to_board.sh` | `[root@board]` | Uploads to the board the runtime in `build-ax630/bin`, the board-side Python, the whole web console directory (its page, `static/` with the i18n catalogues `static/i18n/*.json`, and three.js), the parameter defaults, the model (`models/supercombo.axmodel`, only when it changed), every learned torque model in `models/lateral_nn/` (models that exist only on the board are kept) and the Panda firmware image (as `firmware/panda.bin.signed`, when it was built). When the board's `/usr/lib/libmaixcam_lib.so` differs from the 1.2.5 the build used, it uploads 1.2.5 and changes the link (the stock file is kept as `.stock`) |
 | `install_autostart.sh` | `[--remove] [root@board]` | Installs `edgepilot.service` (runs the manager at boot, instead of the stock launcher) and `wifi-dhcp-renew.service`, and puts `maix_npu_ai_isp=1` in `/boot/configs` (reboot once after it first does, or `camerad` refuses to start) |
-| `install_boot_tuning.sh` | `[--remove] [root@board]` | Makes the boot faster: installs `edgepilot-drivers.service`, which loads the AX drivers early in the boot, turns off stock services that are not used, and bounds the journal size. It takes effect from the next boot ([Boot time](../docs/boot-time.md)) |
+| `install_boot_tuning.sh` | `[--remove] [root@board]` | Makes the boot faster: installs `edgepilot-drivers.service`, which loads the AX drivers early in the boot, turns off stock services that are not used (bluetooth stays on), and bounds the journal size. It takes effect from the next boot ([Boot time](../docs/boot-time.md)) |
+| `install_elm327.sh` | `<address> [root@board]`, `--remove [root@board]` | Installs `edgepilot-elm327.service`, which keeps the paired Bluetooth ELM327 connected as `/dev/rfcomm0` from every boot ([The ELM327 link](../docs/board-setup.md#the-elm327-link)) |
 | `run_host_tests.sh` | `[--linux]` | Builds the host tests and runs them all with `ctest` ([tests/](../tests/README.md)). It needs neither the board nor `deps/`. `--linux` builds and runs them in the board build's Docker image, with the board's compiler |
 
 The build itself is done by `tools/docker_ax630/build.sh` in an arm64 Ubuntu
@@ -60,8 +61,8 @@ with SSH key authentication; with neither they stop and print their usage.
 Environment variables that change the defaults:
 
 - `fetch_maixcam2_sdk.sh`, `upload_to_board.sh`, `install_autostart.sh`,
-  `install_boot_tuning.sh`: `EDGEPILOT_BOARD`, the board when no argument is
-  given.
+  `install_boot_tuning.sh`, `install_elm327.sh`: `EDGEPILOT_BOARD`, the board
+  when no argument is given.
 - `upload_to_board.sh`: `EDGEPILOT_BIN_DIR` (default `build-ax630/bin`),
   `EDGEPILOT_BOARD_DIR` (default `/root/edgepilot`), `EDGEPILOT_PANDA_IMAGE`
   (default `build-ax630/panda/obj/panda.bin.signed`).

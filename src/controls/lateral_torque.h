@@ -68,9 +68,9 @@ public:
         float steering_angle_deg = 0.0f;
         bool steering_pressed = false;
         bool steer_limited_by_safety = false;
-        // 조향 지연(상류 LatControlTorque.update의 lat_delay). 요청 버퍼에서 이만큼 전의 요청을 지금 측정과
-        // 비교한다. 컨트롤러는 경로를 읽는 지연과 같은 값(lagd 사용 중이면 추정값, 아니면 steer_actuator_delay)을
-        // 넘긴다.
+        // 비교 지연(상류 LatControlTorque.update의 lat_delay). 요청 버퍼에서 이만큼 전의 요청을 지금 측정과
+        // 비교한다. 컨트롤러는 torque_compare_delay(기본 0.3초)를 넘기고, 0이면 경로를 읽는 지연(lagd 추정 또는
+        // steer_actuator_delay)을 넘긴다(LateralController::torque_compare_delay_s).
         float lat_delay_s = 0.0f;
         float yaw_rate_rad_s = 0.0f;
         bool yaw_rate_valid = false;

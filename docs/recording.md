@@ -3,8 +3,9 @@
 [← Documentation](README.md)
 
 `recordd` writes each drive as a route: the camera video as H.264 in one-minute
-segments, an event log with every CAN batch and state snapshot and the
-processes' log lines, and a copy of the parameter files. This document
+segments, an event log with every CAN batch and state snapshot, and a copy of
+the parameter files. The processes' log lines are not recorded; they stay in
+the manager's log directory in RAM until power-off. This document
 describes the route layout, the binary format and its versions, for anyone who
 reads a route or changes what is recorded.
 
@@ -17,7 +18,7 @@ flowchart TB
     modeld["modeld<br>frame it used"] --> venc
     venc --> writer["recordd writer thread"]
     can["pandad<br>CAN log queues"] --> writer
-    states["state topics<br>model, control, panda,<br>learner, IMU,<br>localization"] --> writer
+    states["state topics<br>model, control, panda,<br>learner, IMU,<br>localization, GPS"] --> writer
     writer --> staging["tmpfs staging<br>/tmp/record_staging"]
     staging -- "mover, 3 MiB/s" --> sd["recordings/<br>on the SD card"]
     sd --> readers["host tools, replayd"]
@@ -182,7 +183,7 @@ File header (32 B):
 | Field | Size | Value |
 | --- | ---: | --- |
 | `magic` | 8 B | `EDGELOG1` |
-| `version` | 4 B | the recording version, now 14 |
+| `version` | 4 B | the recording version, now 15 |
 | `header_size` | 4 B | 32 |
 | `route_start_ns` | 8 B | when the route started |
 | `reserved` | 8 B | 0 |
@@ -207,6 +208,7 @@ Record header (16 B):
 | 6 | `LearnerState` | 128 B |
 | 7 | `Imu` | 16 B + 40 B per sample (about 10 samples every 100 ms) |
 | 8 | `Localization` | 128 B |
+| 9 | `GpsLocation` | 72 B (about 1 per second from the phone app) |
 
 - State payloads are the structs of `src/common/ipc_messages.h` as they are.
 - A CAN batch is an 8-byte header (`count`, `dropped`) and `count` frames of
@@ -220,6 +222,11 @@ Record header (16 B):
 - An `Imu` record holds only the samples of that batch, not the whole buffer.
 - The IMU axes are the chip's and the gyro bias is not removed
   (`recording_reader.iter_states`).
+- A `GpsLocation` record is one GPS fix as `gpsd` received it: WGS84 latitude
+  and longitude (double), altitude, speed and course with their accuracies,
+  flags for the values the source did not know, the source's fix time in UTC
+  (`fix_unix_ms`), its sequence number and the source (today always the
+  iPhone app). The record time is when the board received it ([GPS](gps.md)).
 - `ModelState` leaves out what can be derived: the model's time grid
   (`model_t_idx`), the distance of every lane-line and road-edge point (the
   openpilot `X_IDXS` grid, `model_x_idx`, so a point is only its `y` and `z`)
@@ -247,9 +254,11 @@ Then one 40 B record per frame: `frame_id`, `capture_timestamp_ns`,
 ## Versions
 
 The version is `kRecordingVersion` in `src/recording/recording_format.h`. It
-changes with any recorded layout. The readers read only the current version:
-on 2026-10-19 every kept recording was rewritten to version 14 (below), so no
-reader carries the older layouts any more.
+changes with any recorded layout. On 2026-10-19 every kept recording was
+rewritten to version 14 (below), so no reader carries the older layouts any
+more. Version 15 only added a record type, so the readers read versions 14 and
+15 (`kOldestReadableRecordingVersion`): a version 14 route is a version 15
+route without GPS.
 
 | Version | Change |
 | ---: | --- |
@@ -262,6 +271,7 @@ reader carries the older layouts any more.
 | 10–11 | the flow calibrator's state and the warp calibration's source ([Flow calibration](flow-calibration.md)) |
 | 12–13 | the lead's expansion rate and the fused lead track ([Lead flow](lead-flow.md)) |
 | 14 | `ModelState` drops what can be derived and the unread brake predictions (2648 B) |
+| 15 | the GPS record, type 9 (2026-12-02) |
 
 ### Rewritten recordings
 
@@ -277,7 +287,7 @@ tool:
   the recorded calibration);
 - dropped the Panda's echoes from `CanRx` (159 million frames, half the event
   log) and the type 9 records of 2026-10-15 to 10-18, the removed lane-line
-  plugin's results;
+  plugin's results (type 9 is the GPS record since version 15);
 - gave `ControlState.hud_flags` today's meaning: before 2026-10-09 bit 11 was
   the brake lights and bits 9 and 10 a turn desire, and bit 10 was the removed
   Lanebow path mode on 2026-10-16 to 10-18. It also zeroed the bytes after the
@@ -293,7 +303,7 @@ now fits the turned lane lines back onto the fixed distance grid.
 
 ## Readers
 
-- `tools/model/recording_reader.py` reads version 14 only. It checks each
+- `tools/model/recording_reader.py` reads versions 14 and 15. It checks each
   state payload's size against the struct, so a layout changed without a
   version bump fails instead of decoding garbage. `iter_states` reads the
   record types a tool asks for, one 60 s chunk at a time, into NumPy record

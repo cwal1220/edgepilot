@@ -506,6 +506,7 @@ struct LateralPlanner::Impl {
         target->desire = desire_helper.desire();
         target->lane_change_state = desire_helper.lane_change_state();
         target->lane_change_direction = desire_helper.direction();
+        target->blinker_request = desire_helper.blinker_request();
     }
 
     // laneless 모드 = openpilot 메인의 get_curvature_from_plan. 차선·MPC·경로 오프셋 없이

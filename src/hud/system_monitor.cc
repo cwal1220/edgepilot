@@ -45,6 +45,7 @@ void SystemMonitor::sample(HudState *hud) {
     sample_storage(&hud->storage_percent);
     sample_temperature(&hud->cpu_temp_c);
     sample_network(hud);
+    hud->obd_connected = access(obd_port_.c_str(), F_OK) == 0;
 }
 
 void SystemMonitor::sample_cpu(float *percent) {

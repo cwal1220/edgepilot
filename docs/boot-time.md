@@ -57,8 +57,12 @@ gantt
   is guarded so it skips the drivers when they are already loaded (the original
   is kept as `/etc/rc.local.edgepilot-orig`).
 - Disables tailscaled, nginx, ttyd, maixvision-server and avahi-monitor, and
-  masks bluetooth, rsyslog and `syslog.socket` (they would otherwise come back
-  over D-Bus or a socket).
+  masks rsyslog and `syslog.socket` (they would otherwise come back over a
+  socket).
+- Keeps bluetooth on for [the ELM327 link](board-setup.md#the-elm327-link).
+  It was masked until 2026-12-02, and the script unmasks it on a board where it
+  still is. With it on, `camerad` started 8.3 s into the boot, against 7.5 and
+  8.4 s in the two boots before without it.
 - Turns off hotplug DHCP on `eth0` (`ifup eth0` still works).
 - Caps the journal at 64 MB.
 - Sets `RebootWatchdogSec=30s`. A reboot that hangs in systemd-shutdown then

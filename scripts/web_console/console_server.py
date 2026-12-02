@@ -11,6 +11,8 @@ API(받지 않는 요청은 상태 코드와 {"detail": {"code": 문구 키, 자
   GET   /api/learners/trend      학습값 10분 추이
   POST  /api/calibration/reset   카메라 보정 초기화(해제 상태에서만)
   POST  /api/calibration/source  보정 출처 {"use_flow": ...}(해제 상태에서만)
+  GET   /api/lane_change         진행 중인 차선 변경, 명령을 받지 않는 이유, 읽은 보드 시각(board_ns), obdd의 ELM327 링크
+  POST  /api/lane_change         깜빡이 없이 차선 변경 {"side": "left"|"right", "seen_ns": 누를 때 본 board_ns}
   GET   /api/driving_model       주행 모델(models/*.axmodel) 목록, 고른 것, 매니저가 modeld에 준 것, 바꾸지 못하는 이유
   POST  /api/driving_model       주행 모델 고르기 {"model": ...}(해제 상태에서만, 매니저가 modeld만 다시 띄운다)
   GET   /api/lateral_nn          학습 토크 모델 목록, 고른 것, controlsd가 쓰는 것
@@ -78,6 +80,7 @@ class RecordingDeleteRequest(BaseModel):
 
 class LaneChangeRequest(BaseModel):
     side: Literal["left", "right"]
+    seen_ns: int  # 누를 때 본 상태의 board_ns(늦게 도착한 명령을 버린다)
 
 
 # stopping: 서버가 끝나는 중인지(스트림이 그만 보낸다)
@@ -195,7 +198,7 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
 
     @application.post("/api/lane_change")
     def request_lane_change(request: LaneChangeRequest) -> Dict[str, Any]:
-        return lane_change.request(request.side)
+        return lane_change.request(request.side, request.seen_ns)
 
     @application.get("/api/panda")
     def get_panda() -> Dict[str, Any]:

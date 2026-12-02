@@ -60,6 +60,7 @@ flowchart TB
 | [Model pipeline](model-pipeline.md) | from the frame ring through the warp and the NPU to `ModelState` |
 | [HUD](hud.md) | what `overlayd` draws on the LCD and how |
 | [Recording](recording.md) | the route layout, the event log and its versions |
+| [GPS](gps.md) | `gpsd`, the iPhone app that sends its GPS over the hotspot, and the GPS record |
 | [Source layout](source-layout.md) | where the code lives and how the libraries depend on each other |
 
 ## Operate and tune

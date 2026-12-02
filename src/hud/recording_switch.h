@@ -5,7 +5,8 @@
 
 #include <string>
 
-// path의 enabled를 뒤집어 쓴다. 다른 키와 파일 모양(들여쓰기, 키 순서)은 그대로다: enabled 값 글자만 바꾸고, 바꾼
-// 글을 다시 풀어 enabled가 반대 값인지 본 뒤 쓴다. 파일이 없거나 JSON 객체가 아니거나 enabled가 불리언이 아니면,
-// 또는 쓰지 못하면 파일을 그대로 두고 false와 error다. 성공하면 enabled에 새 값.
-bool toggle_recording_enabled(const std::string &path, bool *enabled, std::string *error);
+// 파일 내용 text의 enabled를 뒤집은 글을 next에 둔다. 쓰기는 부르는 쪽이 한다(overlayd는 BackgroundWriter로: SD가
+// 녹화로 바쁘면 쓰기가 몇 초씩 막혀 HUD 루프가 멈췄을 것이다). 다른 키와 파일 모양(들여쓰기, 키 순서)은 그대로다:
+// enabled 값 글자만 바꾸고, 바꾼 글을 다시 풀어 enabled가 반대 값인지 본다. text가 비었거나 JSON 객체가 아니거나
+// enabled가 불리언이 아니면 false와 error다. 성공하면 enabled에 새 값.
+bool toggle_recording_text(const std::string &text, std::string *next, bool *enabled, std::string *error);

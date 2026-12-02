@@ -5,11 +5,13 @@
 // 위 상태 알약(탭은 네트워크 카드, 길게 누르면 녹화 켜고 끄기)과 왼쪽 열(진단 카드)에 쓴다.
 
 #include "common/app_config.h"
+#include "common/background_writer.h"
 #include "common/build_version.h"
 #include "common/device_settings.h"
 #include "common/ipc_channels.h"
 #include "common/ipc_messages.h"
 #include "common/projection.h"
+#include "common/utils_file.h"
 #include "common/utils_process.h"
 #include "common/utils_time.h"
 #include "hud/alert_sound.h"
@@ -29,6 +31,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -212,8 +215,8 @@ private:
     }
 
     // 터치: 탭은 네트워크·진단 카드를 여닫고(HudTouch), 상태 알약을 길게 누르면 녹화를 켜고 끈다(recording.json을
-    // 뒤집으면 recordd가 따르고, 알약의 REC가 그 결과를 보인다). 둘 다 로그에 남긴다. 파일 쓰기는 누를 때 한 번이라
-    // 루프에서 바로 한다.
+    // 뒤집으면 recordd가 따르고, 알약의 REC가 그 결과를 보인다). 둘 다 로그에 남긴다. 파일 쓰기는 BackgroundWriter가
+    // 한다: 녹화를 끄는 순간은 SD가 녹화로 바빠 쓰기가 몇 초씩 막힐 수 있다(modeld 보정 저장이 겪었다).
     void update_touch(uint64_t now_ns) {
         const TouchGesture::Event event = touch_.poll();
         if (event.kind == TouchGesture::Kind::Tap) {
@@ -222,11 +225,15 @@ private:
         } else if (event.kind == TouchGesture::Kind::LongPress) {
             std::string action = "none";
             if (hud_touch_.long_press_toggles_recording(event.x, event.y, kOutW)) {
+                const std::string path = param_path("recording.json");
+                std::string next, error;
                 bool enabled = false;
-                std::string error;
-                action = toggle_recording_enabled(param_path("recording.json"), &enabled, &error)
-                             ? (enabled ? "recording on" : "recording off")
-                             : "recording toggle failed: " + error;
+                if (toggle_recording_text(read_text_file(path), &next, &enabled, &error)) {
+                    file_writer_.write(path, std::move(next));
+                    action = enabled ? "recording on" : "recording off";
+                } else {
+                    action = "recording toggle failed: " + error;
+                }
             }
             std::fprintf(stderr, "overlayd: long press x=%d y=%d %s\n", event.x, event.y, action.c_str());
         }
@@ -304,6 +311,7 @@ private:
 
     HudRenderer renderer_;
     AlertSound sound_;
+    BackgroundWriter file_writer_{"overlayd: write"};  // 길게 누르기의 recording.json
     DeviceSettingsFile device_settings_file_;
     DeviceSettings device_settings_;
     bool device_settings_read_ = false;

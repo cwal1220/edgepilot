@@ -30,6 +30,8 @@ The board build runs in the arm64 container of `tools/docker_ax630/`. The
 diagnostics join it only when it is configured with
 `-DEDGEPILOT_BUILD_DIAGNOSTICS=ON`. The rest of `tools/` is Python run on the
 host ([Tools and tests](#tools-and-tests)), and `docs/` holds the documents.
+The iPhone app that sends the phone's GPS to the board is a separate
+repository, `edgepilot-gps-ios` ([GPS](gps.md)).
 
 ## Folders and include roots
 
@@ -42,11 +44,13 @@ it runs.
 | --- | --- | --- | --- |
 | `src/common/` | configuration, shared memory, message and model-output formats, helpers | `common`, `utils_json`, `build_version` (object) | |
 | `src/car/` | K7 CAN: address table, received-frame decoding, sent-frame encoding | `car` | |
+| `src/obd/` | features over the OBD-II port's ELM327 (`obdd`): today the turn signal through the gateway | `obd` | `obdd` |
 | `src/panda/` | the panda USB bridge (`pandad`) | `panda` | `pandad`, `panda_flash` (tool) |
 | `src/controls/` | `controlsd`: lateral controller, vision cruise, departure alerts, the tick | `control_core`, `controls` | `controlsd` |
 | `src/planning/` | lateral planner, desire helper, lateral MPC | `planning` | |
 | `src/learners/` | paramsd and torqued (run inside `controlsd`) | `learners` | |
 | `src/localization/` | locationd and lagd, the board IMU reader (`imud`) | `localization` | `imud`, `locationd` |
+| `src/gps/` | the GPS publisher (`gpsd`) and its iPhone source | `gps` | `gpsd` |
 | `src/model/` | `modeld`: NPU session, input warp, online calibration, `ModelState` packing | `model` | `modeld` |
 | `src/camera/` | `camerad` | | `camerad` |
 | `src/hud/` | the HUD (`overlayd`): state mapping, drawing, alert policy and sounds | `hud_state`, `hud`, `alert_tones`, `alert_sound` (board) | `overlayd` |
@@ -164,12 +168,14 @@ What each process links:
 | Process | Folder | Libraries | Other |
 | --- | --- | --- | --- |
 | `camerad` | `src/camera` | `common` | `maixcam2_media` |
+| `obdd` | `src/obd` | `common`, `obd` | |
 | `controlsd` | `src/controls` | `common`, `control_core`, `planning`, `controls` | |
 | `imud` | `src/localization` | `common` | |
 | `locationd` | `src/localization` | `common`, `localization` | |
 | `modeld` | `src/model` | `common`, `model` | `maixcam2_gdc`, `maixcam2_ive`, `libax_engine`, `libax_sys` |
 | `overlayd` | `src/hud` | `common`, `hud`, `alert_sound`, `utils_json` | `maixcam2_media` |
 | `pandad` | `src/panda` | `common`, `panda` | libusb |
+| `gpsd` | `src/gps` | `common`, `gps` | |
 | `panda_flash` | `src/panda` | `panda` | libusb |
 | `recordd` | `src/recording` | `common`, `recording`, `utils_json` | `maixcam2_venc` |
 | `replayd` | `src/recording` | `common`, `recording` | `maixcam2_vdec`, `maixcam2_cmm` |
@@ -322,6 +328,17 @@ Library `car`.
 - `speed_filter.*`: openpilot's `vEgo`, the wheel-speed average through the
   speed Kalman filter of opendbc `CarStateBase.update_speed_kf`, run once per
   control tick.
+
+### `src/obd`
+
+Library `obd`, process `obdd`. The ELM327 takes one connection at a time, so
+every OBD-II feature lives here and runs in `obdd`.
+
+- `gateway_lamp.*`: the turn signal through the gateway over the ELM327: its
+  setup, reading a reply, and the session and lamp state for the side asked
+  for (refusals asked again after 1 s). No I/O, so the host tests build it.
+- `obdd.cc`: talks to the ELM327 on its RFCOMM tty, reads the asked side from
+  `controlState` and writes the status file ([`obdd`](runtime.md#obdd)).
 
 ### `src/controls`
 
@@ -481,6 +498,20 @@ Library `localization`, processes `imud` and `locationd`.
   `LocalizationState`. It hands the lag cache to `BackgroundWriter`, so an SD
   stall never holds up the IMU loop.
 
+### `src/gps`
+
+Library `gps`, process `gpsd`.
+
+- `gpsd.cc`: the only writer of the GPS channel; publishes the fixes of its
+  sources for `recordd` ([GPS](gps.md)). A GPS module would be another source
+  here.
+- `phone_link.*`: the phone source, the TCP server the iPhone app connects to
+  (one connection, replaced by a new one, closed after 15 s of silence);
+  host-tested over loopback by `gtest_phone_link`.
+- `phone_line.*`: turns one JSON line from the app into a `GpsLocation` (the
+  phone's unknown values clear their flags); host-tested by
+  `gtest_phone_line`.
+
 ### `src/model`
 
 Library `model`, process `modeld`.
@@ -629,9 +660,9 @@ Libraries `hud_state`, `hud` and `alert_tones`, and on the board
 - `touch_gesture.h`: `TouchGesture` tells a tap from a long press for one
   finger (`maix_touch` feeds it the touchscreen reports), so
   `gtest_hud_policy` checks the timing and the 40 px slop on the host.
-- `recording_switch.*`: flips `enabled` in `params/recording.json` for the long
-  press, changing only that value's text and writing it back atomically like
-  the web console.
+- `recording_switch.*`: flips `enabled` in the text of `params/recording.json`
+  for the long press, changing only that value's text; `overlayd` writes it
+  back atomically through a `BackgroundWriter`, like the web console.
 - `alert_tones.*`, `alert_sound.*`: the alert sounds.
   - `alert_tones` synthesises them: overlapping bell-like notes with soft
     attacks and decaying overtones. It is portable, so `alert_sound_preview`
@@ -829,10 +860,12 @@ only in the board build, against `deps/ax630` from
     `lane_filter.js` (the planner's lane-line filter, for the ego lines the
     BEV draws).
   - three.js 0.186.1 in `three/`.
-- `scripts/*.service`, `install_autostart.sh`, `install_boot_tuning.sh`: the
-  systemd units (`edgepilot.service`, `edgepilot-drivers.service`,
-  `wifi-dhcp-renew.service`) and the scripts that install them; the boot tuning
-  is described in [Boot time](boot-time.md).
+- `scripts/*.service`, `install_autostart.sh`, `install_boot_tuning.sh`,
+  `install_elm327.sh`: the systemd units (`edgepilot.service`,
+  `edgepilot-drivers.service`, `wifi-dhcp-renew.service`,
+  `edgepilot-elm327.service`) and the scripts that install them; the boot
+  tuning is described in [Boot time](boot-time.md), the ELM327 link in [Board
+  setup](board-setup.md#the-elm327-link).
 
 ## Tools and tests
 

@@ -4,7 +4,8 @@
 // (write_file_atomic). SD가 바빠 쓰기가 막혀도 제어·센서 루프는 멈추지 않는다. 같은 경로에 쌓인 일은
 // 최신 것만 남기고, 실패한 쓰기는 retry_after(기본 12초, paramsd·torqued 저장 주기) 뒤에 다시 쓴다. 그 사이 같은
 // 경로에 새 일이 오면 그것만 쓴다. 넘긴 쪽은 실패를 따로 챙기지 않는다: 주차 중처럼 내용이 바뀌지 않으면 다시 넘길
-// 일이 없다. 없앨 때 남은 일과 다시 쓸 일을 마친다. controlsd(학습값)와 locationd(조향 지연)가 쓴다.
+// 일이 없다. 없앨 때 남은 일과 다시 쓸 일을 마친다. controlsd(학습값), locationd(조향 지연), modeld(카메라 보정),
+// overlayd(길게 누르기의 녹화 켜고 끄기)가 쓴다.
 
 #include "common/utils_file.h"
 

@@ -38,6 +38,7 @@ constexpr char kLearnerStateTopic[] = "/edgepilot_learner_state";
 constexpr char kImuTopic[] = "/edgepilot_imu";
 constexpr char kLocalizationStateTopic[] = "/edgepilot_localization";
 constexpr char kRecordStateTopic[] = "/edgepilot_record_state";
+constexpr char kGpsLocationTopic[] = "/edgepilot_gps_location";
 
 // ---- 크기 ----
 constexpr unsigned kFrameSlots = 8;
@@ -422,6 +423,15 @@ constexpr uint32_t kHudFlagNnFeedforward = 1U << 12;
 constexpr uint32_t kHudFlagSteeringPressed = 1U << 13;  // 운전자 핸들 조작(설정 문턱, 5틱 히스테리시스)
 constexpr uint32_t kHudFlagLatSaturated = 1U << 14;     // 횡제어 출력 포화 0.4초 누적(LatControl.sat_time)
 constexpr uint32_t kHudFlagLagInputs = 1U << 15;        // 13·14 비트를 채웠다
+// 학습기의 운전자 조작: 상류 현대 carState.steeringPressed(150, 5틱 히스테리시스)로, torqued와 같은 판정이다.
+// 컨트롤러의 설정 문턱(13번, 차는 200)과 따로 lagd가 쓴다. 17번은 16번을 채웠다는 표시다(2026-12-01 전 녹화에는
+// 없다).
+constexpr uint32_t kHudFlagLearnerSteeringPressed = 1U << 16;
+constexpr uint32_t kHudFlagLearnerInputs = 1U << 17;
+// 켜 달라는 방향지시등(DesireHelper::blinker_request, 결합 중에만): 웹 콘솔 명령으로 켜고 기다리는 동안과 그 변경을
+// 마칠 때까지. obdd가 읽어 통합 게이트웨이로 켠다(2026-12-02 전 녹화에는 없다).
+constexpr uint32_t kHudFlagBlinkerRequestLeft = 1U << 18;
+constexpr uint32_t kHudFlagBlinkerRequestRight = 1U << 19;
 
 struct ControlState {
     uint64_t timestamp_ns = 0;
@@ -563,7 +573,7 @@ struct ImuBatch {
 static_assert(sizeof(ImuBatch) == 16 + 40 * kImuBatchMaxSamples, "ImuBatch layout is shared with the recording reader");
 
 // locationd 출력: 자세 칼만 필터(상류 livePose)와 조향 지연 추정(상류 liveDelay).
-// IMU 묶음마다(약 20 Hz) 발행하고 recordd가 RecordType::Localization으로 그대로 남긴다.
+// IMU 묶음마다(약 10 Hz) 발행하고 recordd가 RecordType::Localization으로 그대로 남긴다.
 // 보정(차량) 좌표계는 x 앞, y 오른쪽, z 아래라 요레이트는 오른쪽 회전이 양수(곡률 관례와 같다).
 constexpr uint32_t kLocalizationFilterValid = 1U << 0;
 constexpr uint32_t kLocalizationInputsOk = 1U << 1;
@@ -597,6 +607,35 @@ struct LocalizationState {
     uint32_t input_flags = 0;  // kLocalizationInvalid*, kLocalizationCameraGuarded
 };
 static_assert(sizeof(LocalizationState) == 128, "LocalizationState layout is shared with the recording reader");
+
+// GPS 측정 하나. gpsd가 소스에서 받을 때마다(폰은 약 1 Hz) 발행하고 recordd가 RecordType::GpsLocation으로 그대로
+// 남긴다. 기록 전용이고 제어에는 쓰지 않는다. 위치는 WGS84다.
+constexpr uint32_t kGpsSpeedValid = 1U << 0;     // speed_mps를 쓸 수 있다(소스가 속도와 그 정확도를 냈다)
+constexpr uint32_t kGpsCourseValid = 1U << 1;    // course_deg를 쓸 수 있다
+constexpr uint32_t kGpsAltitudeValid = 1U << 2;  // altitude_m을 쓸 수 있다
+constexpr uint32_t kGpsSimulated = 1U << 3;      // 소스가 소프트웨어로 만든 위치라고 알렸다(시뮬레이터·가짜 위치)
+
+// GpsLocation::source: 측정을 낸 곳(업스트림 gpsLocation.source처럼). source를 더하기 전의 v15 녹화도 이 자리가
+// 0이라 폰으로 읽힌다.
+constexpr uint32_t kGpsSourcePhone = 0;  // 아이폰 앱(gps/phone_link.h)
+
+struct GpsLocation {
+    uint64_t timestamp_ns = 0;  // CLOCK_BOOTTIME, 보드가 받은 시각
+    int64_t fix_unix_ms = 0;    // 소스의 측정 시각(UTC, Unix ms)
+    double latitude_deg = 0.0;
+    double longitude_deg = 0.0;
+    float altitude_m = 0.0f;             // 해발 고도
+    float horizontal_accuracy_m = 0.0f;  // 위치 불확실 반경
+    float vertical_accuracy_m = 0.0f;
+    float speed_mps = 0.0f;
+    float speed_accuracy_mps = 0.0f;
+    float course_deg = 0.0f;  // 진행 방향, 진북에서 시계 방향
+    float course_accuracy_deg = 0.0f;
+    uint32_t flags = 0;     // kGps*
+    uint32_t sequence = 0;  // 소스가 매긴 측정 번호(빠진 측정을 센다)
+    uint32_t source = 0;    // kGpsSource*
+};
+static_assert(sizeof(GpsLocation) == 72, "GpsLocation layout is shared with the recording reader");
 
 // RecordState::storage_blocked: 녹화를 거부했거나 멈춘 까닭(0이면 막히지 않음)
 constexpr uint32_t kStorageBlockedSdReserve = 1;  // SD 여유가 예비분(5 GiB와 10%) 밑

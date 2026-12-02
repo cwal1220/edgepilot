@@ -2,7 +2,7 @@
 // 값은 바꾸는 즉시 저장되고, 그 그룹을 읽는 프로세스가 다시 읽는다. 다른 탭에서 고치는 항목(tab, 예: 차량 특성
 // 탭의 조향비)은 여기 나오지 않고, 검색에 걸리면 그 탭으로 가는 링크를 보여 준다.
 import {t} from "./i18n.js";
-import {metaFor, params, sectionName} from "./param_state.js";
+import {metaFor, params, reloadValues, sectionName} from "./param_state.js";
 import {paramCard} from "./param_editor.js";
 import {el, section} from "./ui.js";
 
@@ -83,6 +83,8 @@ export function createParamView(group, {extras = []} = {}) {
       for (const {cards} of sections) cards.forEach(card => card.refresh());
       filter();
       extras.forEach(extra => extra.start());
+      // 탭을 열 때 파일 값을 다시 읽는다(HUD 길게 누르기로 바뀐 녹화 등). 바뀐 항목은 카드가 다시 그린다.
+      reloadValues().then(filter, () => {});
     },
     stop: () => extras.forEach(extra => extra.stop()),
   };

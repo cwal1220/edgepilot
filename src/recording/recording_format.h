@@ -5,10 +5,18 @@
 #include <cstdint>
 #include <cstring>
 
+// v15(2026-12-02): GPS 레코드(GpsLocation)를 더했다. 그 밖의 레코드는 v14와 같으므로 v14 녹화는 GPS가 없는
+// v15 녹화로 그대로 읽는다(kOldestReadableRecordingVersion).
 // v14(2026-10-19): ModelState에서 고정 격자(model_t, 차선·도로 경계의 x)와 plan에서 나오는 lane_t, 상수였던
 // best_plan·plan_probability, 읽는 곳이 없던 brake_press_probs를 뺐다.
-// 그 전 녹화(v5~v13)는 모두 이 형식으로 다시 썼으므로(docs/recording.md) 리더는 이 버전만 읽는다.
-constexpr uint32_t kRecordingVersion = 14;
+// 그 전 녹화(v5~v13)는 모두 v14 형식으로 다시 썼다(docs/recording.md).
+constexpr uint32_t kRecordingVersion = 15;
+constexpr uint32_t kOldestReadableRecordingVersion = 14;
+
+// 리더(이벤트 로그, 프레임 색인)가 읽는 버전
+constexpr bool recording_version_readable(uint32_t version) {
+    return version >= kOldestReadableRecordingVersion && version <= kRecordingVersion;
+}
 
 constexpr char kEventLogMagic[8] = {'E', 'D', 'G', 'E', 'L', 'O', 'G', '1'};
 constexpr char kFrameIndexMagic[8] = {'E', 'D', 'G', 'E', 'I', 'D', 'X', '1'};
@@ -26,8 +34,9 @@ enum class RecordType : uint16_t {
     LearnerState = 6,
     Imu = 7,
     Localization = 8,
+    GpsLocation = 9,  // v15
 };
-constexpr uint16_t kLastRecordType = static_cast<uint16_t>(RecordType::Localization);
+constexpr uint16_t kLastRecordType = static_cast<uint16_t>(RecordType::GpsLocation);
 
 #pragma pack(push, 1)
 struct EventFileHeader {

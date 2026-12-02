@@ -125,7 +125,10 @@ The mode chip reads `LANE` or `LANELESS` while control is active, `READY` or
 - **Steering mode chip** below them, with a manoeuvre chip below it while
   steering (`CHANGING LANES`, with an arrow to the side).
 - **Status pill** at the top right: a red `REC` while `recordd` writes a route,
-  and a Wi-Fi fan lit by signal, or `OFFLINE` unless a `wlan` link is
+  an OBD-II connector while the ELM327 in the OBD port is connected (its
+  Bluetooth tty `/dev/rfcomm0`, checked every second; see
+  [The ELM327 link](board-setup.md#the-elm327-link)), and a Wi-Fi fan lit by
+  signal, or `OFFLINE` unless a `wlan` link is
   associated with an AP. The USB link does not count.
 - **Chips** below the pill only when they apply: `PANDA` (not connected or not
   healthy), `STORAGE FULL` (SD reserve exhausted), `SD CARD SLOW` (recording
@@ -298,7 +301,10 @@ flowchart TB
   down (a `controlsd` restart) sets a new baseline. A second event in the same
   loop plays in the next.
 - A sound that cannot play in this loop because another did waits for the next
-  loop, except `unavailable`, which is skipped.
+  loop, except `unavailable`, which is skipped, and `lane_change`, which is
+  skipped when any other alert sounded in that loop or the second before. The
+  player has one waiting slot and a new sound cuts the one playing, so a
+  deferred `lane_change` used to replace a warning.
 - `lane_change` plays on every lane change, so it is the short and quiet one:
   0.55 s to 30 dB down where the others take 0.8 to 1.0 s, on two notes (C6
   and E6) no other sound uses. It does not play while the blinker waits for

@@ -1,0 +1,21 @@
+# 블루투스 ELM327(OBD 포트)에 RFCOMM으로 붙어 /dev/rfcomm0을 열어 둔다(scripts/install_elm327.sh). 주소는
+# /etc/default/edgepilot-elm327에 있다. 붙지 못하거나 끊기면(시동 꺼짐, 범위 밖) 5초 뒤 다시 붙는다.
+[Unit]
+Description=Keep the Bluetooth ELM327 serial link (/dev/rfcomm0) up
+After=bluetooth.service
+Requires=bluetooth.service
+# 차가 꺼져 있는 동안 계속 다시 시도하므로 재시작 제한을 없앤다.
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=/etc/default/edgepilot-elm327
+# -r: 열자마자 tty를 raw(에코 없음)로 둔다. 기본 tty는 받은 글자를 되돌려 보내서, 전원을 넣은 ELM327이 붙을 때
+# 보내는 시작 문구가 다시 ELM327의 명령이 되고 그 응답이 또 돌아오는 루프가 생겼다(2026-12-02, 2초에 7 KB). 따로
+# stty를 돌리면 rfcomm이 tty를 열기 전에 닫혀 링크가 끊긴다.
+ExecStart=/usr/bin/rfcomm -r connect /dev/rfcomm0 ${ELM327_ADDRESS} ${ELM327_CHANNEL}
+Restart=always
+RestartSec=5
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target
