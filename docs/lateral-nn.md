@@ -103,14 +103,25 @@ leaves out: the feed-forward ramps to the linear one over 1 s.
 
 - **Lateral acceleration at δ s ahead:** the MPC curvature trajectory at
   δ + plan age, times v².
-  - Each point is held to the same limits as the PID's request: the hold
-    angle's curvature while the driver's hands are off (`hold_angle_bounds`,
-    `avoid_lkas_fault_hold_angle_deg`, 83°), and
-    ±3 m/s² (plus the learned roll) and the curvature limit
-    (`limit_curvature`, shared with `clip_curvature`).
-  - Without the hold, a hands-off turn tighter than the hold angle would feed
-    the model angles far beyond its training and push the wheel toward the 85°
-    fault angle.
+  - Each point is held to the PID request's limits, ±3 m/s² (plus the
+    learned roll) and the curvature limit (`limit_curvature`, shared with
+    `clip_curvature`).
+  - While the driver's hands are off it is also held to the curvature 85°
+    gives (`nn_angle_bounds`). Since 2026-12-05 steering continues above
+    85°, but the training data has no steering beyond it: under 45° there
+    are thousands of seconds at 11–36 km/h, at 45–85° under a minute, and
+    above 85° none.
+  - The part of the PID request beyond that curvature is added to the
+    model's output with the linear slope
+    (`NnFeedforward::beyond_bound_lat_accel`), so above 85° the
+    feed-forward grows like the linear one. Run past the bound, the model's
+    output keeps rising but flattens (`tanh`). At 20 km/h and 120° it gives
+    0.43 against 0.48 with the linear slope and 0.50 for the linear
+    feed-forward alone (normalised torque, steady turn).
+  - This matters only for hands-off turns at about 11–36 km/h with no
+    blinker. Below 3 m/s and with a blinker on, the linear feed-forward is
+    used anyway. Above about 36 km/h the 3 m/s² limit is reached before
+    85°.
   - Points in the past come from a 1 s history of the target at 100 Hz.
   - A non-finite plan point makes the model's output NaN, and that tick uses
     the linear feed-forward.

@@ -42,12 +42,14 @@ struct SteeringParams {
     // MAX_ANGLE·MAX_ANGLE_FRAMES와 같은 값이고, 상류처럼 차량 상수라 파일에서 읽지 않는다.
     float avoid_lkas_fault_max_angle_deg = 85.0f;
     int avoid_lkas_fault_max_frames = 89;
-    // 운전자가 핸들을 잡지 않았을 때 컨트롤러가 스스로 가는 최대 핸들 각도. 고장 각도(85도) 아래에서
-    // 멈춰 토크를 끊김 없이 유지한다. 0이면 끄고, 파일 값은 84도까지로 자른다.
-    float avoid_lkas_fault_hold_angle_deg = 83.0f;
+    // avoid_lkas_fault_enabled를 켠 경우: 85도 위에서 요청을 max_frames 낸 뒤 ToiFlt 없이 끄는 프레임 수. 끈 뒤에는
+    // 85도 위에서도 다시 켜고 조향한다. K7 MDPS의 85도 타이머는 요청을 끈 동안 켠 동안의 약 9배 빠르기로 줄어,
+    // 0.89초 켠 뒤 100 ms 끄면 처음으로 돌아갔다(2026-12-05 정차 실측: 100 ms 13번 이상 통과, 70 ms는 750 ms 뒤·
+    // 50 ms는 550~650 ms 뒤 고장). 120 ms는 그 100 ms에 여유를 둔 값이다. 차량 상수라 파일에서 읽지 않는다.
+    int avoid_lkas_fault_off_frames = 12;
     // avoid_lkas_fault_enabled를 끈 경우에만: 85도 위에서 요청을 max_frames 낸 뒤 끊는 프레임 수. 상류
-    // MAX_ANGLE_CONSECUTIVE_FRAMES와 같은 값이고 파일에서 읽지 않는다. 켠 경우 85도 위에서는 짧게 끊지 않고
-    // 85도 아래로 올 때까지 끈다: K7은 끊은 요청을 85도 위에서 다시 켜면 곧 고장을 낸다(params/README.md).
+    // MAX_ANGLE_CONSECUTIVE_FRAMES와 같은 값이고 파일에서 읽지 않는다. 상류처럼 끊는 동안 ToiFlt를 켜는데, K7은
+    // 그러면 다시 켠 뒤 약 100 ms에 고장을 낸다(2026-10-03, 2026-12-05).
     int avoid_lkas_fault_cut_frames = 2;
     float angle_offset_deg = -1.77f;
     // openpilot latAccelOffset(m/s^2). 상수 횡가속 편향을 FF에서 뺀다.

@@ -81,11 +81,13 @@ public:
     // 선형 피드포워드(목표 횡가속, 편향, 롤·편경사, 마찰)와 섞는다: 1이면 모델에 곡선(|목표 횡가속| 0.2→0.6 m/s²)에서만
     // 선형의 마찰 보상을 더한 값(curve_friction이 거짓이면 모델만: 마찰 몫을 빼지 않고 배운 모델). NaN이거나 무게가 0이면
     // 선형만.
-    // 켜고 끌 때 피드포워드가 건너뛰지 않게 호출자가 무게를 천천히 바꾼다.
+    // 켜고 끌 때 피드포워드가 건너뛰지 않게 호출자가 무게를 천천히 바꾼다. beyond_bound_lat_accel은 모델 입력을 묶은
+    // 곡률(85도) 너머로 간 목표 횡가속이다: 모델 몫에 선형 기울기로 더해, 85도 위에서도 피드포워드가 선형처럼 는다.
     struct NnFeedforward {
         float torque = NAN;
         float weight = 1.0f;
         bool curve_friction = true;
+        float beyond_bound_lat_accel = 0.0f;
     };
 
     // openpilot LatControlTorque와 같은 형태로 조향 토크를 계산한다. PID는 횡가속 공간에서 돈다.

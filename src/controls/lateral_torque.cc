@@ -147,10 +147,12 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
         // (곡선 진입 횡가속이 요구에 못 미쳤다, docs/lateral-nn.md). 직선에서는 모델만 쓴다(오차 잡음에 토크가 흔들려
         // 모델의 매끄러움을 잃는다). sunnypilot NNLC의 friction_override와 같은 항이다.
         // 보낸 토크를 그대로 배운 모델은 그 마찰까지 배웠으므로 더하지 않는다(nn.curve_friction).
+        // 모델 입력을 85도 곡률에서 묶었으면 그 너머 목표 횡가속은 선형(기울기 1)으로 더한다(nn.beyond_bound_lat_accel).
         const float curve = nn.curve_friction ? interp(std::fabs(desired_lat_accel),
                                                        {kNnCurveStartLatAccel, kNnCurveFullLatAccel}, {0.0f, 1.0f})
                                               : 0.0f;
-        feedforward += w * (nn.torque * tuning.lat_accel_factor + curve * friction_term - feedforward);
+        feedforward +=
+            w * (nn.torque * tuning.lat_accel_factor + nn.beyond_bound_lat_accel + curve * friction_term - feedforward);
         nn_feedforward_used_ = true;
     }
 

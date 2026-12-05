@@ -120,8 +120,6 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
         "tire_stiffness_factor": number("vehicle_model", "x", 0.05, 0.2, 2, tab="vehicle", learned=True),
         "steer_actuator_delay": number("steer_delay", "s", 0.01, 0.01, 1, tab="vehicle", learned=True),
         "avoid_lkas_fault_enabled": toggle("lkas_fault", unused=(STEERING_OFF,)),
-        "avoid_lkas_fault_hold_angle_deg": number("lkas_fault", "°", 1, 0, 84, unused=(
-            STEERING_OFF, when("avoid_lkas_fault_enabled", False, "lkas_fault_off"))),
         "live_bank_compensation": toggle("vehicle_model", tab="vehicle", learned=True, unused=(STEERING_OFF, NN_ON)),
         "use_live_vehicle_params": toggle("vehicle_model", tab="vehicle", labels=LEARNING),
         "use_live_torque_params": toggle("torque_model", tab="vehicle", labels=LEARNING),

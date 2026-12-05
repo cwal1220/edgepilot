@@ -80,9 +80,10 @@ TEST(LateralController, BrakingDoesNotDisengage) {
 
 // K7 MDPS는 steer 요청이 켜진 채 85도 위에 0.98초 넘게 머물면 토크와 무관하게 fault를 낸다
 // (2026-09-18 실측). 85도 위에서도 컨트롤러 토크는 그대로 내되, 크기를 kHyundaiSteerDeltaDown × 남은
-// 프레임으로 묶어 89번째 프레임에 0에 닿게 하고, 그때부터 85도 아래로 돌아올 때까지 steer 요청을
-// ToiFlt 없이 끈다. 2프레임 컷처럼 85도 위에서 요청을 다시 켜지 않는다(2026-10-03: 다시 켜는
-// 순간 고장). 85도 아래로 오면 요청을 켜고 토크를 0부터 올린다.
+// 프레임으로 묶어 89번째 프레임에 0에 닿게 하고, 그때부터 120 ms(avoid_lkas_fault_off_frames) steer 요청을
+// ToiFlt 없이 끈 뒤 85도 위에서도 다시 켠다(2026-12-05: 100 ms 넘게 끄면 MDPS가 다시 받았다). 끈 동안도 조향은
+// 이어가고 토크만 0이다(HUD에 정지로 보이지 않는다). 다시 켜면 토크를 0부터 올리고 다시 센다. 그동안 MDPS가
+// 고장을 내면 고장이 풀린 뒤에도 요청이 120 ms 꺼진 뒤에 켠다.
 TEST(LateralController, LargeAngleFaultAvoidance) {
     LateralControllerConfig config;
     config.force_engaged = true;
@@ -124,32 +125,58 @@ TEST(LateralController, LargeAngleFaultAvoidance) {
     ASSERT_GE(full_until, sp.avoid_lkas_fault_max_frames - kHyundaiSteerMax / kHyundaiSteerDeltaDown - 1)
         << "최대 요청은 하강에 필요한 프레임 전까지 그대로 둔다(예전 램프는 첫 프레임부터 줄였다)";
 
-    result = step();
-    // 89번째 프레임: 토크 0에서 요청을 끈다. 해제가 아니고 ToiFlt도 세우지 않는다
-    ASSERT_TRUE(result.active);
-    ASSERT_TRUE(result.large_angle_hold);
-    ASSERT_EQ(result.apply_torque, 0);
-    HyundaiLkas11Values off = lkas(result);
-    ASSERT_FALSE(off.steer_req);
-    ASSERT_FALSE(off.toi_fault);
-    ASSERT_EQ(off.steer_torque, 0);
-    for (int i = 0; i < 300; ++i) {
-        result = step();
-        off = lkas(result);
-        // 85도 위에 있는 동안은 요청을 다시 켜지 않는다
-        ASSERT_TRUE(result.large_angle_hold) << i;
-        ASSERT_FALSE(off.steer_req) << i;
-        ASSERT_EQ(result.apply_torque, 0) << i;
+    // 89번째 프레임부터 avoid_lkas_fault_off_frames 동안: 토크 0에서 요청을 끈다. 해제도 정지도 아니고 ToiFlt도
+    // 세우지 않는다. 조향(lat_active)은 이어간다
+    auto expect_cut = [&](const std::string &where) {
+        for (int off = 0; off < sp.avoid_lkas_fault_off_frames; ++off) {
+            const LateralControlOutput r = step();
+            const HyundaiLkas11Values values = lkas(r);
+            ASSERT_TRUE(r.active) << where << off;
+            ASSERT_TRUE(r.lat_active) << where << off;
+            ASSERT_TRUE(r.large_angle_rest) << where << off;
+            ASSERT_FALSE(r.large_angle_hold) << where << off;
+            ASSERT_FALSE(values.steer_req) << where << off;
+            ASSERT_FALSE(values.toi_fault) << where << off;
+            ASSERT_EQ(r.apply_torque, 0) << where << off;
+            ASSERT_EQ(values.steer_torque, 0) << where << off;
+        }
+    };
+    expect_cut("첫 컷 ");
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        // 85도 위에서도 요청을 다시 켜고 토크를 0부터 올린다. 다시 89번째 프레임에 0에 닿게 묶는다
+        int largest = 0;
+        for (int since = 1; since < sp.avoid_lkas_fault_max_frames; ++since) {
+            result = step();
+            ASSERT_FALSE(result.large_angle_rest) << cycle << " " << since;
+            ASSERT_TRUE(lkas(result).steer_req) << cycle << " " << since;
+            ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaDown * (sp.avoid_lkas_fault_max_frames - since));
+            if (since == 1) ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaUp);
+            largest = std::max(largest, std::abs(result.apply_torque));
+        }
+        ASSERT_GT(largest, 100) << "끊는 사이에도 토크를 낸다 " << cycle;
+        expect_cut("주기 " + std::to_string(cycle) + " ");
     }
 
-    vehicle.steering_angle_deg = 20.0f;
+    // 다시 켠 뒤 MDPS가 고장을 내면 그동안 요청을 끄고, 풀린 뒤에도 요청이 꺼진 지 120 ms가 될 때까지 기다린다
+    for (int since = 1; since < 20; ++since) ASSERT_TRUE(lkas(step()).steer_req);
+    vehicle.steer_fault_temporary = true;
+    for (int i = 0; i < 5; ++i) ASSERT_FALSE(lkas(step()).steer_req) << i;
+    vehicle.steer_fault_temporary = false;
+    for (int i = 5; i < sp.avoid_lkas_fault_off_frames; ++i) {
+        result = step();
+        ASSERT_TRUE(result.large_angle_rest) << i;
+        ASSERT_FALSE(lkas(result).steer_req) << i;
+    }
     result = step();
-    // 85도 아래로 오면 요청을 켜고 토크를 0부터 올린다
-    ASSERT_FALSE(result.large_angle_hold);
+    ASSERT_FALSE(result.large_angle_rest);
     ASSERT_TRUE(lkas(result).steer_req);
-    ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaUp);
+
+    vehicle.steering_angle_deg = 20.0f;
     for (int i = 0; i < 30; ++i) result = step();
+    // 85도 아래에서는 세지 않는다
     ASSERT_TRUE(result.active);
+    ASSERT_FALSE(result.large_angle_rest);
+    ASSERT_TRUE(lkas(result).steer_req);
     ASSERT_NE(result.apply_torque, 0);
 }
 
@@ -308,8 +335,9 @@ TEST(LateralController, StandstillTracksActualCurvature) {
 }
 
 // 정차 대기(Stopped)도 steer 요청을 잡고 있으므로 같은 회피를 건다. 예전에는 active일 때만 세어,
-// 정차에서 핸들을 85도 넘게 감고 출발하면 1초 뒤 고장이 났다(2026-10-03 2:54). 85도 위에서
-// 결합하면 요청을 켜지 않고 85도 아래로 올 때까지 기다린다.
+// 정차에서 핸들을 85도 넘게 감고 출발하면 1초 뒤 고장이 났다(2026-10-03 2:54). 88프레임 켜고 120 ms 끄기를
+// 되풀이한다(2026-12-05 주차장 시험이 바로 이 정차 상태였다). 85도 위에서 결합하면 요청이 오래 꺼져 있었으므로
+// 바로 켜고 같은 주기로 끊는다.
 TEST(LateralController, LargeAngleHoldCoversStopAndEngage) {
     LateralControllerConfig config;
     config.force_engaged = true;
@@ -340,30 +368,32 @@ TEST(LateralController, LargeAngleHoldCoversStopAndEngage) {
     ASSERT_FALSE(result.active);
     ASSERT_TRUE(steer_req(result));
 
+    // 88프레임 켜고, avoid_lkas_fault_off_frames 끄고, 다시 88프레임 켠 뒤 끈다
+    const int on = sp.avoid_lkas_fault_max_frames - 1;
+    const int off = sp.avoid_lkas_fault_off_frames;
+    auto expected = [&](int i) { return i % (on + off) < on; };
     vehicle.steering_angle_deg = 300.0f;
-    for (int since = 1; since <= sp.avoid_lkas_fault_max_frames; ++since) {
+    for (int i = 0; i < 2 * (on + off); ++i) {
         result = step();
-        ASSERT_EQ(steer_req(result), since < sp.avoid_lkas_fault_max_frames)
-            << "정차 대기에서도 85도 위 " << since << "프레임";
+        ASSERT_EQ(steer_req(result), expected(i)) << "정차 대기에서도 85도 위 " << i << "프레임";
+        ASSERT_EQ(result.apply_torque, 0) << i;
+        ASSERT_FALSE(result.large_angle_hold) << "HUD에 정지로 보이지 않는다 " << i;
     }
-    for (int i = 0; i < 100; ++i) ASSERT_FALSE(steer_req(step())) << i;
     vehicle.steering_angle_deg = 30.0f;
-    ASSERT_TRUE(steer_req(step())) << "85도 아래로 오면 다시 켠다";
+    ASSERT_TRUE(steer_req(step())) << "85도 아래에서는 켠 채다";
 
     LateralController late(config);
     VehicleCanState turning = ready_vehicle();
     turning.steering_angle_deg = 120.0f;
-    for (int f = 0; f < 150; ++f) {
+    std::vector<bool> sent;
+    for (int f = 0; f < 250; ++f) {
         stamp_can_times(&turning, 1.0 + f * 0.01);
         result = late.update(replay_path(), replay_target(), turning, 1.0 + f * 0.01, f);
-        // 85도 위에서 결합해도 요청과 토크를 내지 않는다
-        if (!result.frames.empty()) ASSERT_FALSE(decode_lkas11(result.frames.front().data).steer_req) << f;
-        ASSERT_EQ(result.apply_torque, 0) << f;
+        if (!result.frames.empty()) sent.push_back(decode_lkas11(result.frames.front().data).steer_req);
     }
-    turning.steering_angle_deg = 40.0f;
-    stamp_can_times(&turning, 2.5);
-    result = late.update(replay_path(), replay_target(), turning, 2.5, 150);
-    ASSERT_TRUE(steer_req(result)) << "85도 아래로 오면 요청을 켠다";
+    ASSERT_GT(sent.size(), static_cast<size_t>(on + off + 10));
+    // 85도 위에서 결합해도 요청은 오래 꺼져 있었으므로 바로 켜고, 같은 주기로 끊는다
+    for (size_t i = 0; i < sent.size(); ++i) ASSERT_EQ(sent[i], expected(static_cast<int>(i))) << i;
 }
 
 // 정지 부근 path 깜빡임: active 재진입은 0.5s 연속 유효 후에만.
@@ -632,8 +662,6 @@ TEST(LateralController, DriverTorqueDoesNotFadeRequest) {
 TEST(LateralController, FixedMaxCurvature) {
     LateralControllerConfig config;
     config.force_engaged = true;
-    // openpilot 곡률 한계만 본다. 손을 뗀 상태의 조향각 상한(avoid_lkas_fault_hold_angle_deg)은 HoldAngleCapsOwnSteeringOnly가 본다.
-    config.steering_params.avoid_lkas_fault_hold_angle_deg = 0.0f;
     // 1 m/s(MIN_SPEED)에서 조향하도록 최소 조향 속도를 그 아래로 둔다(그 속도 이하는 상류처럼 정차다)
     config.steering_params.min_steer_speed_mps = 0.5f;
     LateralController controller(config);
@@ -933,21 +961,6 @@ TEST(RoadBankEstimator, HoldsInCurvesAndFadesWhenStale) {
     }
 }
 
-// 스스로 가는 최대 조향각은 고장 각도 아래에서 멈춰야 뜻이 있다: 파일이 더 큰 값을 줘도 그 아래로 자른다.
-TEST(LateralController, HoldAngleStaysBelowTheFaultAngle) {
-    const std::string path = "/tmp/gtest_lateral_controller_hold_angle_" + std::to_string(getpid()) + ".json";
-    std::FILE *f = std::fopen(path.c_str(), "w");
-    ASSERT_NE(f, nullptr) << "픽스처 쓰기";
-    std::fputs("{\"avoid_lkas_fault_hold_angle_deg\": 120}\n", f);
-    std::fclose(f);
-    SteeringParams params;
-    std::string error;
-    const bool loaded = load_steering_params(path, &params, &error);
-    std::remove(path.c_str());
-    ASSERT_TRUE(loaded) << error;
-    EXPECT_LT(params.avoid_lkas_fault_hold_angle_deg, params.avoid_lkas_fault_max_angle_deg);
-}
-
 // 상류 controlsd: 비활성 중 목표 곡률은 실제 곡률을 따라가고, 재활성 때 거기서 한계 안으로 출발한다.
 // 새 계획(촬영 시각이 바뀐 것)이 오면 목표 곡률은 다섯 틱(50 ms) 동안 직전 계획이 내는 값에서 틱마다 1/5씩 새 계획의
 // 값으로 간다. 그 뒤와 같은 계획이 이어지는 동안은 섞지 않는다. 기대값은 같은 입력에 한 계획만 받은 컨트롤러 둘(촬영
@@ -1127,96 +1140,157 @@ TEST(LateralController, DriverTakeoverHoldsUntilCentered) {
     ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaUp);
 }
 
-// 운전자가 85도를 잠깐 넘겨 넘겨받았어도 커브를 붙잡고 있으면(램프): 핸들이 80도 아래이고 계획이 지금 핸들과 같은
-// 커브(곡률 ±25%)를 1초 가리키면 다시 조향하고, 토크는 0부터 커브 쪽으로 올린다. 80도 위나 계획이 직진에 가까우면
-// (교차로 탈출) 핸들을 잡고 있어도 15도 규칙대로 쉰다.
+// 운전자가 넘겨받은 회전을 커브를 붙잡고 이어 가면(램프): 핸들이 120도 아래이고 계획이 지금 핸들과 같은 커브(곡률
+// ±25%)를 1초 가리키면 85도 위에서도 다시 조향하고, 토크는 0부터 커브 쪽으로 올린다. 그 뒤 운전자가 계획 쪽으로 붙잡고 있는 것은 거드는
+// 것이라 120 ms 끊기만 하며 이어간다. 계획이 핸들보다 훨씬 완만하거나 반대쪽이거나 핸들이 계획보다 많이
+// 풀렸으면(교차로 탈출), 120도 위(교차로·유턴)면 15도 규칙대로 쉰다.
+namespace {
+
+constexpr float kHeldTurnSpeedKph = 20.0f;
+
+LateralTarget constant_curve_target(float curvature, float speed_kph) {
+    LateralTarget target;
+    target.valid = true;
+    target.mpc_solution_valid = true;
+    for (int i = 0; i < kLateralControlN; ++i) {
+        target.curvatures[i] = curvature;
+        target.psis[i] = curvature * (speed_kph / 3.6f) * model_t_idx(i);
+    }
+    return target;
+}
+
+// 일정한 커브 계획으로 조향 중인 컨트롤러에 핸들 각도와 운전자 토크를 틱마다 넣는다
+struct HeldTurnDrive {
+    explicit HeldTurnDrive(const LateralControllerConfig &config, float plan_curvature)
+        : controller(config), target(constant_curve_target(plan_curvature, kHeldTurnSpeedKph)) {
+        vehicle = ready_vehicle();
+        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = kHeldTurnSpeedKph;
+        vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = kHeldTurnSpeedKph;
+        vehicle.cluster_speed_raw = kHeldTurnSpeedKph + 2.0f;
+    }
+    LateralControlOutput step(float angle, int driver_torque) {
+        vehicle.steering_angle_deg = angle;
+        vehicle.driver_torque = driver_torque;
+        const int f = frame++;
+        stamp_can_times(&vehicle, 1.0 + f * 0.01);
+        return controller.update(replay_path(), target, vehicle, 1.0 + f * 0.01, f);
+    }
+    LateralController controller;
+    LateralTarget target;
+    VehicleCanState vehicle;
+    int frame = 0;
+};
+
+float right_curvature_at(const SteeringParams &params, float angle_deg) {
+    return VehicleModel::make(params).curvature_at_angle(kHeldTurnSpeedKph / 3.6f, -angle_deg);
+}
+
+}  // namespace
+
 TEST(LateralController, DriverHoldingThePlannedCurveResumes) {
     LateralControllerConfig config;
     config.force_engaged = true;
     const SteeringParams &sp = config.steering_params;
-    constexpr float kSpeedKph = 35.0f;
-    // 오른쪽 70도가 내는 곡률을 그대로 이어 가는 계획(곡률 일정: psi = k·v·t)
-    const float held_curvature = VehicleModel::make(sp).curvature_at_angle(kSpeedKph / 3.6f, -70.0f);
-    ASSERT_GT(held_curvature, 0.0f) << "오른쪽 = 양의 곡률(제어 부호)";
-    const auto curve_target = [](float curvature) {
-        LateralTarget target;
-        target.valid = true;
-        target.mpc_solution_valid = true;
-        for (int i = 0; i < kLateralControlN; ++i) {
-            target.curvatures[i] = curvature;
-            target.psis[i] = curvature * (kSpeedKph / 3.6f) * model_t_idx(i);
-        }
-        return target;
-    };
-    auto run = [&](float plan_curvature, float held_angle) {
-        LateralController controller(config);
-        VehicleCanState vehicle = ready_vehicle();
-        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = kSpeedKph;
-        vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = kSpeedKph;
-        vehicle.cluster_speed_raw = kSpeedKph + 2.0f;
-        const LateralTarget target = curve_target(plan_curvature);
-        int frame = 0;
-        auto step = [&](float angle, int driver_torque) {
-            vehicle.steering_angle_deg = angle;
-            vehicle.driver_torque = driver_torque;
-            const int f = frame++;
-            stamp_can_times(&vehicle, 1.0 + f * 0.01);
-            return controller.update(replay_path(), target, vehicle, 1.0 + f * 0.01, f);
-        };
-        LateralControlOutput result;
-        for (int i = 0; i < 200; ++i) result = step(-20.0f, 0);
-        EXPECT_TRUE(result.lat_active);
-        // 운전자가 95도까지 감아 85도 위에 머물면 요청을 끄고 운전자가 넘겨받은 정지가 된다
-        for (int i = 0; i < sp.avoid_lkas_fault_max_frames + 20; ++i) result = step(-95.0f, -300);
-        EXPECT_TRUE(result.large_angle_hold_by_driver);
-        // 82도: 85도 아래지만 다시 켜는 80도 위
-        for (int i = 0; i < 100; ++i) {
-            result = step(-82.0f, -300);
-            EXPECT_TRUE(result.large_angle_hold) << "82도 " << i;
-        }
+    // 오른쪽 100도가 내는 곡률을 이어 가는 계획
+    const float plan_curvature = right_curvature_at(sp, 100.0f);
+    ASSERT_GT(plan_curvature, 0.0f) << "오른쪽 = 양의 곡률(제어 부호)";
+    struct Run {
         int resumed = -1;
-        LateralControlOutput first;
-        for (int i = 0; i < 300 && resumed < 0; ++i) {
-            first = step(held_angle, -300);
-            if (!first.large_angle_hold) resumed = i;
+        LateralControlOutput first, later;
+        int holds_after = 0, rests_after = 0;
+    };
+    auto run = [&](float plan, float held_angle) {
+        HeldTurnDrive drive(config, plan);
+        Run r;
+        LateralControlOutput result;
+        for (int i = 0; i < 200; ++i) result = drive.step(-20.0f, 0);
+        EXPECT_TRUE(result.lat_active);
+        // 운전자가 140도에서 핸들을 푸는 쪽으로 잡아 85도 위에 머물면 요청을 끄고 운전자가 넘겨받은 정지가 된다
+        for (int i = 0; i < sp.avoid_lkas_fault_max_frames + 20; ++i) result = drive.step(-140.0f, 300);
+        EXPECT_TRUE(result.large_angle_hold_by_driver);
+        for (int i = 0; i < 300 && r.resumed < 0; ++i) {
+            r.first = drive.step(held_angle, -300);
+            if (!r.first.large_angle_hold) r.resumed = i;
         }
-        for (int i = 0; i < 50; ++i) result = step(held_angle, -300);
-        return std::make_pair(resumed, std::make_pair(first, result));
+        for (int i = 0; i < 50; ++i) r.later = drive.step(held_angle, -300);
+        // 다시 조향한 뒤 계획 쪽으로 붙잡고 있는 운전자는 거드는 것이다
+        for (int i = 0; i < 200; ++i) {
+            const LateralControlOutput o = drive.step(held_angle, -300);
+            r.holds_after += o.large_angle_hold;
+            r.rests_after += o.large_angle_rest;
+        }
+        return r;
     };
 
-    const auto [resumed, results] = run(held_curvature, -70.0f);
-    const auto &[first, later] = results;
-    EXPECT_EQ(resumed, 99) << "80도 아래에서 계획이 맞은 지 1초(100프레임)째";
-    EXPECT_TRUE(first.lat_active);
-    EXPECT_FALSE(first.large_angle_hold_by_driver);
-    EXPECT_LE(std::abs(first.apply_torque), kHyundaiSteerDeltaUp) << "토크는 0부터 올린다";
-    EXPECT_LT(later.apply_torque, -50) << "0.5초 뒤 커브(오른쪽, 각도와 같은 음의 토크)를 돕는다";
-    EXPECT_FALSE(later.large_angle_hold);
-    EXPECT_EQ(run(held_curvature * 0.6f, -70.0f).first, -1) << "계획이 커브보다 훨씬 완만하면 쉰다";
-    EXPECT_EQ(run(-held_curvature, -70.0f).first, -1) << "계획이 반대쪽이면 쉰다";
-    EXPECT_EQ(run(held_curvature, -50.0f).first, -1) << "핸들이 계획보다 많이 풀렸으면(계획이 1.4배) 쉰다";
+    const Run held = run(plan_curvature, -100.0f);
+    EXPECT_EQ(held.resumed, 99) << "85도 위에서도 계획이 맞은 지 1초(100프레임)째";
+    EXPECT_TRUE(held.first.lat_active);
+    EXPECT_FALSE(held.first.large_angle_hold_by_driver);
+    EXPECT_LE(std::abs(held.first.apply_torque), kHyundaiSteerDeltaUp) << "토크는 0부터 올린다";
+    EXPECT_LT(held.later.apply_torque, -50) << "0.5초 뒤 커브(오른쪽, 각도와 같은 음의 토크)를 돕는다";
+    EXPECT_EQ(held.holds_after, 0) << "계획 쪽으로 붙잡은 운전자에게 다시 쉬지 않는다";
+    EXPECT_GE(held.rests_after, sp.avoid_lkas_fault_off_frames) << "85도 위라 120 ms 끊기는 한다";
+    EXPECT_EQ(run(right_curvature_at(sp, 70.0f), -70.0f).resumed, 99) << "85도 아래에서도 같다";
+    EXPECT_EQ(run(plan_curvature * 0.6f, -100.0f).resumed, -1) << "계획이 커브보다 훨씬 완만하면 쉰다";
+    EXPECT_EQ(run(-plan_curvature, -100.0f).resumed, -1) << "계획이 반대쪽이면 쉰다";
+    EXPECT_EQ(run(right_curvature_at(sp, 70.0f), -50.0f).resumed, -1)
+        << "핸들이 계획보다 많이 풀렸으면(계획이 1.4배) 쉰다";
+    EXPECT_EQ(run(right_curvature_at(sp, 140.0f), -140.0f).resumed, -1)
+        << "120도 위(교차로·유턴)에서는 계획이 맞아도 15도 규칙대로 쉰다";
 }
 
-// 운전자가 핸들을 잡지 않으면 컨트롤러 목표를 avoid_lkas_fault_hold_angle_deg(83도) 조향각이 내는
-// 곡률 안으로 묶는다. 85도를 넘겨 토크가 끊겼다 다시 잡는 반복 대신 그 각도에서 버틴다. 운전자가
-// 조향 중이거나 0으로 끄면 묶지 않는다.
-TEST(LateralController, HoldAngleCapsOwnSteeringOnly) {
+// 시스템이 85도 넘게 도는 커브에서 운전자가 계획이 원하는 쪽으로 더 감으면(운전자 토크가 조향각과 같은 쪽, 계획이
+// 핸들 곡률의 75% 이상) 넘겨받은 것으로 보지 않는다: 쉬지 않고 120 ms 끊기만 하며 조향을 이어간다. 반대쪽으로 잡거나
+// 계획보다 훨씬 더 감으면 지금처럼 쉰다.
+TEST(LateralController, DriverHelpingThePlannedTurnKeepsSteering) {
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    const SteeringParams &sp = config.steering_params;
+    struct Run {
+        int active = 0, holds = 0, rests = 0;
+        bool by_driver = false;
+    };
+    auto run = [&](float plan_angle, float wheel_angle, int driver_torque) {
+        HeldTurnDrive drive(config, right_curvature_at(sp, plan_angle));
+        for (int i = 0; i < 200; ++i) drive.step(-60.0f, 0);
+        Run r;
+        for (int i = 0; i < 300; ++i) {
+            const LateralControlOutput o = drive.step(wheel_angle, driver_torque);
+            r.active += o.lat_active;
+            r.holds += o.large_angle_hold;
+            r.rests += o.large_angle_rest;
+            r.by_driver = r.by_driver || o.large_angle_hold_by_driver;
+        }
+        return r;
+    };
+    const Run helping = run(130.0f, -100.0f, -300);
+    EXPECT_EQ(helping.holds, 0);
+    EXPECT_FALSE(helping.by_driver);
+    EXPECT_GE(helping.rests, 2 * sp.avoid_lkas_fault_off_frames) << "3초에 120 ms 끊기가 세 번";
+    EXPECT_EQ(helping.active, 300) << "끊는 동안에도 조향은 이어간다";
+    EXPECT_EQ(run(100.0f, -100.0f, -300).holds, 0) << "계획과 같은 각도로 붙잡은 것도 거드는 것이다";
+    EXPECT_TRUE(run(130.0f, -100.0f, 300).by_driver) << "핸들을 푸는 쪽으로 잡으면 쉰다";
+    EXPECT_TRUE(run(60.0f, -100.0f, -300).by_driver) << "계획보다 훨씬 더 감으면 운전자의 회전이다";
+}
+
+// 85도 위에서도 조향을 이어가므로(120 ms 끊기) 운전자가 핸들을 잡지 않아도 목표 곡률을 고장 각도 아래로 묶지
+// 않는다(2026-12-04까지는 83도가 내는 곡률에서 멈췄다). 횡가속 한계(3 m/s²)만 남는다.
+TEST(LateralController, OwnSteeringGoesPastTheFaultAngle) {
     LateralControllerConfig config;
     config.force_engaged = true;
     const float v = 20.0f / 3.6f;
-    auto run = [&](const LateralControllerConfig &cfg, float plan_curvature, int driver_torque) {
+    auto run = [&](float plan_curvature) {
         LateralTarget tight = replay_target();  // 20 km/h 교차로 회전: plan은 반경 10 m를 원한다
         for (int i = 0; i < kLateralControlN; ++i) {
             tight.curvatures[i] = plan_curvature;
             tight.psis[i] = plan_curvature * v * model_t_idx(i);
         }
-        LateralController controller(cfg);
+        LateralController controller(config);
         VehicleCanState vehicle = ready_vehicle();
         vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = 20.0f;
         vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = 20.0f;
         vehicle.cluster_speed_raw = 21.0f;
         vehicle.steering_angle_deg = 30.0f;
-        vehicle.driver_torque = driver_torque;
         LateralControlOutput r;
         for (int f = 0; f < 300; ++f) {
             stamp_can_times(&vehicle, 1.0 + f * 0.01);
@@ -1226,20 +1300,15 @@ TEST(LateralController, HoldAngleCapsOwnSteeringOnly) {
         return r.desired_curvature;
     };
     const VehicleModel model = VehicleModel::make(config.steering_params);
-    const float hold = config.steering_params.avoid_lkas_fault_hold_angle_deg;
-    const float right_cap = model.curvature_at_angle(v, -hold);
-    const float left_cap = model.curvature_at_angle(v, hold);
-    // 83도가 내는 곡률은 반경 30 m 남짓이다(오른쪽 +, 왼쪽 −)
-    ASSERT_GT(right_cap, 0.02f);
-    ASSERT_LT(right_cap, 0.05f);
-    ASSERT_LT(left_cap, -0.02f);
-    EXPECT_NEAR(run(config, 0.1f, 0), right_cap, 1e-3f) << "혼자서는 유지 한계 각도까지만 요청한다(오른쪽)";
-    EXPECT_NEAR(run(config, -0.1f, 0), left_cap, 1e-3f) << "왼쪽도 같다";
-    EXPECT_GT(run(config, 0.1f, 300), 2.0f * right_cap) << "운전자가 조향 중이면 plan을 따른다";
-    LateralControllerConfig off = config;
-    off.steering_params.avoid_lkas_fault_hold_angle_deg = 0.0f;
-    EXPECT_GT(run(off, 0.1f, 0), 2.0f * right_cap) << "0이면 끈다";
-    EXPECT_NEAR(run(config, 0.01f, 0), 0.01f, 1e-3f) << "상한 안의 요청은 그대로다";
+    const float fault_curvature = model.curvature_at_angle(v, -config.steering_params.avoid_lkas_fault_max_angle_deg);
+    // 85도가 내는 곡률은 반경 30 m 남짓이다(오른쪽 +)
+    ASSERT_GT(fault_curvature, 0.02f);
+    ASSERT_LT(fault_curvature, 0.05f);
+    const float accel_limit = 3.0f / (v * v);
+    EXPECT_NEAR(run(0.1f), accel_limit, 2e-3f) << "혼자서도 85도 너머로, 횡가속 한계까지 요청한다(오른쪽)";
+    EXPECT_NEAR(run(-0.1f), -accel_limit, 2e-3f) << "왼쪽도 같다";
+    EXPECT_GT(accel_limit, 2.0f * fault_curvature);
+    EXPECT_NEAR(run(0.01f), 0.01f, 1e-3f) << "작은 요청은 그대로다";
 }
 
 // ---------------------------------------------------------------- paramsd·torqued·lagd 소비

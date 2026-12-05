@@ -32,8 +32,6 @@ constexpr JsonFloatField<SteeringParams> kSteeringFloats[] = {
     {"steer_actuator_delay", 0.01f, 1.0f, &SteeringParams::steer_actuator_delay},
     {"torque_compare_delay", 0.0f, 1.0f, &SteeringParams::torque_compare_delay},
     {"model_path_read_lead_s", 0.0f, 0.5f, &SteeringParams::model_path_read_lead_s},
-    // 고장 각도(avoid_lkas_fault_max_angle_deg, 85도) 아래에서 멈춰야 뜻이 있다
-    {"avoid_lkas_fault_hold_angle_deg", 0.0f, 84.0f, &SteeringParams::avoid_lkas_fault_hold_angle_deg},
     {"angle_offset_deg", -10.0f, 10.0f, &SteeringParams::angle_offset_deg},
     {"torque_lat_accel_offset", -1.0f, 1.0f, &SteeringParams::torque_lat_accel_offset},
     {"lane_path_weight", 0.5f, 10.0f, &SteeringParams::lane_path_weight},

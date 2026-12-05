@@ -36,7 +36,7 @@ Each rule, where it lives, and where its evidence is:
 | After a pause the error is ignored for the compare delay (0.3 s) | `TorqueController::update` | [Steering angle and LKAS fault protection](../params/README.md#steering-angle-and-lkas-fault-protection) |
 | Lower gain and a friction dead zone on slow straights | `lateral_torque.cc` | [Low-speed wheel shake](../params/README.md#low-speed-wheel-shake) |
 | Friction compensation stays in curves under the learned feed-forward | `lateral_torque.cc` | [Lateral NN](lateral-nn.md) |
-| The steer request goes off above 85° and comes back by rule | `angle_fault_guard.*` | [Large steering angles](#large-steering-angles) |
+| Above 85° the steer request is cut for 120 ms every 0.89 s, or rests in a turn the driver took over | `angle_fault_guard.*` | [Large steering angles](#large-steering-angles) |
 | A blinker turn is a turn; one lane change per blinker | `desire_helper.cc` | [Lane changes and turns](#lane-changes-and-turns) |
 | The turn signal stays on through a lane change | `desire_helper.cc`, `src/obd/` | [Turn signal](#turn-signal) |
 | Lost inputs pause steering, warn after 0.5 s and disengage after 3 s | `engagement.h` | [Interrupted inputs](#interrupted-inputs) |
@@ -160,15 +160,28 @@ made the lane-centre error larger when setting off after a stop:
 
 ### Large steering angles
 
-The MDPS fault above 85°, the frame counts and the rule that the request is
-never newly turned on above 85° are in [Steering angle and LKAS fault
+The MDPS fault above 85°, the frame counts and the 120 ms cut after which
+the request comes back on above 85° are in [Steering angle and LKAS fault
 protection](../params/README.md#steering-angle-and-lkas-fault-protection).
-Two cases shaped the rule for a turn the driver took over:
+
+Until 2026-12-04 the request stayed off until the wheel was back under 85°,
+and the controller's own target stopped at 83°
+(`avoid_lkas_fault_hold_angle_deg`), because the 2-frame cut of 2026-10-03
+faulted at the moment the request came back. The standstill test of
+2026-12-05 traced that fault to the ToiFlt bit set during the cut: without
+it, a cut of 100 ms or more let the MDPS take the request again. So the 83°
+target limit went, and above 85° steering now goes on with a 120 ms cut
+every 0.89 s. During the cut the torque controller keeps running with its
+output held at 0. Resting it instead would clear it, and after each cut it
+would give only feed-forward for the delay time.
+
+Two cases shaped the rule for a turn the driver took over, which still
+rests:
 
 | Case | What happened | Rule |
 | --- | --- | --- |
 | Leaving a junction, 2026-10-03 02:54 | the plan was straight, the wheel at 77°; steering came back on and pushed against the driver unwinding the wheel, with a torque of up to 213 | the request stays off until the wheel is under 15° and the hands are off |
-| A ramp held by the driver after a brief pass over 85°, 2026-10-05 16:46 | the torque was 0 for 14 s, to the end of the curve | it also comes back under 80° once the plan has matched the wheel's curvature for 1 s |
+| A ramp held by the driver after a brief pass over 85°, 2026-10-05 16:46 | the torque was 0 for 14 s, to the end of the curve | it also comes back once the plan has matched the wheel's curvature for 1 s (under 80° until 2026-12-05) |
 
 How long the plan has to match was chosen in a replay of 15 recordings:
 
@@ -179,6 +192,35 @@ How long the plan has to match was chosen in a replay of 15 recordings:
 
 At 0.3 s a wheel that paused for a moment while unwinding turned steering
 back on. The ramp of 2026-10-05 resumed with either, 7 to 10 s earlier.
+
+Since steering goes on above 85° (2026-12-05), two limits of this rule went:
+
+- The plan match also resumes between 80° and 120°. The 5° margin below the
+  fault angle was there only because the request could not come back above
+  85°. Above 120° (junctions, U-turns) the plan follows the turn and often
+  matches, but the driver then unwinds against it.
+- A driver who turns the wheel further the way the plan wants does not take
+  the turn over. The driver torque is on the side of the wheel angle and the
+  plan wants at least 75 % of the wheel's curvature: the driver helps a
+  system that turns too little. Steering goes on with the 120 ms cuts. A
+  driver who holds the wheel back, or turns well past the plan (a junction
+  turn the plan does not follow), still pauses it.
+
+Laid open-loop over the 331 driver pauses recorded from 2026-10-07 to 11-29
+(median 16 km/h, 188 of them past 180°). The plan curvature is the model's
+yaw rate 0.6 s ahead over v. "Pushed against" counts the cases where, after
+the point the system would steer again, the driver pushed the other way from
+the plan for more than 0.3 s in total:
+
+| Rule | Steering again | Pushed against | Paused time saved |
+| --- | --- | --- | --- |
+| Plan match under 80° (until 2026-12-05) | 14 | 1 | 8 s |
+| Plan match at any angle | 208 | 63 | 762 s |
+| Plan match under 120° (kept) | 70 | 20 (median 0.03 s, max 0.93 s) | 151 s |
+| Helping the plan does not pause | 136 not paused, 53 of them to the end | 11 (max 0.88 s) | |
+
+With no angle limit, the resumes at 120–180° and above 180° were pushed
+against in 18 of 46 and 34 of 105 cases, against 11 of 57 under 120°.
 
 Above 85° the torque is kept as long as the down rate limit can still bring
 it to 0 by the frame the request goes off: at full torque about 0.35 s as it

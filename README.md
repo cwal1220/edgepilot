@@ -231,7 +231,7 @@ the camera preview. These states are rendered off-line with
   </tr>
   <tr>
     <td width="33%" align="center" valign="top"><img src="docs/images/hud/saturated.jpg" width="240" alt="Take control"><br><sub><b>Take control</b>: the turn needs more torque than allowed</sub></td>
-    <td width="33%" align="center" valign="top"><img src="docs/images/hud/paused.jpg" width="240" alt="Steering paused"><br><sub><b>Steering paused</b>: the driver turned the wheel past 85°; steering resumes below 15°</sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/images/hud/paused.jpg" width="240" alt="Steering paused"><br><sub><b>Steering paused</b>: the driver turned the wheel past 85° off the plan; steering resumes below 15° or once the plan matches the wheel</sub></td>
     <td width="33%" align="center" valign="top"><img src="docs/images/hud/fault.jpg" width="240" alt="Steering fault"><br><sub><b>Steering fault</b>: the MDPS reports a fault</sub></td>
   </tr>
 </table>

@@ -79,10 +79,12 @@ struct LateralControlOutput {
     // avoid_lkas_fault를 끈 경우의 큰 조향각 컷(상류 common_fault_avoidance): 85도 위에서 요청을 89프레임
     // 낸 뒤 2프레임 요청을 끄고 ToiFlt를 켠다. 토크는 그대로 보낸다.
     bool cut_steer_temp = false;
-    // 큰 조향각 고장 회피: 85도 위에서 요청을 끈 상태. 토크가 0일 때 들어가고 ToiFlt 없이 요청
-    // 비트만 내린다. 85도 아래로 오면 풀리고, 운전자가 넘겨받은 회전이면 15도 아래에서 손을 떼거나 80도 아래에서
-    // 계획이 핸들과 같은 커브를 1초 가리켜야 풀린다. 그동안 조향은 비활성처럼 쉰다(토크 0, 목표 곡률은 실제를
-    // 따라간다).
+    // 큰 조향각 고장 회피: 85도 위에서 요청을 0.89초 낸 뒤 토크 0에서 ToiFlt 없이 120 ms 끈 상태. 그 뒤 85도
+    // 위에서도 다시 켠다. 조향은 이어가고(목표 곡률·토크 제어기 상태 유지) 토크만 0으로 묶는다. HUD에는 보이지 않는다.
+    bool large_angle_rest = false;
+    // 큰 조향각 고장 회피: 운전자가 85도 위에서 계획과 다르게 핸들을 돌린 회전에서 요청을 끈 채 쉬는 상태. 토크가
+    // 0일 때 들어가고 ToiFlt 없이 요청 비트만 내린다. 15도 아래에서 손을 떼거나 120도 아래에서 계획이 핸들과 같은
+    // 커브를 1초 가리켜야(85도 위에서도) 풀린다. 그동안 조향은 비활성처럼 쉰다(토크 0, 목표 곡률은 실제를 따라간다).
     bool large_angle_hold = false;
     // 그중 운전자가 넘겨받은 회전인 경우(위의 두 조건으로 풀린다)
     bool large_angle_hold_by_driver = false;
@@ -143,7 +145,7 @@ public:
 private:
     // update의 단계들(순서대로 부른다). 설명은 정의에 있다.
     PathAvailability debounce_path(const PathAvailability &path, double now_s);
-    // 조향각 유지 한계: 목표 곡률을 [lo, hi]로 묶는다. 묶지 않으면 active가 거짓이고 lo·hi는 곡률 상한이다.
+    // 곡률 범위: 학습한 토크 모델 입력을 [lo, hi]로 묶는다. 묶지 않으면 active가 거짓이고 lo·hi는 곡률 상한이다.
     struct CurvatureBounds {
         bool active = false;
         float lo = -kMaxCurvature;
@@ -167,21 +169,22 @@ private:
     // 포화 경고가 쓴다)을 적는다.
     float requested_curvature(const LateralTarget &target, const VehicleCanState &vehicle_state, float speed_mps,
                               float plan_age_s, bool steering, bool yaw_rate_valid, const LiveLateralParams &live,
-                              const CurvatureBounds &hold, float *plan_curvature);
-    // 운전자가 핸들을 잡지 않고 조향 중이면 목표 곡률을 avoid_lkas_fault_hold_angle_deg(80도)가 내는 곡률 안으로
-    // 묶는다(update가 틱마다 한 번 구해 목표 곡률과 학습한 토크 모델 입력에 같이 쓴다).
-    CurvatureBounds hold_angle_bounds(float speed_mps, bool steering, bool steering_pressed,
-                                      const LiveLateralParams &live);
+                              float *plan_curvature);
+    // 운전자가 핸들을 잡지 않고 조향 중이면 학습한 토크 모델의 입력을 85도(avoid_lkas_fault_max_angle_deg)가 내는
+    // 곡률 안으로 묶는다. 학습 데이터에는 그보다 큰 각도가 없어 외삽을 막는다. PID 목표는 묶지 않고, 그 너머 몫은
+    // 피드포워드에 선형으로 더한다(NnFeedforward::beyond_bound_lat_accel).
+    CurvatureBounds nn_angle_bounds(float speed_mps, bool steering, bool steering_pressed,
+                                    const LiveLateralParams &live);
     // 조향 중인 틱의 토크. torque_in은 update가 채운 토크 제어기 입력(조향 여부·핸들 조작·안전 한계는 여기서 정한다).
     void steer(const VehicleCanState &vehicle_state, const TorqueController::Input &torque_in, double now_s,
-               bool steering_pressed, bool curvature_limited, float plan_curvature, float nn_feedforward,
-               LateralControlOutput *result);
+               bool steering_pressed, bool curvature_limited, float plan_curvature,
+               const TorqueController::NnFeedforward &nn, LateralControlOutput *result);
     // 학습한 토크 모델의 피드포워드(토크). 이력을 쌓고 섞는 무게(nn_weight_)를 1초에 걸쳐 목표(켜짐·모델·조향 중이고
     // 학습 속도 범위이며 학습에서 뺀 순간(차선 변경·회전·깜빡이)이 아니면 1)로 옮긴다. 무게가 있고 조향 중일 때만
     // 값을, 아니면 NaN을 낸다.
     float lateral_nn_feedforward(const LateralTarget &target, const VehicleCanState &vehicle_state, float speed_mps,
                                  float plan_age_s, bool steering, const LiveLateralParams &live,
-                                 const CurvatureBounds &hold);
+                                 const CurvatureBounds &bounds);
     void update_saturation(float plan_curvature, float speed_mps, double now_s, bool steering_pressed,
                            bool curvature_limited, LateralControlOutput *result);
     void copy_torque_state(LateralControlOutput *result) const;
@@ -199,10 +202,16 @@ private:
     // 경고이거나 경고 없음(운전자가 넘겨받는 중, 최근에 넘겨받음, 정차).
     bool update_steer_fault_alert(bool steer_fault, bool steering_pressed, bool standstill);
 
-    // 계획 곡률(조향하면 낼 목표)이 지금 핸들이 내는 곡률과 같은 쪽이고 kHeldTurnPlanTolerance 안인가. 그러면 다시
-    // 조향해도 핸들을 끌지 않고 운전자가 붙잡은 커브를 이어 간다.
-    bool plan_matches_wheel(const LateralTarget &target, float speed_mps, float plan_age_s, float steering_angle_deg,
-                            const LiveLateralParams &live);
+    // 계획 곡률(조향하면 낼 목표)과 지금 핸들이 내는 곡률(운전자가 넘겨받은 큰 회전 규칙, AngleFaultGuard::update_hold).
+    // matches: 같은 쪽이고 kHeldTurnPlanTolerance 안이다. 그러면 다시 조향해도 핸들을 끌지 않고 운전자가 붙잡은 커브를
+    // 이어 간다. wants_turn: 같은 쪽이고 핸들 곡률의 1 - kHeldTurnPlanTolerance 이상이다(맞거나 더 감기를 원한다).
+    // 그쪽으로 더 감는 운전자는 시스템을 거드는 것이다.
+    struct PlanVsWheel {
+        bool matches = false;
+        bool wants_turn = false;
+    };
+    PlanVsWheel plan_vs_wheel(const LateralTarget &target, float speed_mps, float plan_age_s, float steering_angle_deg,
+                              const LiveLateralParams &live);
 
     // 제어 내부 상태를 초기값으로 되돌린다.
     void reset_control_state();

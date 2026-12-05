@@ -192,10 +192,11 @@ first that applies in this order:
 | `LEAD VEHICLE MOVING` | check the road and proceed | green | departure alert |
 | `GREEN LIGHT` | check the road and proceed | green | departure alert |
 
-`STEERING PAUSED` says the wheel is past 85° (steering resumes below it) or
-that the driver holds it. Then steering resumes when the driver lets go below
-15°, or below 80° once the wheel has followed the planned curve for 1 s, as on
-a ramp the driver holds after a brief pass over 85°.
+`STEERING PAUSED` says the driver took over a turn past 85°, turning the
+wheel away from the plan. Steering resumes when the driver lets go below 15°,
+or once the wheel has followed the planned curve for 1 s below 120°, past 85°
+too, as on a ramp the driver holds. A driver turning further the way the
+plan wants does not pause it.
 
 The card grows with its text up to the gap between the bottom corner cards,
 344 px, so a title or detail may be at most 288 px wide. `gtest_hud_canvas`

@@ -413,18 +413,46 @@ TEST(LateralController, UsesTheModelOnlyWhenSwitchedOnAndSteering) {
     EXPECT_FALSE(drive(nullptr, curve_target(0.003f), 60.0f, 50).nn_feedforward_used) << "모델이 없으면 선형";
 }
 
-TEST(LateralController, ModelInputsKeepTheHoldAngleLimit) {
-    // 손을 뗀 저속 회전: PID 요청은 80도가 내는 곡률에서 멈춘다. 모델 입력도 그 곡률에서 멈춰야 계획이 더 감아도
-    // 피드포워드가 커지지 않는다(그대로 두면 80도 너머를 위한 토크로 85도 고장 각도 쪽으로 민다).
+TEST(LateralController, ModelInputsStopAtTheFaultAngle) {
+    // 손을 뗀 저속 회전: PID 요청은 85도 너머로 가도(85도 위에서도 조향을 이어간다) 모델 입력은 85도가 내는 곡률에서
+    // 멈춘다. 학습 데이터에는 그보다 큰 각도가 없어, 계획이 더 감아도 학습 밖으로 외삽한 피드포워드를 내지 않는다. 그
+    // 너머 몫은 피드포워드에 선형 기울기(횡가속 그대로)로 더한다.
     const auto model = repository_model();
-    const float speed_kph = 14.4f;  // 4 m/s: 횡가속 한계(0.19 1/m)보다 80도(약 0.03 1/m)가 좁다
-    const float cap = std::fabs(VehicleModel::make(SteeringParams{}).curvature_at_angle(speed_kph / 3.6f, 80.0f));
-    const LateralControlOutput at_cap = drive(model, curve_target(cap, speed_kph), speed_kph, 150);
-    const LateralControlOutput beyond = drive(model, curve_target(3.0f * cap, speed_kph), speed_kph, 150);
-    const LateralControlOutput inside = drive(model, curve_target(0.5f * cap, speed_kph), speed_kph, 150);
-    ASSERT_TRUE(at_cap.nn_feedforward_used && beyond.nn_feedforward_used);
-    EXPECT_FLOAT_EQ(beyond.feedforward, at_cap.feedforward);
-    EXPECT_NE(inside.feedforward, at_cap.feedforward);
+    const float speed_kph =
+        18.0f;  // 5 m/s: 횡가속 한계(0.12 1/m)보다 85도(약 0.03 1/m)가 좁고, 85도에서 곡선 마찰이 다 붙는다
+    const float speed_mps = speed_kph / 3.6f;
+    const SteeringParams params;
+    const float cap =
+        std::fabs(VehicleModel::make(params).curvature_at_angle(speed_mps, params.avoid_lkas_fault_max_angle_deg));
+    struct Run {
+        std::vector<float> inputs;
+        float request;
+        float feedforward;
+    };
+    const auto run = [&](float curvature) {
+        LateralControllerConfig config;
+        config.force_engaged = true;
+        config.steering_params.nn_feedforward = true;
+        LateralController controller(config);
+        controller.set_lateral_nn(model);
+        LateralControlOutput result;
+        for (int i = 0; i < 150; ++i) {
+            const double t = 1.0 + 0.01 * i;
+            result =
+                controller.update(usable_path(), curve_target(curvature, speed_kph), ready_vehicle(t, speed_kph), t, i);
+        }
+        EXPECT_TRUE(result.nn_feedforward_used);
+        return Run{controller.lateral_nn_inputs(), result.desired_curvature, result.feedforward};
+    };
+    const Run at_cap = run(cap);
+    const Run beyond = run(3.0f * cap);
+    const Run inside = run(0.5f * cap);
+    EXPECT_EQ(beyond.inputs, at_cap.inputs);
+    EXPECT_NE(inside.inputs, at_cap.inputs);
+    EXPECT_GT(std::fabs(beyond.request), 2.0f * std::fabs(at_cap.request)) << "PID 요청은 85도 너머로 간다";
+    EXPECT_NEAR(beyond.feedforward - at_cap.feedforward, (beyond.request - at_cap.request) * speed_mps * speed_mps,
+                0.01f)
+        << "85도 너머 몫은 선형 기울기로 더한다";
 }
 
 TEST(LateralController, SlowSpeedFallsBackToLinear) {
