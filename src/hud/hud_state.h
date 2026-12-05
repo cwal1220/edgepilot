@@ -38,9 +38,9 @@ struct HudState {
     bool soft_disabling = false;   // 3초 뒤 해제 예고(active_block이 사유)
     bool steer_saturated = false;  // 커브가 조향 한계를 넘음
     HudLaneChange lane_change = HudLaneChange::None;
-    int lane_change_direction = 0;        // -1 왼쪽, 1 오른쪽
-    bool steer_paused = false;            // 85도 위에서 조향 요청을 끄고 쉰다
-    bool steer_paused_by_driver = false;  // 넘겨받은 회전: 15도 아래에서 손을 떼거나 계획 커브를 1초 따르면 다시 조향
+    int lane_change_direction = 0;  // -1 왼쪽, 1 오른쪽
+    // 운전자가 85도 위에서 넘겨받은 회전이라 조향을 쉰다(15도 아래에서 손을 떼거나 계획 커브를 1초 따르면 다시 조향)
+    bool steer_paused = false;
     bool services_healthy = false;
     bool network_connected = false;  // 와이파이가 AP에 붙고 주소가 있다
     bool obd_connected = false;      // OBD-II 포트의 ELM327이 블루투스로 붙어 있다(obdd가 쓰는 /dev/rfcomm0)

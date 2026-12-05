@@ -407,13 +407,15 @@ struct PandaState {
 // 주행 요약 도구도 읽는다. 녹화와 Python·JS 읽기 코드가 이 필드 이름과 비트 번호를 쓰므로 이름은 그대로 둔다.
 constexpr uint32_t kHudFlagLaneless = 1U << 0;
 constexpr uint32_t kHudFlagBrakeHold = 1U << 1;
-constexpr uint32_t kHudFlagSoftDisabling = 1U << 2;        // 3초 뒤 해제 예고(active_block이 사유)
-constexpr uint32_t kHudFlagSteerSaturated = 1U << 3;       // 커브가 조향 한계를 넘음
-constexpr uint32_t kHudFlagLaneChangePending = 1U << 4;    // 차선 변경 대기: 운전자가 그쪽으로 핸들을 밀어야 시작
-constexpr uint32_t kHudFlagLaneChanging = 1U << 5;         // 차선 변경 중(시작·마무리)
-constexpr uint32_t kHudFlagLaneChangeRight = 1U << 6;      // 차선 변경 방향(없으면 왼쪽)
-constexpr uint32_t kHudFlagSteerPaused = 1U << 7;          // 85도 위에서 조향 요청을 끄고 쉰다
-constexpr uint32_t kHudFlagSteerPausedByDriver = 1U << 8;  // 운전자가 넘겨받음: 15도 아래 손 뗌 또는 계획 커브 1초
+constexpr uint32_t kHudFlagSoftDisabling = 1U << 2;      // 3초 뒤 해제 예고(active_block이 사유)
+constexpr uint32_t kHudFlagSteerSaturated = 1U << 3;     // 커브가 조향 한계를 넘음
+constexpr uint32_t kHudFlagLaneChangePending = 1U << 4;  // 차선 변경 대기: 운전자가 그쪽으로 핸들을 밀어야 시작
+constexpr uint32_t kHudFlagLaneChanging = 1U << 5;       // 차선 변경 중(시작·마무리)
+constexpr uint32_t kHudFlagLaneChangeRight = 1U << 6;    // 차선 변경 방향(없으면 왼쪽)
+constexpr uint32_t kHudFlagSteerPaused = 1U << 7;        // 운전자가 85도 위에서 넘겨받은 회전이라 조향 요청을 끄고 쉰다
+// 늘 kHudFlagSteerPaused와 같이 켠다. 2026-12-05 전 기록에서는 7만 켜진 쉼이 85도 아래로 올 때까지 쉰 것이었다
+// (기록 도구가 둘을 가른다).
+constexpr uint32_t kHudFlagSteerPausedByDriver = 1U << 8;
 constexpr uint32_t kHudFlagBrakeLights = 1U << 9;  // 자차 브레이크등(페달 스트로크 또는 AUTO HOLD, brake_lights_on)
 // 피드포워드에 학습한 토크 모델이 섞임(docs/lateral-nn.md).
 constexpr uint32_t kHudFlagNnFeedforward = 1U << 12;

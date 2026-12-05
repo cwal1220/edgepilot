@@ -23,10 +23,7 @@ HudAlertCard hud_select_alert(const HudState &hud, bool model_ok) {
     if (hud.steering_fault) return {"STEERING FAULT", links, HudAlertLevel::Critical};
     if (hud.panda_faults != 0) return {"PANDA FAULT", links, HudAlertLevel::Critical};
     if (hud.controller_active && hud.steer_paused)
-        return {
-            "STEERING PAUSED",
-            hud.steer_paused_by_driver ? "Resumes on the plan or below 15\xb0" : "Wheel past 85\xb0, resumes below it",
-            HudAlertLevel::Caution};
+        return {"STEERING PAUSED", "Resumes on the plan or below 15\xb0", HudAlertLevel::Caution};
     if (hud.steer_saturated) return {"TAKE CONTROL", "Turn exceeds steering limit", HudAlertLevel::Caution};
     if (!hud.services_healthy) return {"WAITING FOR SERVICES", links, HudAlertLevel::Caution};
     if (hud.controller_active && hud.lane_change == HudLaneChange::Pending) {
@@ -73,7 +70,6 @@ void hud_apply_control_state(const ControlState &control, bool fresh, HudState *
                                                            : HudLaneChange::None;
     hud->lane_change_direction = flags & kHudFlagLaneChangeRight ? 1 : -1;
     hud->steer_paused = (flags & kHudFlagSteerPaused) != 0;
-    hud->steer_paused_by_driver = (flags & kHudFlagSteerPausedByDriver) != 0;
     hud->gear = c.gear;
     hud->cluster_speed_kph = c.cluster_speed_kph;
     hud->ego_speed_kph = c.ego_speed_kph;

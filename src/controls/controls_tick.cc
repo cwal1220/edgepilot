@@ -140,8 +140,7 @@ ControlState ControlsTick::make_control_state(const DepartureAlertOutput &depart
                       (target.lane_change_state == LaneChangeState::PreLaneChange ? kHudFlagLaneChangePending : 0U) |
                       (target.lane_change_state >= LaneChangeState::Starting ? kHudFlagLaneChanging : 0U) |
                       (target.lane_change_direction > 0 ? kHudFlagLaneChangeRight : 0U) |
-                      (result.large_angle_hold ? kHudFlagSteerPaused : 0U) |
-                      (result.large_angle_hold_by_driver ? kHudFlagSteerPausedByDriver : 0U) |
+                      (result.large_angle_hold ? kHudFlagSteerPaused | kHudFlagSteerPausedByDriver : 0U) |
                       (result.vehicle_fresh && brake_lights_on(vehicle, now_s) ? kHudFlagBrakeLights : 0U) |
                       (result.nn_feedforward_used ? kHudFlagNnFeedforward : 0U) |
                       (result.steering_pressed ? kHudFlagSteeringPressed : 0U) |

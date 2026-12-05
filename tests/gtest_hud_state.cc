@@ -45,7 +45,7 @@ TEST(HudState, AlertCardPriority) {
     hud.panda_faults = 0;
     alert = hud_select_alert(hud, true);
     EXPECT_EQ(alert.title, "STEERING PAUSED");
-    EXPECT_EQ(alert.detail, "Wheel past 85\xb0, resumes below it");
+    EXPECT_EQ(alert.detail, "Resumes on the plan or below 15\xb0");
     EXPECT_EQ(alert.level, HudAlertLevel::Caution);
     hud.steer_paused = false;
     alert = hud_select_alert(hud, true);
@@ -79,7 +79,6 @@ TEST(HudState, AlertCardPriority) {
     EXPECT_EQ(hud_select_alert(idle, true).detail, "CALIB INVALID") << "해제 예고 사유";
     idle.soft_disabling = false;
     idle.controller_active = true;
-    idle.steer_paused_by_driver = true;
     EXPECT_EQ(hud_select_alert(idle, true).detail, "Resumes on the plan or below 15\xb0");
 }
 
@@ -140,7 +139,6 @@ TEST(HudState, ManeuverFlagsMapping) {
     ASSERT_EQ(hud.lane_change, HudLaneChange::Changing);
     ASSERT_EQ(hud.lane_change_direction, -1);
     ASSERT_TRUE(hud.steer_paused);
-    ASSERT_TRUE(hud.steer_paused_by_driver);
     hud_apply_control_state(c, false, &hud);
     // 낡은 스냅샷은 조작 표시를 끈다
     ASSERT_EQ(hud.lane_change, HudLaneChange::None);

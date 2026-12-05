@@ -173,12 +173,9 @@ TEST(HudRenderer, EveryAlertTextFitsTheCard) {
     hud = HudState{};
     hud.panda_faults = 1;
     add(hud);
-    for (bool by_driver : {false, true}) {
-        hud = HudState{};
-        hud.controller_active = hud.steer_paused = true;
-        hud.steer_paused_by_driver = by_driver;
-        add(hud);
-    }
+    hud = HudState{};
+    hud.controller_active = hud.steer_paused = true;
+    add(hud);
     hud = HudState{};
     hud.steer_saturated = true;
     add(hud);

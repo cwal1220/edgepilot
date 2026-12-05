@@ -185,7 +185,7 @@ first that applies in this order:
 | `TAKE CONTROL` | the reason | red | disengaging in 3 s |
 | `STEERING FAULT` | model, car and Panda links | red | the MDPS reports a fault |
 | `PANDA FAULT` | model, car and Panda links | red | the Panda reports a fault |
-| `STEERING PAUSED` | when steering resumes | amber | the wheel is past 85° or held by the driver |
+| `STEERING PAUSED` | when steering resumes | amber | the driver took over a turn past 85° |
 | `TAKE CONTROL` | turn exceeds steering limit | amber | the curve needs more torque than allowed |
 | `WAITING FOR SERVICES` | model, car and Panda links | amber | a process is down or the model is not fresh |
 | `LANE CHANGE` | steer to start once safe | white | asks for the nudge that starts a lane change |

@@ -244,7 +244,6 @@ int main(int argc, char **argv) {
 
     HudState paused = drive;  // 85도 위에서 운전자가 넘겨받은 회전
     paused.steer_paused = true;
-    paused.steer_paused_by_driver = true;
     paused.cluster_speed_kph = 9.0f;
     paused.driver_torque_fraction = -0.6f;
 

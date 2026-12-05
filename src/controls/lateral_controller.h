@@ -86,8 +86,6 @@ struct LateralControlOutput {
     // 0일 때 들어가고 ToiFlt 없이 요청 비트만 내린다. 15도 아래에서 손을 떼거나 120도 아래에서 계획이 핸들과 같은
     // 커브를 1초 가리켜야(85도 위에서도) 풀린다. 그동안 조향은 비활성처럼 쉰다(토크 0, 목표 곡률은 실제를 따라간다).
     bool large_angle_hold = false;
-    // 그중 운전자가 넘겨받은 회전인 경우(위의 두 조건으로 풀린다)
-    bool large_angle_hold_by_driver = false;
     // 해제 예고: 보정 같은 SoftDisable 사유로 3초 뒤 해제된다. 조향은 계속한다(MDPS 일시 고장이
     // 사유면 고장 동안은 쉰다).
     bool soft_disabling = false;
@@ -170,11 +168,10 @@ private:
     float requested_curvature(const LateralTarget &target, const VehicleCanState &vehicle_state, float speed_mps,
                               float plan_age_s, bool steering, bool yaw_rate_valid, const LiveLateralParams &live,
                               float *plan_curvature);
-    // 운전자가 핸들을 잡지 않고 조향 중이면 학습한 토크 모델의 입력을 85도(avoid_lkas_fault_max_angle_deg)가 내는
+    // 조향 중이면(운전자가 핸들을 돌려도) 학습한 토크 모델의 입력을 85도(avoid_lkas_fault_max_angle_deg)가 내는
     // 곡률 안으로 묶는다. 학습 데이터에는 그보다 큰 각도가 없어 외삽을 막는다. PID 목표는 묶지 않고, 그 너머 몫은
     // 피드포워드에 선형으로 더한다(NnFeedforward::beyond_bound_lat_accel).
-    CurvatureBounds nn_angle_bounds(float speed_mps, bool steering, bool steering_pressed,
-                                    const LiveLateralParams &live);
+    CurvatureBounds nn_angle_bounds(float speed_mps, bool steering, const LiveLateralParams &live);
     // 조향 중인 틱의 토크. torque_in은 update가 채운 토크 제어기 입력(조향 여부·핸들 조작·안전 한계는 여기서 정한다).
     void steer(const VehicleCanState &vehicle_state, const TorqueController::Input &torque_in, double now_s,
                bool steering_pressed, bool curvature_limited, float plan_curvature,

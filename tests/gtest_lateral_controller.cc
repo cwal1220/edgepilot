@@ -1120,8 +1120,7 @@ TEST(LateralController, DriverTakeoverHoldsUntilCentered) {
     ASSERT_TRUE(steer_req(result));
     for (int i = 0; i < sp.avoid_lkas_fault_max_frames + 20; ++i) result = step(150.0f, 300);
     // 운전자가 150도까지 감아 85도 위에 머물면 89번째 프레임에 요청을 끈다
-    ASSERT_TRUE(result.large_angle_hold);
-    ASSERT_TRUE(result.large_angle_hold_by_driver) << "HUD: 15도 아래에서 손을 떼야 다시 조향";
+    ASSERT_TRUE(result.large_angle_hold) << "HUD: 15도 아래에서 손을 떼야 다시 조향";
     ASSERT_FALSE(steer_req(result));
     for (int i = 0; i < 50; ++i) ASSERT_FALSE(steer_req(step(60.0f, 300))) << "잡고 펴는 중 " << i;
     for (int i = 0; i < 50; ++i) ASSERT_FALSE(steer_req(step(30.0f, 0))) << "손을 뗐지만 15도 위 " << i;
@@ -1136,7 +1135,6 @@ TEST(LateralController, DriverTakeoverHoldsUntilCentered) {
     ASSERT_GE(released, 0);
     ASSERT_TRUE(result.active);
     ASSERT_FALSE(result.large_angle_hold);
-    ASSERT_FALSE(result.large_angle_hold_by_driver);
     ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaUp);
 }
 
@@ -1207,7 +1205,7 @@ TEST(LateralController, DriverHoldingThePlannedCurveResumes) {
         EXPECT_TRUE(result.lat_active);
         // 운전자가 140도에서 핸들을 푸는 쪽으로 잡아 85도 위에 머물면 요청을 끄고 운전자가 넘겨받은 정지가 된다
         for (int i = 0; i < sp.avoid_lkas_fault_max_frames + 20; ++i) result = drive.step(-140.0f, 300);
-        EXPECT_TRUE(result.large_angle_hold_by_driver);
+        EXPECT_TRUE(result.large_angle_hold);
         for (int i = 0; i < 300 && r.resumed < 0; ++i) {
             r.first = drive.step(held_angle, -300);
             if (!r.first.large_angle_hold) r.resumed = i;
@@ -1225,7 +1223,7 @@ TEST(LateralController, DriverHoldingThePlannedCurveResumes) {
     const Run held = run(plan_curvature, -100.0f);
     EXPECT_EQ(held.resumed, 99) << "85도 위에서도 계획이 맞은 지 1초(100프레임)째";
     EXPECT_TRUE(held.first.lat_active);
-    EXPECT_FALSE(held.first.large_angle_hold_by_driver);
+    EXPECT_FALSE(held.first.large_angle_hold);
     EXPECT_LE(std::abs(held.first.apply_torque), kHyundaiSteerDeltaUp) << "토크는 0부터 올린다";
     EXPECT_LT(held.later.apply_torque, -50) << "0.5초 뒤 커브(오른쪽, 각도와 같은 음의 토크)를 돕는다";
     EXPECT_EQ(held.holds_after, 0) << "계획 쪽으로 붙잡은 운전자에게 다시 쉬지 않는다";
@@ -1248,7 +1246,6 @@ TEST(LateralController, DriverHelpingThePlannedTurnKeepsSteering) {
     const SteeringParams &sp = config.steering_params;
     struct Run {
         int active = 0, holds = 0, rests = 0;
-        bool by_driver = false;
     };
     auto run = [&](float plan_angle, float wheel_angle, int driver_torque) {
         HeldTurnDrive drive(config, right_curvature_at(sp, plan_angle));
@@ -1259,18 +1256,16 @@ TEST(LateralController, DriverHelpingThePlannedTurnKeepsSteering) {
             r.active += o.lat_active;
             r.holds += o.large_angle_hold;
             r.rests += o.large_angle_rest;
-            r.by_driver = r.by_driver || o.large_angle_hold_by_driver;
         }
         return r;
     };
     const Run helping = run(130.0f, -100.0f, -300);
     EXPECT_EQ(helping.holds, 0);
-    EXPECT_FALSE(helping.by_driver);
     EXPECT_GE(helping.rests, 2 * sp.avoid_lkas_fault_off_frames) << "3초에 120 ms 끊기가 세 번";
     EXPECT_EQ(helping.active, 300) << "끊는 동안에도 조향은 이어간다";
     EXPECT_EQ(run(100.0f, -100.0f, -300).holds, 0) << "계획과 같은 각도로 붙잡은 것도 거드는 것이다";
-    EXPECT_TRUE(run(130.0f, -100.0f, 300).by_driver) << "핸들을 푸는 쪽으로 잡으면 쉰다";
-    EXPECT_TRUE(run(60.0f, -100.0f, -300).by_driver) << "계획보다 훨씬 더 감으면 운전자의 회전이다";
+    EXPECT_GT(run(130.0f, -100.0f, 300).holds, 0) << "핸들을 푸는 쪽으로 잡으면 쉰다";
+    EXPECT_GT(run(60.0f, -100.0f, -300).holds, 0) << "계획보다 훨씬 더 감으면 운전자의 회전이다";
 }
 
 // 85도 위에서도 조향을 이어가므로(120 ms 끊기) 운전자가 핸들을 잡지 않아도 목표 곡률을 고장 각도 아래로 묶지
