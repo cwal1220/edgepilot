@@ -79,11 +79,11 @@ TEST(LateralController, BrakingDoesNotDisengage) {
 }
 
 // K7 MDPS는 steer 요청이 켜진 채 85도 위에 0.98초 넘게 머물면 토크와 무관하게 fault를 낸다
-// (2026-09-18 실측). 85도 위에서도 컨트롤러 토크는 그대로 내되, 크기를 kHyundaiSteerDeltaDown × 남은
-// 프레임으로 묶어 89번째 프레임에 0에 닿게 하고, 그때부터 120 ms(avoid_lkas_fault_off_frames) steer 요청을
-// ToiFlt 없이 끈 뒤 85도 위에서도 다시 켠다(2026-12-05: 100 ms 넘게 끄면 MDPS가 다시 받았다). 끈 동안도 조향은
-// 이어가고 토크만 0이다(HUD에 정지로 보이지 않는다). 다시 켜면 토크를 0부터 올리고 다시 센다. 그동안 MDPS가
-// 고장을 내면 고장이 풀린 뒤에도 요청이 120 ms 꺼진 뒤에 켠다.
+// (2026-09-18 실측). 85도 위에서도 컨트롤러 토크를 끊기 직전까지 줄이지 않고 내다가, 89번째 프레임에 120 ms
+// (avoid_lkas_fault_off_frames) steer 요청을 ToiFlt 없이 끄며 토크를 그 프레임에 바로 0으로 떨어뜨리고(Panda 허용),
+// 85도 위에서도 다시 켠다(2026-12-05: 100 ms 넘게 끄면 MDPS가 다시 받았다). 끈 동안도 조향은 이어가고 토크만
+// 0이다(HUD에 정지로 보이지 않는다). 다시 켜면 토크를 0부터 올리고 다시 센다. 그동안 MDPS가 고장을 내면 고장이
+// 풀린 뒤에도 요청이 120 ms 꺼진 뒤에 켠다.
 TEST(LateralController, LargeAngleFaultAvoidance) {
     LateralControllerConfig config;
     config.force_engaged = true;
@@ -109,24 +109,29 @@ TEST(LateralController, LargeAngleFaultAvoidance) {
     ASSERT_TRUE(result.active);
     ASSERT_NE(result.apply_torque, 0);
 
+    // 요청을 끄는 프레임 전까지는 steer 요청을 유지하고, 토크를 미리 내리지 않는다(마지막 프레임이 가장 크다)
+    auto expect_on = [&](const std::string &where, bool from_zero) {
+        int largest = 0;
+        int before_cut = 0;
+        for (int since = 1; since < sp.avoid_lkas_fault_max_frames; ++since) {
+            result = step();
+            // 끊은 뒤 다시 켜면 토크를 0부터 올린다
+            if (from_zero && since == 1) ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaUp) << where;
+            ASSERT_TRUE(result.active) << where << since;
+            ASSERT_FALSE(result.large_angle_hold) << where << since;
+            ASSERT_FALSE(result.large_angle_rest) << where << since;
+            ASSERT_TRUE(lkas(result).steer_req) << where << since;
+            largest = std::max(largest, std::abs(result.apply_torque));
+            before_cut = std::abs(result.apply_torque);
+        }
+        ASSERT_GT(before_cut, 100) << where << "끊는 사이에도 토크를 낸다";
+        ASSERT_EQ(before_cut, largest) << where << "끊기 전에 토크를 내리지 않는다";
+    };
     vehicle.steering_angle_deg = 100.0f;
-    int full_until = 0;
-    for (int since = 1; since < sp.avoid_lkas_fault_max_frames; ++since) {
-        result = step();
-        const int cap = kHyundaiSteerDeltaDown * (sp.avoid_lkas_fault_max_frames - since);
-        // 요청을 끄는 프레임 전까지는 steer 요청을 유지하고, 토크는 그때 0에 닿을 만큼만 남긴다
-        ASSERT_TRUE(result.active);
-        ASSERT_FALSE(result.large_angle_hold) << since;
-        ASSERT_TRUE(lkas(result).steer_req) << since;
-        ASSERT_LE(std::abs(result.desired_torque), cap) << since;
-        ASSERT_LE(std::abs(result.apply_torque), cap) << since;
-        if (std::abs(result.desired_torque) == kHyundaiSteerMax) full_until = since;
-    }
-    ASSERT_GE(full_until, sp.avoid_lkas_fault_max_frames - kHyundaiSteerMax / kHyundaiSteerDeltaDown - 1)
-        << "최대 요청은 하강에 필요한 프레임 전까지 그대로 둔다(예전 램프는 첫 프레임부터 줄였다)";
+    expect_on("첫 체류 ", false);
 
-    // 89번째 프레임부터 avoid_lkas_fault_off_frames 동안: 토크 0에서 요청을 끈다. 해제도 정지도 아니고 ToiFlt도
-    // 세우지 않는다. 조향(lat_active)은 이어간다
+    // 89번째 프레임부터 avoid_lkas_fault_off_frames 동안: 요청을 끄고 토크를 그 프레임에 바로 0으로 떨어뜨린다.
+    // 해제도 정지도 아니고 ToiFlt도 세우지 않는다. 조향(lat_active)은 이어간다
     auto expect_cut = [&](const std::string &where) {
         for (int off = 0; off < sp.avoid_lkas_fault_off_frames; ++off) {
             const LateralControlOutput r = step();
@@ -143,17 +148,8 @@ TEST(LateralController, LargeAngleFaultAvoidance) {
     };
     expect_cut("첫 컷 ");
     for (int cycle = 0; cycle < 3; ++cycle) {
-        // 85도 위에서도 요청을 다시 켜고 토크를 0부터 올린다. 다시 89번째 프레임에 0에 닿게 묶는다
-        int largest = 0;
-        for (int since = 1; since < sp.avoid_lkas_fault_max_frames; ++since) {
-            result = step();
-            ASSERT_FALSE(result.large_angle_rest) << cycle << " " << since;
-            ASSERT_TRUE(lkas(result).steer_req) << cycle << " " << since;
-            ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaDown * (sp.avoid_lkas_fault_max_frames - since));
-            if (since == 1) ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaUp);
-            largest = std::max(largest, std::abs(result.apply_torque));
-        }
-        ASSERT_GT(largest, 100) << "끊는 사이에도 토크를 낸다 " << cycle;
+        // 85도 위에서도 요청을 다시 켜고 토크를 0부터 올린다
+        expect_on("주기 " + std::to_string(cycle) + " ", true);
         expect_cut("주기 " + std::to_string(cycle) + " ");
     }
 

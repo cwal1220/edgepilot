@@ -145,8 +145,7 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     result.large_angle_hold = request_off && !result.large_angle_rest;
     // 상류 latActive: 정차(최소 조향 속도·0.3 m/s 이하 또는 바퀴 정지)와 MDPS 일시 고장에서는 조향하지 않는다.
     // 운전자가 넘겨받은 큰 회전에서 요청을 끈 동안도 활성이라도 조향을 쉰다. 85도 위의 120 ms 끊기는 조향을 이어가고
-    // 토크만 0으로 묶는다(AngleFaultGuard::torque_cap): 쉬면 토크 제어기가 지워져 다시 켤 때마다 지연 시간 동안
-    // 피드포워드만 낸다.
+    // 토크만 0으로 둔다(steer()): 쉬면 토크 제어기가 지워져 다시 켤 때마다 지연 시간 동안 피드포워드만 낸다.
     const bool standstill =
         !(speed_mps > std::max(config_.steering_params.min_steer_speed_mps, kStandstillSteerSpeedMps)) ||
         wheels_stopped;
@@ -415,22 +414,25 @@ void LateralController::steer(const VehicleCanState &vehicle_state, const Torque
                               const TorqueController::NnFeedforward &nn, LateralControlOutput *result) {
     const SteeringParams &control_params = config_.steering_params;
     const float speed_mps = torque_in.speed_mps;
-    // 85도 위에서는 토크를 요청을 끄는 프레임까지 0으로 내리고 끈 동안은 0으로 두며(AngleFaultGuard::torque_cap)
-    // 적분기를 얼린다
+    // 85도 위에서는 적분기를 얼린다. 120 ms 끊기(large_angle_rest)는 요청을 끄는 프레임에 토크를 레이트 한계 없이 바로
+    // 0으로 떨어뜨리고 끈 동안 0으로 둔다. Panda는 0으로 바로 내리는 것을 허용하고(해제와 운전자가 넘겨받은 정지도
+    // 그렇다), MDPS는 요청을 끄면 10~20 ms 안에 어시스트를 뺀다. 끊기 전에 steer_delta_down으로 미리 내리면 85도 위
+    // 평균 토크가 원한 만큼의 약 31 %였다(2026-12-05/06 주행, 바로 떨어뜨리면 약 44 %). 끈 동안 토크 값을 그대로
+    // 두면 MDPS가 끈 지 52~64 ms에 ToiFlt를 냈다(2026-12-07 정차 시험, 14번 중 14번).
     const bool above_fault_angle =
         control_params.avoid_lkas_fault_enabled &&
         std::fabs(vehicle_state.steering_angle_deg) >= control_params.avoid_lkas_fault_max_angle_deg;
     // steer()는 조향 중(운전자가 넘겨받은 큰 회전에서 요청을 끈 동안이 아닐 때)에만 불린다
-    const int torque_cap = angle_guard_.torque_cap(control_params);
+    const bool cut = result->large_angle_rest;
     TorqueController::Input in = torque_in;
     in.active = true;
     in.steering_pressed = steering_pressed;
     in.steer_limited_by_safety = steer_limited_by_safety_ || above_fault_angle;
     const int raw_torque = torque_controller_.update(in, control_params, nn);
-    result->desired_torque = std::clamp(raw_torque, -torque_cap, torque_cap);
+    result->desired_torque = cut ? 0 : std::clamp(raw_torque, -kHyundaiSteerMax, kHyundaiSteerMax);
     copy_torque_state(result);
     result->apply_torque =
-        apply_hyundai_steer_torque_limits(result->desired_torque, last_torque_, vehicle_state.driver_torque);
+        cut ? 0 : apply_hyundai_steer_torque_limits(result->desired_torque, last_torque_, vehicle_state.driver_torque);
     update_saturation(plan_curvature, speed_mps, now_s, steering_pressed, curvature_limited, result);
 }
 

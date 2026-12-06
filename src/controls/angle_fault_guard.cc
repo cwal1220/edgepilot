@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "car/hyundai_can.h"
-
 namespace {
 
 // 운전자가 넘겨받은 큰 회전에서 조향을 다시 켜는 각도(carrotpilot lat_suspend_control의 resume_angle)
@@ -42,8 +40,8 @@ bool AngleFaultGuard::update_cut(const SteeringParams &params, bool steer_reques
 // 큰 조향각 고장 회피. K7 MDPS는 steer 요청이 켜진 채 |조향각|이 85도 위에 0.98~1.12초 머물면 토크와 무관하게
 // ToiFlt+FailStat을 낸다. 요청을 내는 동안(active, 또는 정차 같은 가용성 대기) 85도 위 체류를 세어
 // avoid_lkas_fault_max_frames에 닿으면 요청을 ToiFlt 없이 avoid_lkas_fault_off_frames 동안 끄고, 85도 위에서도 다시
-// 켜 처음부터 센다. 그 프레임까지 토크는 torque_cap으로 0까지 내려 두어 끄고 켤 때 어시스트가 튀지 않는다. MDPS의
-// 타이머는 요청을 끈 동안 켠 동안의 약 9배 빠르기로 줄어, 0.89초 켠 뒤 100 ms 끄면 처음으로 돌아갔다(2026-12-05 정차
+// 켜 처음부터 센다. 토크는 그 프레임까지 그대로 내고 요청을 끄는 프레임에 바로 0으로 떨어뜨린다(LateralController::steer).
+// MDPS의 타이머는 요청을 끈 동안 켠 동안의 약 9배 빠르기로 줄어, 0.89초 켠 뒤 100 ms 끄면 처음으로 돌아갔다(2026-12-05 정차
 // 실측). 끊는 동안 ToiFlt를 켜거나(상류 컷) 50~70 ms만 끄면 다시 켠 뒤 0.1~0.75초에 고장이 났다. 85도 위에서 요청을
 // 새로 켤 때(결합, 고장·차단 뒤)도 그만큼 꺼져 있었어야 켠다.
 // 다만 그 체류 중 운전자가 계획과 다르게 핸들을 돌렸으면(넘겨받은 회전) 끈 요청을 다시 켜지 않고, 핸들이
@@ -90,11 +88,4 @@ bool AngleFaultGuard::update_hold(const SteeringParams &params, bool steer_reque
     }
     if (++fault_angle_frames_ >= params.avoid_lkas_fault_max_frames) large_angle_hold_ = true;
     return large_angle_hold_;
-}
-
-int AngleFaultGuard::torque_cap(const SteeringParams &params) const {
-    if (large_angle_hold_) return 0;
-    if (fault_angle_frames_ <= 0) return kHyundaiSteerMax;
-    return std::min(kHyundaiSteerMax,
-                    kHyundaiSteerDeltaDown * std::max(0, params.avoid_lkas_fault_max_frames - fault_angle_frames_));
 }

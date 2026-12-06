@@ -173,7 +173,11 @@ it, a cut of 100 ms or more let the MDPS take the request again. So the 83°
 target limit went, and above 85° steering now goes on with a 120 ms cut
 every 0.89 s. During the cut the torque controller keeps running with its
 output held at 0. Resting it instead would clear it, and after each cut it
-would give only feed-forward for the delay time.
+would give only feed-forward for the delay time. Until 2026-12-07 the torque
+was ramped down to 0 before each cut, which left about 31 % of the wanted
+torque above 85°; it now drops to 0 in the frame the request goes off. A
+standstill test that day ruled out keeping the torque through the cut: the
+MDPS faulted about 60 ms after the request went off with torque still sent.
 
 Two cases shaped the rule for a turn the driver took over, which still
 rests:

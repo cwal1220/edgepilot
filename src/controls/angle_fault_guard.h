@@ -2,8 +2,8 @@
 
 // 큰 조향각 고장 회피(85도 규칙)의 상태. K7 MDPS는 steer 요청이 켜진 채 |조향각|이 85도 위에 0.98~1.12초 머물면
 // 토크와 무관하게 ToiFlt+FailStat을 낸다. 요청을 끄면 85도 위에서도 약 120 ms 만에 풀고, 끈 동안 그 타이머를 켠
-// 동안의 약 9배 빠르기로 줄인다(K7 실측). LateralController가 틱마다 update_cut과 update_hold를 부르고, 조향할 때
-// torque_cap으로 토크를 묶는다.
+// 동안의 약 9배 빠르기로 줄인다(K7 실측). LateralController가 틱마다 update_cut과 update_hold를 부르고, 85도 위에서
+// 요청을 끄는 프레임부터 끈 동안(resting) 토크를 0으로 둔다.
 
 #include "controls/control_params.h"
 
@@ -25,12 +25,6 @@ public:
     bool held_by_driver() const { return large_angle_hold_ && driver_took_wheel_; }
     // 85도 위에서 요청을 잠깐 끈 중이다(avoid_lkas_fault_off_frames 뒤 스스로 다시 켠다). 조향은 토크 0으로 이어간다.
     bool resting() const { return large_angle_hold_ && !driver_took_wheel_; }
-
-    // 85도 위에서도 토크를 그대로 내되, 요청을 끄는 프레임(avoid_lkas_fault_max_frames)에 0에 닿도록 크기를
-    // steer_delta_down × 남은 프레임으로 묶는다. 하강 레이트 한계로 내려와도 늦지 않는 만큼만 남기는 것이라, 최대
-    // 토크로 85도를 넘으면 약 0.35초는 그대로 두고 0.55초에 걸쳐 내린다. 요청은 토크가 0일 때 꺼지므로 어시스트가
-    // 빠지는 "탁"이 없다. 요청을 끈 동안은 0이다.
-    int torque_cap(const SteeringParams &params) const;
 
     void reset() { *this = AngleFaultGuard(); }
 
