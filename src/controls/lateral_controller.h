@@ -168,6 +168,11 @@ private:
     float requested_curvature(const LateralTarget &target, const VehicleCanState &vehicle_state, float speed_mps,
                               float plan_age_s, bool steering, bool yaw_rate_valid, const LiveLateralParams &live,
                               float *plan_curvature);
+    // Laneless 모드 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m)를 섞은 목표 곡률. plain은 원래 목표
+    // 곡률(계획 섞기 포함), delay와 previous_delay는 지금·직전 계획을 읽는 지연이다. 조향 중이고 켜져 있고 계획이
+    // Laneless 모드일 때만 부르며, 그 밖의 틱에는 requested_curvature가 이력(lookahead_history_)을 비운다.
+    float laneless_min_lookahead(const LateralTarget &target, float speed_mps, float plan_age_s, float delay,
+                                 float previous_delay, float plain);
     // 조향 중이면(운전자가 핸들을 돌려도) 학습한 토크 모델의 입력을 85도(avoid_lkas_fault_max_angle_deg)가 내는
     // 곡률 안으로 묶는다. 학습 데이터에는 그보다 큰 각도가 없어 외삽을 막는다. PID 목표는 묶지 않고, 그 너머 몫은
     // 피드포워드에 선형으로 더한다(NnFeedforward::beyond_bound_lat_accel).
@@ -231,6 +236,15 @@ private:
     LateralNnInputs nn_inputs_;
     float nn_weight_ = 0.0f;  // 선형 ↔ 모델 피드포워드를 섞는 무게(0..1, 1초 램프)
     TargetBlend target_blend_;
+    // 최소 앞보기의 무게를 정하는 최근 원래 목표 곡률(최근 kLookaheadAverageTicks 틱 = 0.5초). 앞보기를 쓰지 않는
+    // 틱에는 비운다.
+    static constexpr int kLookaheadAverageTicks = 50;
+    struct LookaheadHistory {
+        float values[kLookaheadAverageTicks] = {};
+        int count = 0;
+        int next = 0;
+    };
+    LookaheadHistory lookahead_history_;
     bool nn_evaluated_ = false;
     LiveLateralParams live_{};
     bool live_vehicle_valid_ = true;

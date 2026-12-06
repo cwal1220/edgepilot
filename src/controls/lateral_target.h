@@ -6,6 +6,8 @@
 #include <cstdint>
 
 constexpr int kLateralControlN = 17;
+// 모델 plan 시각 격자 전체(model_t_idx(0..32), 10 s까지). kTrajectorySize와 같다(drive_helpers.h가 확인한다).
+constexpr int kLateralModelPsiN = 33;
 
 // 차선 변경 단계(상류 LaneChangeState, planning/desire_helper가 정한다). 정수 값은 ControlState·HUD 플래그에 그대로
 // 쓰인다.
@@ -55,6 +57,11 @@ struct LateralTarget {
     // 경로 노드의 방향각(rad)과 곡률(1/m). [0]이 지금이다.
     float psis[kLateralControlN] = {};
     float curvatures[kLateralControlN] = {};
+    // Laneless 모드 계획(모델 plan의 방향각을 그대로 쓴 것)이면 참이고, model_psis에 모델 plan 방향각(rad)을 격자
+    // 전체로 담는다. psis는 2.5 s까지라 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m)가 이것을 읽는다.
+    // 앞 kLateralControlN개는 psis와 같다.
+    bool has_model_psis = false;
+    float model_psis[kLateralModelPsiN] = {};
     // 차선 관측값(로그 전용). 모델 좌표계(+y=오른쪽), 오프셋 미적용.
     float lane_left_y_m = 0.0f;
     float lane_right_y_m = 0.0f;

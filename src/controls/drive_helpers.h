@@ -75,6 +75,41 @@ inline float lag_adjusted_curvature(const LateralTarget &target, float speed_mps
     return current_curvature + 2.0f * (curvature_from_psi - current_curvature);
 }
 
+static_assert(kLateralModelPsiN == kTrajectorySize, "model_psis spans the whole model plan grid");
+
+// 모델 plan 격자 전체(model_t_idx(0..kTrajectorySize-1)) 위의 값을 시각 x(s)에서 선형 보간한다. 0 이하는 첫 값,
+// 끝(10 s) 너머는 마지막 값이다.
+inline float interp_model_grid(float x, const float *values) {
+    if (x <= 0.0f) return values[0];
+    for (int i = 1; i < kTrajectorySize; ++i) {
+        const float high_x = model_t_idx(i);
+        if (x <= high_x) {
+            const float low_x = model_t_idx(i - 1);
+            const float p = (x - low_x) / (high_x - low_x);
+            return values[i - 1] + p * (values[i] - values[i - 1]);
+        }
+    }
+    return values[kTrajectorySize - 1];
+}
+
+// Laneless 모드 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m): lag_adjusted_curvature와 같은 식을
+// 읽는 시각만 min_lookahead_m / v보다 짧지 않게 해서 계산한다. 그 시간이 지연 + plan 나이보다 짧거나, 계획에 모델
+// plan 방향각이 없거나(Lane 모드), 0이면 lag_adjusted_curvature 그대로다. 2026-12-06 서버 시뮬레이션
+// (outputs/lowspeed_cmd.py의 L<m>)과 같은 식이다.
+inline float min_lookahead_curvature(const LateralTarget &target, float speed_mps, float plan_age_s,
+                                     float steer_actuator_delay_s, float min_lookahead_m) {
+    const float delay = std::max(0.01f, steer_actuator_delay_s) + clamp_float(plan_age_s, 0.0f, kMaxPlanAgeCompS);
+    const float speed = std::max(speed_mps, kMinCurvatureSpeedMps);
+    const float read = min_lookahead_m / speed;
+    if (!target.has_model_psis || !(read > delay))
+        return lag_adjusted_curvature(target, speed_mps, plan_age_s, steer_actuator_delay_s);
+    const float current_curvature = target.curvatures[0];
+    const float psi = read < kMinStableDelayS
+                          ? read / kMinStableDelayS * interp_model_grid(kMinStableDelayS, target.model_psis)
+                          : interp_model_grid(read, target.model_psis);
+    return current_curvature + 2.0f * (psi / (speed * read) - current_curvature);
+}
+
 // openpilot drive_helpers.clip_curvature: 직전 출력 기준 횡저크, 횡가속(롤만큼 이동), 최대 곡률.
 // limited가 있으면 횡가속·최대 곡률 한계에 걸렸는지 적는다(저크 제한은 치지 않는다, 상류와 같음).
 inline float clip_curvature(float speed_mps, float prev_curvature, float new_curvature, float roll_rad = 0.0f,

@@ -59,6 +59,39 @@ TEST(LateralPlanner, LanelessUsesPlanYawLikeUpstream) {
         << "위치와 경로 오프셋은 laneless 곡률에 들어가지 않는다";
 }
 
+// Laneless 모드 계획만 모델 plan 방향각을 격자 전체(10 s)로 담는다. 저속의 최소 앞보기(laneless_min_lookahead_m)가
+// 2.5 s 너머를 읽는다. 앞 kLateralControlN개는 psis와 같고, Lane 모드의 모델 경로 구간에는 없다(그 계획은 차선
+// MPC와 섞일 수 있다).
+TEST(LateralPlanner, LanelessTargetCarriesTheWholePlanYaw) {
+    const float v = 3.0f;
+    ModelState model{};
+    model.valid = 1;
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        const float t = model_t_idx(i);
+        model.plan[i] = {v * t, 0.0f, 0.0f};
+        model.plan_yaw[i] = 0.01f * std::sin(0.8f * t);
+        model.plan_yaw_rate[i] = 0.008f * std::cos(0.8f * t);
+        model.lanes[1][i] = {-1.75f, 0.0f};
+        model.lanes[2][i] = {1.75f, 0.0f};
+    }
+    model.lane_stds[1] = model.lane_stds[2] = 0.05f;
+    model.desire_state[0] = 1.0f;
+    SteeringParams steering;
+    steering.laneless_mode = true;
+    LateralPlanner laneless(steering);
+    VehicleCanState vehicle{};
+    const LateralTarget r = laneless.update(model, vehicle, steering_input(v));
+    ASSERT_TRUE(r.has_model_psis);
+    for (int i = 0; i < kLateralControlN; ++i) EXPECT_EQ(r.model_psis[i], r.psis[i]) << i;
+    for (int i = 0; i < kTrajectorySize; ++i) EXPECT_NEAR(r.model_psis[i], model.plan_yaw[i], 1e-7f) << i;
+    steering.laneless_mode = false;
+    LateralPlanner lane_mode(steering);
+    LateralTarget l;
+    for (int i = 0; i < 60; ++i) l = lane_mode.update(model, vehicle, steering_input(v));
+    ASSERT_TRUE(l.uses_model_path) << "차선 확률 0: 모델 경로 구간";
+    EXPECT_FALSE(l.has_model_psis);
+}
+
 // 차선 변경은 openpilot desire_helper와 같다: 깜빡이 + 그 방향 핸들 토크로 시작하고, 모델이
 // 끝났다고 할 때(lane_change_prob < 0.02)나 10초·비활성으로만 끝난다. 차선선은 0.5초에 뺀다.
 TEST(LateralPlanner, LaneChangeFollowsUpstreamDesireHelper) {

@@ -74,6 +74,15 @@ struct SteeringParams {
     // 나이 + 이 값에서 읽는다(lag_adjusted_curvature). 상류 0.9.x가 더하던 0.2 s와 같은 앞섬이고, 0이면 없다. 차선 MPC
     // 경로에는 더하지 않는다(늦게 읽을수록 나빴다). 측정은 params/README.md의 model_path_read_lead_s에 있다.
     float model_path_read_lead_s = 0.2f;
+    // Laneless 모드 저속의 최소 앞보기(m). 0이면 끈다(2026-12-06부터 4 m로 켠다). 목표 곡률을 읽는 시각을 이 거리를
+    // 가는 시간(m / v)보다 짧게 두지 않는다. 경로 지연 + plan 나이 + 앞섬(실차 약 0.7 s)이 더 길면 그대로라 4 m면 약
+    // 20 km/h, 6 m면 약 30 km/h 아래에서만 달라진다. 저속 직진의 작은 명령(차 지연과 되돌림이 만드는 떨림)만
+    // 누그러뜨리고, 최근 0.5초 목표 곡률이 크면(출구 뒤 재중앙, 회전) 원래 명령으로 옮겨 간다. params/README.md의
+    // laneless_min_lookahead_m.
+    float laneless_min_lookahead_m = 4.0f;
+    // 최소 앞보기를 덜 쓰는 명령의 크기(m/s²): 최근 0.5초 목표 곡률 평균의 횡가속이 이 값에서 원래 명령으로 옮기기
+    // 시작해 두 배에서 다 옮긴다.
+    float laneless_lookahead_keep_accel = 0.05f;
     // 학습한 토크 모델로 피드포워드를 낸다(docs/lateral-nn.md). 웹 콘솔에서 고른 모델 파일(파라미터 디렉터리의
     // lateral_nn.json이 가리키는 models/lateral_nn/<차종>_v<버전>.json, common/lateral_nn_path.h)이 있어야 하고, 없으면
     // 켜도 선형 피드포워드를 쓴다. PID는 그대로다.

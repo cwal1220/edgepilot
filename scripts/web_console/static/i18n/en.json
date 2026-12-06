@@ -462,6 +462,8 @@
   "unused.steering_off": "Not used now: steering control is off.",
   "unused.nn_feedforward": "Not used now: the learned torque model is on. It still applies in the hand-over of up to 1 s after steering starts or the switch changes, below 3 m/s, with a blinker, lane change or turn (left out of training), and when the model gives no value.",
   "unused.laneless": "Not used now: Laneless mode is on. Only Lane mode builds the path from the lane lines.",
+  "unused.lane_mode": "Not used now: Lane mode is on. Used only in Laneless mode.",
+  "unused.lookahead_off": "Not used now: the low-speed minimum look-ahead is off (0).",
   "unused.nn_not_loaded": "Not used now: controlsd could not load the chosen learned torque model, so the linear feed-forward runs even with this on. Learned torque model below shows the model and the reason.",
   "param.steering.enabled.label": "Steering control",
   "param.steering.enabled.description": "Turns the whole steering controller on or off. Vision cruise presses buttons only while steering is active, so it stops too.",
@@ -648,5 +650,13 @@
   "param.steering.model_path_read_lead_s.label": "Model path read lead",
   "param.steering.model_path_read_lead_s.description": "Reads the model's own path (Laneless mode, and Lane mode where it follows the model path) this much further ahead than the path delay plus the plan's age. openpilot 0.9 added 0.2 s; 0 keeps edgepilot's earlier read. The lane MPC path is not affected. In simulation at the car's 0.5 s delay, a 0.2 s lead cut the students' slow side-to-side sway by 30-50 % without weakening how they hold against a steady push.",
   "param.steering.model_path_read_lead_s.increase": "The car turns into what the model plans earlier: less slow sway, but it may cut curves earlier.",
-  "param.steering.model_path_read_lead_s.decrease": "Reads closer to the path delay, as before; slower sway may return."
+  "param.steering.model_path_read_lead_s.decrease": "Reads closer to the path delay, as before; slower sway may return.",
+  "param.steering.laneless_min_lookahead_m.label": "Low-speed minimum look-ahead",
+  "param.steering.laneless_min_lookahead_m.description": "In Laneless mode at low speed, reads the desired curvature no closer than the time it takes to drive this distance. It softens only small commands, the small heading corrections that make the wheel shake on straights, and keeps the original command once the last 0.5 s of commands is large (re-centring after an exit, turns). 0 turns it off. 4 m changes it only below about 20 km/h, 6 m below about 30 km/h. In simulation it cut the low-speed straight steering wobble by 7-8 % with exits and slow turns unchanged.",
+  "param.steering.laneless_min_lookahead_m.increase": "Looks further ahead and softens small commands more; too far may delay the re-centring after an exit.",
+  "param.steering.laneless_min_lookahead_m.decrease": "Closer to the original command; 0 turns it off.",
+  "param.steering.laneless_lookahead_keep_accel.label": "Look-ahead keep threshold",
+  "param.steering.laneless_lookahead_keep_accel.description": "Once the lateral acceleration of the desired curvature over the last 0.5 s passes this value, the command moves back toward the original, fully at twice the value. Used only while the low-speed minimum look-ahead is on.",
+  "param.steering.laneless_lookahead_keep_accel.increase": "Softens larger commands too: less wobble, but the re-centring after exits and slow turns may get duller.",
+  "param.steering.laneless_lookahead_keep_accel.decrease": "Keeps smaller commands as they are: exits and turns stay as before, but less of the wobble goes."
 }

@@ -441,6 +441,8 @@
   "unused.steering_off": "자동 조향이 꺼져 있어 지금은 쓰이지 않습니다.",
   "unused.nn_feedforward": "학습한 토크 모델을 켜 두어 지금은 쓰이지 않습니다. 조향을 시작하거나 스위치를 바꾼 뒤 모델로 넘어가는 1초 안쪽, 3 m/s 아래, 깜빡이·차선 변경·회전 중(학습에서 뺀 상황), 모델이 값을 내지 못할 때만 씁니다.",
   "unused.laneless": "Laneless 모드라 지금은 쓰이지 않습니다. 차선으로 경로를 만드는 Lane 모드에서만 씁니다.",
+  "unused.lane_mode": "Lane 모드라 지금은 쓰이지 않습니다. Laneless 모드에서만 씁니다.",
+  "unused.lookahead_off": "저속 최소 앞보기가 꺼져 있어(0) 지금은 쓰이지 않습니다.",
   "unused.nn_not_loaded": "controlsd가 고른 학습 토크 모델을 읽지 못해 지금은 켜도 선형 피드포워드를 씁니다. 아래 학습 토크 모델에서 모델과 거부 이유를 확인하세요.",
   "param.steering.enabled.label": "자동 조향",
   "param.steering.enabled.description": "조향 컨트롤러 전체를 켜거나 끕니다. 비전 크루즈도 조향이 동작 중일 때만 버튼을 누르므로 함께 멈춥니다.",
@@ -627,5 +629,13 @@
   "param.steering.model_path_read_lead_s.label": "모델 경로 읽기 앞섬",
   "param.steering.model_path_read_lead_s.description": "모델 경로(Laneless 모드, Lane 모드에서 모델 경로를 따를 때)를 경로 지연 + plan 나이보다 이만큼 더 앞에서 읽습니다. openpilot 0.9는 0.2초를 더했고, 0이면 예전 edgepilot과 같습니다. 차선 MPC 경로에는 쓰지 않습니다. 실차 지연 0.5초 시뮬레이션에서 0.2초 앞섬은 학생 모델의 몇 초 주기 좌우 흔들림을 30~50 % 줄였고, 계속 미는 힘에 버티는 정도는 그대로였습니다.",
   "param.steering.model_path_read_lead_s.increase": "모델이 계획한 대로 더 일찍 돕니다: 느린 흔들림이 줄지만 곡선에 더 일찍 들어갈 수 있습니다.",
-  "param.steering.model_path_read_lead_s.decrease": "예전처럼 경로 지연 가까이에서 읽습니다. 느린 흔들림이 돌아올 수 있습니다."
+  "param.steering.model_path_read_lead_s.decrease": "예전처럼 경로 지연 가까이에서 읽습니다. 느린 흔들림이 돌아올 수 있습니다.",
+  "param.steering.laneless_min_lookahead_m.label": "저속 최소 앞보기",
+  "param.steering.laneless_min_lookahead_m.description": "Laneless 모드 저속에서 목표 곡률을 이 거리를 가는 시간보다 가까이에서 읽지 않습니다. 직진에서 방향을 조금씩 고치는 작은 명령(핸들 떨림)만 누그러뜨리고, 최근 0.5초 명령이 크면(출구 뒤 차선 중앙 복귀, 회전) 원래 명령으로 둡니다. 0이면 끕니다. 4 m면 약 20 km/h, 6 m면 약 30 km/h 아래에서만 달라집니다. 시뮬레이션에서 저속 직진 조향 흔들림이 7~8 % 줄었고 출구 복귀와 저속 회전은 그대로였습니다.",
+  "param.steering.laneless_min_lookahead_m.increase": "더 먼 곳을 보고 작은 명령을 더 누그러뜨립니다. 너무 길면 출구 뒤 중앙 복귀가 늦어질 수 있습니다.",
+  "param.steering.laneless_min_lookahead_m.decrease": "원래 명령에 가까워집니다. 0이면 끕니다.",
+  "param.steering.laneless_lookahead_keep_accel.label": "앞보기 유지 문턱",
+  "param.steering.laneless_lookahead_keep_accel.description": "최근 0.5초 목표 곡률의 횡가속이 이 값을 넘으면 원래 명령으로 옮기기 시작해 두 배에서 다 옮깁니다. 저속 최소 앞보기가 켜져 있을 때만 쓰입니다.",
+  "param.steering.laneless_lookahead_keep_accel.increase": "더 큰 명령까지 누그러뜨립니다. 떨림은 더 줄지만 출구 뒤 중앙 복귀와 저속 회전이 무뎌질 수 있습니다.",
+  "param.steering.laneless_lookahead_keep_accel.decrease": "더 작은 명령부터 원래대로 둡니다. 출구와 회전은 그대로지만 떨림이 덜 줄어듭니다."
 }

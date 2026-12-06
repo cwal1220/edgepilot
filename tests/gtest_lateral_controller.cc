@@ -1024,6 +1024,90 @@ TEST(LateralController, ModelPathReadLeadOnlyForModelPath) {
     EXPECT_NEAR(lead, lag_adjusted_curvature(target, 60.0f / 3.6f, 0.0f, delay + 0.2f), 2e-4f);
 }
 
+// Laneless 모드 계획: 모델 plan 방향각 psi(t)를 격자 전체로 담고 지금 곡률은 0이다(직진에서 방향을 고치는 plan).
+LateralTarget laneless_heading_target(float heading_rad, float time_constant_s) {
+    LateralTarget target = replay_target();
+    target.uses_model_path = true;
+    target.has_model_psis = true;
+    for (int i = 0; i < kLateralModelPsiN; ++i)
+        target.model_psis[i] = heading_rad * (1.0f - std::exp(-model_t_idx(i) / time_constant_s));
+    for (int i = 0; i < kLateralControlN; ++i) {
+        target.psis[i] = target.model_psis[i];
+        target.curvatures[i] = 0.0f;
+    }
+    return target;
+}
+
+// 같은 계획으로 kph에서 3초 조향한 목표 곡률(틱마다)과 마지막 틱의 속도
+struct LookaheadRun {
+    std::vector<float> desired;
+    float speed_mps = 0.0f;
+    bool lat_active = false;
+};
+LookaheadRun run_lookahead(const LateralTarget &target, float kph, float lookahead_m, float keep_accel = 0.05f) {
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    config.steering_params.laneless_min_lookahead_m = lookahead_m;
+    config.steering_params.laneless_lookahead_keep_accel = keep_accel;
+    LateralController controller(config);
+    LookaheadRun run;
+    double now = 1.0;
+    for (int frame = 0; frame < 300; ++frame, now += 0.01) {
+        VehicleCanState vehicle = ready_vehicle(now);
+        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = kph;
+        vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = kph;
+        const LateralControlOutput out = controller.update(replay_path(), target, vehicle, now, frame);
+        run.desired.push_back(out.desired_curvature);
+        run.speed_mps = out.control_speed_kph / 3.6f;
+        run.lat_active = out.lat_active;
+    }
+    return run;
+}
+
+// 저속 최소 앞보기(laneless_min_lookahead_m)는 꺼져 있거나(0), Lane 모드 계획이거나, 그 거리를 가는 시간이
+// 읽는 지연보다 짧은 속도에서는 목표 곡률을 비트 단위로 바꾸지 않는다.
+TEST(LateralController, LanelessLookaheadLeavesOtherCommandsAlone) {
+    const LateralTarget laneless = laneless_heading_target(0.002f, 1.0f);
+    LateralTarget lane = laneless;
+    lane.has_model_psis = false;
+    lane.uses_model_path = false;
+    EXPECT_EQ(run_lookahead(laneless, 60.0f, 6.0f).desired, run_lookahead(laneless, 60.0f, 0.0f).desired)
+        << "60 km/h: 6 m는 0.36 s라 읽는 지연(0.62 s)보다 짧다";
+    EXPECT_EQ(run_lookahead(lane, 10.0f, 6.0f).desired, run_lookahead(lane, 10.0f, 0.0f).desired) << "Lane 모드";
+    const LookaheadRun slow = run_lookahead(laneless, 10.0f, 6.0f);
+    ASSERT_TRUE(slow.lat_active);
+    EXPECT_NE(slow.desired, run_lookahead(laneless, 10.0f, 0.0f).desired) << "10 km/h Laneless에서는 바뀐다";
+}
+
+// 10 km/h 직진에서 방향을 조금 고치는 작은 명령(횡가속 약 0.01 m/s²)은 6 m 앞에서 읽은 곡률이 되어 작아지고,
+// 회전처럼 큰 명령(0.5초 평균 횡가속이 keep_accel의 두 배 위)은 원래 명령 그대로다. 그 사이는 횡가속 비율로 섞는다.
+TEST(LateralController, LanelessLookaheadSoftensOnlySmallLowSpeedCommands) {
+    const float delay = LateralController(LateralControllerConfig{}).plan_delay_s() + 0.2f;  // 경로 지연 + 앞섬
+    // 작은 명령: 6 m 앞 곡률을 그대로 쓴다
+    const LateralTarget small = laneless_heading_target(0.002f, 1.0f);
+    const LookaheadRun plain = run_lookahead(small, 10.0f, 0.0f), soft = run_lookahead(small, 10.0f, 6.0f);
+    const float v = soft.speed_mps;
+    ASSERT_TRUE(soft.lat_active);
+    ASSERT_LT(std::fabs(plain.desired.back()) * v * v, 0.02f) << "작은 명령";
+    EXPECT_NEAR(soft.desired.back(), min_lookahead_curvature(small, v, 0.0f, delay, 6.0f), 1e-7f);
+    EXPECT_LT(std::fabs(soft.desired.back()), 0.7f * std::fabs(plain.desired.back())) << "작아진다";
+    EXPECT_GT(soft.desired.back() * plain.desired.back(), 0.0f) << "방향은 같다";
+    // 큰 명령(횡가속 약 0.12 m/s²): 처음 조향하는 틱부터 원래 명령
+    const LateralTarget turn = laneless_heading_target(0.03f, 1.0f);
+    const LookaheadRun turn_plain = run_lookahead(turn, 10.0f, 0.0f);
+    ASSERT_GT(std::fabs(turn_plain.desired.back()) * v * v, 0.1f);
+    ASSERT_GT(std::fabs(min_lookahead_curvature(turn, v, 0.0f, delay, 6.0f) - turn_plain.desired.back()), 1e-3f)
+        << "앞보기 곡률은 다르다";
+    EXPECT_EQ(run_lookahead(turn, 10.0f, 6.0f).desired, turn_plain.desired) << "회전은 그대로";
+    // 사이: keep_accel을 평균 횡가속의 2/3로 두면 반씩 섞는다
+    const LateralTarget mid = laneless_heading_target(0.01f, 1.0f);
+    const float mid_plain = run_lookahead(mid, 10.0f, 0.0f).desired.back();
+    const float keep_accel = std::fabs(mid_plain) * v * v / 1.5f;
+    const float mid_look = min_lookahead_curvature(mid, v, 0.0f, delay, 6.0f);
+    EXPECT_NEAR(run_lookahead(mid, 10.0f, 6.0f, keep_accel).desired.back(), mid_plain + 0.5f * (mid_look - mid_plain),
+                1e-6f);
+}
+
 // MPC가 무효인 계획은 조향을 막는다(LateralPlanInvalid). 다음 계획으로 조향을 다시 시작할 때 그 계획에서 섞어 오지
 // 않는다: 무효 계획의 곡률만 다른 두 컨트롤러의 출력이 같다. 한쪽 무효 계획은 반대쪽으로 굽어, 섞으면 곡률 변화율
 // 한계 안에서도 다시 시작하는 방향이 갈린다.

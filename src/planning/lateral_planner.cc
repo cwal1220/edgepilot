@@ -516,6 +516,8 @@ struct LateralPlanner::Impl {
     // 위치가 아니라 꾸준한 곡률 편향이 되므로 쓰지 않는다.
     LateralTarget upstream_target(const ModelState &model, float v_ego, float measured_curvature) {
         LateralTarget target = plan_yaw_target(model, v_ego);
+        // 저속의 최소 앞보기(laneless_min_lookahead_m)는 Laneless 모드 계획에만 쓴다
+        target.has_model_psis = true;
         // 차선 모드로 돌아가면 낡은 MPC 해가 아니라 지금 곡률에서 출발한다.
         laneless_buffer = false;
         low_probability_frames = 0;
@@ -543,6 +545,10 @@ struct LateralPlanner::Impl {
             target.psis[i] = static_cast<float>(interp(ti, t.data(), yaw.data(), t.size()));
             target.curvatures[i] = static_cast<float>(interp(ti, t.data(), yaw_rate.data(), t.size()) / speed);
         }
+        // 격자 전체의 방향각(앞 kLateralControlN개는 psis와 같은 계산). Laneless 모드만 쓴다(upstream_target).
+        for (int i = 0; i < kLateralModelPsiN; ++i)
+            target.model_psis[i] =
+                static_cast<float>(interp(model_t_idx_double(i), t.data(), yaw.data(), t.size()));
         // MPC를 쓰지 않는다
         finish_target(model, true, true, 0.0, interp(model_t_idx_double(1), t.data(), y.data(), t.size()), &target);
         return target;
