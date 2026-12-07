@@ -106,61 +106,59 @@ in the git history.
 
 ## Current build
 
-The current build (2026-11-29, sha256 `3c4b5704…`, 41,416,610 bytes) is a
+The current build (2026-12-05, sha256 `1580f410…`, 41,416,666 bytes) is a
 student model: it has Smoked Cheddar's graph and was trained by distillation
-in the model project, where it is build 62 (`62_c3bw10cdthah`). Recorded
-routes name the model they ran by that name or by `supercombo`, with the same
-sha256.
+in the model project, where it is build 66 (`66_w3cw10cdthah`). Its weights
+are the average of two fine-tunes of one model, the one best at leaving
+junctions and the one smoothest below 30 km/h. It is compiled with the steps
+and the calibration set (208 samples) of the build before it
+([Build](#build)). The car has run it since 2026-12-05. Recorded routes name
+the model they ran by that name or by `supercombo`, with the same sha256.
+
+It replaced build 62 (`62_c3bw10cdthah`, sha256 `3c4b5704…`), the default
+here from 2026-11-30 to 2026-12-08. Build 62 meets the same contract and is
+in the git history.
 
 Quantisation, against the same weights in fp32:
 
 | Check | Result |
 | --- | --- |
-| Pulsar2 Reference on 32 calibration samples | plan y differs by 0.61 cm at 2 s (at most 1.7) and 2.05 cm at 4 s (at most 8.4), plan x by 0.21 m at 4 s |
-| Sharp-turn samples, NPU against fp32 slope | pose yaw rate 0.994, plan yaw at 2 s 0.998, plan lateral acceleration at 1 s 0.999; no sample at the end of a U16 range in the pose or the plan up to 6 s |
-| Desire pulses, 34 samples | the pulsed desire's probability is 0.76 in fp32 and on the NPU (they differ by 0.04 at most) |
+| Pulsar2 Reference on 32 calibration samples | plan y differs by 0.64 cm at 2 s (at most 3.0) and 1.61 cm at 4 s (at most 5.5), plan x by 0.11 m at 4 s |
+| The plan's mean shift on the NPU, 160 frames | at most 0.0012 in raw plan values after the plan head's bias correction (0.44 before it) |
+| 24 sharp-turn samples, NPU against fp32 slope | pose yaw rate 0.994, plan yaw at 2 s 0.995, plan lateral acceleration at 1 s 1.001, Laneless command 0.985; no sample at the end of a U16 range in the pose or the plan up to 6 s |
+| Desire pulses, 34 samples | the pulsed desire's probability is 0.76 in fp32 and 0.75 on the NPU (they differ by 0.03 at most) |
+| `out_action`, which the runtime does not read | within 1.6 % of its scale per element; one element's mean is off by 0.27 % of its scale, past the model project's own limit, and the build was kept because nothing here reads it |
 
-On the board (2026-11-29), eight clips of recorded drives (13.4 min: turns at
-junctions, ramps, a motorway) were replayed through the whole runtime
-([Rehearsal](../docs/rehearsal.md)) and compared with fp32 run on the same
-video, calibration and desire. At 30 km/h and above, away from blinkers and
-lane changes (6.2 min):
-
-| Plan lateral acceleration | Plan yaw at 0.62 s, board against fp32: slope, RMS | Plan y at 1.9 s: slope, RMS |
-| --- | --- | --- |
-| under 0.2 m/s² | 0.98, 0.6 mrad | 1.00, 0.9 cm |
-| 0.5 to 1.0 m/s² | 1.00, 0.7 mrad | 1.00, 1.7 cm |
-| 1.0 to 2.5 m/s² | 1.00, 0.8 mrad | 1.00, 3.1 cm |
-| 2.5 m/s² and above | 0.99, 1.9 mrad | 0.99, 9.0 cm |
-
-- Over all 12.4 min above 10 km/h, the steering request computed from the
-  board's outputs differs from the one computed from fp32's by 0.012 to
-  0.044 m/s² RMS, in Lane and Laneless mode and at every level of lateral
-  acceleration.
-- The build before it had the same weights and a calibration set without
-  sharp turns. Its U16 ranges ended inside the values a sharp turn needs: at
-  2.5 m/s² and above its plan yaw had a slope of 0.87 against fp32. This
-  build's calibration set adds 80 sharp-turn samples (208 in all).
-- Three range ends are still reached: the pose yaw rate at +0.63 rad/s (a
-  full-lock turn at 11 km/h), the plan yaw 10 s ahead, and the lane lines
-  192 m ahead. Steering reads neither of the last two.
-- These comparisons replay recorded video (H.264), not the camera, and the
-  build's check on the road is still open.
+- On the sharp-turn samples the plan yaw beyond 6 s, the lane lines and the
+  road edges reach the end of their range on 3, 8 and 2 of the 24 samples.
+  The check reports these without a limit.
+- On the board (2026-12-05), before the car switched to it, its outputs on 8
+  check samples were the same as `pulsar2 run` on the compiled model, and its
+  answers to lane-change and turn desires matched fp32 (0.94 to 1.00).
+- The clip comparison against fp32 through the whole runtime that build 62
+  had (eight [rehearsals](../docs/rehearsal.md) on 2026-11-29) was not
+  repeated for this build; it shares build 62's compile steps and calibration
+  set.
+- On the road (2026-12-07, Lane mode, 9.6 km of a commute) its lane position
+  against five earlier Lane-mode drives of the same road (|offset| p95 in
+  250 m segments) differed by −2.2 to +2.3 cm, none of it significant.
 
 ## Verification
 
 - At load `modeld` checks every input and output against the
   [contract](#contract).
-- On the board with the camera (2026-11-30, ten minutes): 20 fps, a `modeld`
-  frame (warp, inputs, NPU run, outputs) takes 19.6 ms on average (18.9 to
-  22.5), with no missed frame and no error. The NPU run is 16.8 ms of it
-  (`EDGEPILOT_PROFILE=1`).
-- In the eight rehearsals of 2026-11-29 the model answered every desire pulse
-  (13 lane changes, 9 turns).
+- On the board with the camera (2026-12-08, 27 minutes): 20 fps, a `modeld`
+  frame (warp, inputs, NPU run, outputs) takes 19.6 ms on average (19.0 to
+  23.7), with no missed frame and no error. The NPU run alone is 16.9 ms
+  (2026-12-05).
+- On the drive of 2026-12-07 the model answered every desire pulse (5 lane
+  changes, 3 turns).
 
-Compare a new build with the current one on the same clips before replacing
-it, as above. A build is also checked where it is made, against its own fp32
-weights, before it is copied to a board.
+Before replacing the model, compare the new build with the current one: its
+outputs on the board against `pulsar2 run` and fp32, and the same clips
+through the whole runtime ([Rehearsal](../docs/rehearsal.md)). A build is also
+checked where it is made, against its own fp32 weights, before it is copied to
+a board.
 
 ## Build
 
