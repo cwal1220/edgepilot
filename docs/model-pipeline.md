@@ -32,7 +32,7 @@ On the board one frame takes:
 | Stage | Time on the board |
 | --- | --- |
 | warp step, both views (wall time, GDC calls and the YUV6 unpack) | ~3 ms |
-| NPU inference (one core, NPU1) | ~16.8 ms |
+| NPU inference (one core, NPU1) | ~16.9 ms |
 | whole `modeld` frame | ~19.6 ms |
 
 `EDGEPILOT_PROFILE=1` prints the average wall time of the warp, input, NPU and

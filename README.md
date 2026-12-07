@@ -14,15 +14,13 @@
 
 <p align="center">
   <strong>openpilot perception and lateral control, native on a Sipeed MaixCAM2 (AX630C)</strong><br>
-  KIA K7 YG HEV · supercombo on the AX630C NPU · Panda USB/CAN · 640x480 driving HUD<br>
-  <sub>Both clips are recorded drives steering in lane mode, with the HUD redrawn from the logged model,
-  control and learner states by the runtime's own renderer, as <code>overlayd</code> shows it on the
-  board's screen. The board load card holds typical values; the recording does not log them.</sub>
+  <sub>Recorded drives in lane mode. The HUD is redrawn from the logged states by the board's own renderer;
+  the load card shows typical values.</sub>
 </p>
 
 | Board | Vehicle | Model | Control | Runtime |
 | --- | --- | --- | --- | --- |
-| Sipeed MaixCAM2 (AX630C, 1 GB) | KIA K7 YG HEV | openpilot master supercombo graph (Pulsar2 axmodel) | lateral (LKAS torque) | C++17 split processes |
+| Sipeed MaixCAM2 (AX630C, 1 GB) | KIA K7 YG HEV | Smoked Cheddar supercombo, Pulsar2 | lateral (LKAS torque) | C++17, one process per job |
 
 edgepilot runs openpilot's driving model and lateral control on small embedded
 boards. This `main` branch targets the MaixCAM2; the [`k230`](../../tree/k230)
@@ -33,37 +31,50 @@ branch keeps the earlier Kendryte K230 port.
 > in shadow mode first, and validate every change in a controlled environment
 > before road use.
 
+## On the road
+
+More recorded drives, drawn the same way:
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/images/drive-lane-change.webp" width="100%" alt="Daytime lane change to the left at about 65 km/h: the HUD asks the driver to steer left to start, then shows changing lanes while the blue path moves over one lane"><br><sub><b>Lane change</b>: blinker, then a nudge on the wheel, at 65 km/h</sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/images/drive-green-light.webp" width="100%" alt="Stopped behind a car at a red light with AUTO HOLD: the green-light alert appears when the light changes, and the car pulls away with steering active again"><br><sub><b>Green light</b>: departure alert after an AUTO HOLD stop</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/images/drive-tunnel.webp" width="100%" alt="Lane mode through an 80 m curve into a tunnel at 40 to 54 km/h, the green path following the lane from daylight into the tunnel lights"><br><sub><b>Tunnel</b>: an 80 m curve into a tunnel, 40-54 km/h</sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/images/drive-rain.webp" width="100%" alt="Heavy rain on the windscreen at about 100 km/h behind a lead car, the green lane-mode path holding the lane through the spray"><br><sub><b>Rain</b>: heavy rain behind a lead car, about 100 km/h</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="docs/images/drive-night-turn.webp" width="100%" alt="Right turn at a night intersection with the blinker on: the blue path bends around the corner and the car follows it"><br><sub><b>Night turn</b>: the blinker turns the plan into a right turn (32 m radius)</sub></td>
+    <td width="50%" align="center" valign="top"><img src="docs/images/drive-mountain-curve.webp" width="100%" alt="Mountain road with tight curves at 53 to 64 km/h: the HUD shows take control when the turn needs more torque than allowed"><br><sub><b>Mountain curve</b>: 55 m curves at 53-64 km/h, with the take-control alert</sub></td>
+  </tr>
+</table>
+
 ## Highlights
 
-- **supercombo on the AX630C NPU.** A model in the graph of openpilot master's
-  `driving_supercombo` (Smoked Cheddar), compiled with Pulsar2 6.0 (U16
-  activations, uint8 image inputs), runs on one NPU core (the other core runs
-  the AI-ISP denoiser); a whole `modeld` frame is about 19.6 ms, inside the
-  20 Hz budget. The history queues the released ONNX keeps in-graph (images,
-  desire, features) run on the CPU in `src/model/model_temporal.h`.
-- **Hardware all the way to the model.** The camera frame goes into a CMM
-  (physically contiguous) frame ring by IVPS copy; the GDC warps it straight
-  from there into both model views, and IVPS scales it onto the LCD. No process
-  touches camera pixels on the CPU.
-- **openpilot's lateral stack in C++.** Lane planner, lateral MPC, torque
-  controller, and online camera calibration, with no openpilot checkout, Python
-  native extension, or Qt on the board. The in-tree MPC solver replaces acados.
-  Ports of paramsd and torqued estimate the steer ratio and torque response
-  while driving, and the controller uses them.
+- **supercombo on the NPU.** openpilot's Smoked Cheddar driving model, compiled
+  with Pulsar2, runs on one AX630C NPU core in 19.6 ms a frame, inside the
+  20 Hz budget ([Model pipeline](docs/model-pipeline.md)).
+- **Hardware all the way to the model.** The GDC warps each camera frame
+  straight from a CMM frame ring into the model views, and IVPS scales it onto
+  the LCD. No process copies a whole frame on the CPU.
+- **openpilot's lateral stack in C++.** Lane planner, lateral MPC (an in-tree
+  solver instead of acados), torque controller, calibration, and the paramsd,
+  torqued and lagd learners, with no openpilot checkout on the board. A small
+  network trained on the car's own drives adds the torque feed-forward
+  ([Lateral NN](docs/lateral-nn.md)).
 - **K7 YG HEV integration.** `LKAS11` and `MDPS12` at 100 Hz, `CLU11` at 50 Hz,
-  the 60 kph MDPS speed helper, and a torque ramp that cuts the request before
-  the MDPS fault angle.
-- **Vision cruise.** The vision lead nudges the stock fixed-speed cruise setpoint
-  with `SET-`/`RES+` pulses. There is no longitudinal actuation.
-- **Driving HUD.** Plan, lanes, road edges, and lead over the camera preview on
-  the 640x480 LCD, drawn at 20 Hz on a hardware overlay layer, with status
-  panels and stop-and-go departure alerts (on screen and on the board speaker).
-- **Replay and tune.** Host tools replay a recorded drive open- or closed-loop,
-  and a web parameter editor pushes changes the controller picks up within
-  100 ms.
-- **Tested off the board.** The control and perception libraries build on
-  macOS or Linux, with a googletest suite (320 tests) that needs neither the
-  board nor its SDK.
+  the 60 kph MDPS speed helper, and short request cuts above 85° of wheel angle
+  that keep the MDPS from faulting.
+- **Vision cruise.** `SET-`/`RES+` pulses nudge the stock cruise setpoint to
+  follow the vision lead; there is no longitudinal actuation.
+- **Driving HUD.** Plan, lanes, lead and alerts over the camera preview on the
+  640x480 LCD, at 20 Hz on a hardware overlay layer, with alert sounds on the
+  board speaker.
+- **Replay and tune.** Replay a recorded drive open- or closed-loop on the host,
+  and change parameters live from a web editor.
+- **Tested off the board.** 421 googletest cases run on macOS or Linux without
+  the board or its SDK.
 
 ## How it works
 
@@ -89,35 +100,40 @@ flowchart TB
     controlsd <-- "CAN, sendcan" --> pandad["pandad"]
     pandad <-- USB --> panda(["Panda"])
     panda <-- CAN --> car(["K7 HEV"])
+    controlsd -- "turn signal" --> obdd["obdd<br>Bluetooth"]
+    obdd -- ELM327 --> car
     classDef pixel fill:#e7f5f4,stroke:#1f9e9a,color:#1f2328
     classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
     classDef external fill:#fff3e8,stroke:#f0883e,color:#1f2328
     class cam,camerad,ring,overlayd pixel
     class modeld,controlsd,locationd compute
-    class recordd,imud,pandad,imu proc
+    class recordd,imud,pandad,imu,obdd proc
     class panda,car external
     linkStyle 0,1,2,3,4 stroke:#1f9e9a,stroke-width:2px
-    linkStyle 11,12 stroke:#f0883e,stroke-width:2px
+    linkStyle 11,12,14 stroke:#f0883e,stroke-width:2px
 ```
 
 Teal lines carry camera pixels through hardware buffers, black lines carry
-states through `/dev/shm`, and orange lines are the USB and CAN links.
+states through `/dev/shm`, and orange lines leave the board (USB, CAN, and
+Bluetooth to an ELM327 in the OBD port).
 
-Each process does one job and talks to the others through `/dev/shm`, keeping
-openpilot's process boundaries without Cap'n Proto/cereal. Camera pixels never
-pass through the CPU: the frame ring lives in physically contiguous memory, the
-GDC warps it straight into both model views, and IVPS scales it onto the LCD and
-copies it for the recorder. `manager.py` starts and supervises the processes,
-the web console (`web_console/`) serves the tuning UI, and `recordd` logs every state next to
-the H.264 video. See [Runtime](docs/runtime.md) for each process.
-`scripts/install_autostart.sh` installs a systemd unit that starts the runtime at
-boot in place of the stock launcher.
+Each process does one job, as in openpilot, but without Cap'n Proto/cereal. The
+CPU reads only small pieces of a frame, such as the model views and the box
+around the lead that [lead flow](docs/lead-flow.md) tracks. Not drawn above:
+
+- `manager.py` starts and supervises the processes, and
+  `scripts/install_autostart.sh` runs it at boot in place of the stock launcher.
+- The web console (`scripts/web_console/`) serves the tuning UI.
+- `gpsd` adds the phone's GPS fixes to the log ([GPS](docs/gps.md)).
+
+See [Runtime](docs/runtime.md) for each process.
 
 ### One frame, end to end
 
-Measured on the board. Frames arrive every 50 ms (20 Hz); `controlsd` runs
-every 10 ms and uses the newest model output:
+Measured on the board by day (night capture takes about 43 ms). A frame
+arrives every 50 ms, and `controlsd` uses the newest model output on its next
+10 ms tick:
 
 ```mermaid
 ---
@@ -134,13 +150,11 @@ gantt
     tickInterval 10millisecond
     todayMarker off
     section One frame
-    capture + ISP into the frame ring, 43.1 ms :0, 43ms
-    GDC warp, 1 ms :43, 1ms
-    NPU (supercombo), 16.8 ms :44, 17ms
-    inputs + parse + publish, 3 ms :61, 3ms
-    model output, about 64 ms :milestone, 64, 0ms
-    wait for the next controlsd tick, up to 10 ms :64, 10ms
-    steering command, within 74 ms :milestone, 74, 0ms
+    capture + ISP into the frame ring, about 24 ms :0, 24ms
+    modeld frame (GDC warp, inputs, NPU 16.9 ms, outputs), 19.6 ms :24, 20ms
+    model output, about 44 ms :milestone, 44, 0ms
+    wait for the next controlsd tick, up to 10 ms :44, 10ms
+    steering command, within 54 ms :milestone, 54, 0ms
 ```
 
 ### Lateral control
@@ -158,9 +172,9 @@ flowchart TB
     model --> laneless["laneless mode<br>curvature from the plan"]
     lane --> desired["desired curvature<br>jerk-limited, lag-compensated"]
     laneless --> desired
-    desired --> torque["torque controller<br>openpilot torque model"]
+    desired --> torque["torque controller<br>openpilot torque model,<br>learned feed-forward"]
     learners["learners<br>paramsd, torqued, lagd"] -.-> torque
-    torque --> limits["Hyundai limits<br>rate, override, fault angle"]
+    torque --> limits["Hyundai limits<br>rate, override, 85° cuts"]
     limits -- "LKAS11, MDPS12, CLU11" --> safety["Panda safety<br>hyundaiCommunity"]
     safety --> mdps(["MDPS"])
     classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
@@ -173,10 +187,9 @@ flowchart TB
     class mdps external
 ```
 
-On a recorded minute of engaged lane keeping at 41-66 km/h (2026-10-05), the
-car's measured curvature (orange, from the steering angle and yaw rate) follows
-what the controller asks for (blue) with a correlation of 0.98; the driver
-steered for 1.5% of the time:
+One engaged minute at 41-66 km/h (2026-10-05): the car's measured curvature
+(orange) follows the requested curvature (blue) with a correlation of 0.98, and
+the driver steered 1.5% of the time:
 
 ```mermaid
 ---
@@ -196,10 +209,9 @@ xychart-beta
 
 ### What it costs the board
 
-CPU per process with the full pipeline at 20 Hz on the board, over 60 s
-windows (2026-10-07): 41% of one core together, about a fifth of the two-core
-AX630C. `overlayd` draws the HUD, `camerad` is mostly the ISP's 3A thread, and
-the NPU runs the model for `modeld`:
+CPU per process with the full pipeline at 20 Hz (60 s windows, 2026-10-07):
+41% of one core in all, about a fifth of the two-core AX630C. `camerad` is
+mostly the ISP's 3A thread, and the NPU runs the model for `modeld`:
 
 ```mermaid
 ---
@@ -219,9 +231,8 @@ xychart-beta
 
 ## The HUD
 
-`overlayd` draws the HUD at 20 Hz on the display's hardware overlay layer, above
-the camera preview. These states are rendered off-line with
-[`hud_snapshot`](diagnostics/README.md), the same renderer the board runs:
+These states are rendered off-line by [`hud_snapshot`](diagnostics/README.md)
+with the renderer `overlayd` runs on the board:
 
 <table>
   <tr>
@@ -231,13 +242,13 @@ the camera preview. These states are rendered off-line with
   </tr>
   <tr>
     <td width="33%" align="center" valign="top"><img src="docs/images/hud/saturated.jpg" width="240" alt="Take control"><br><sub><b>Take control</b>: the turn needs more torque than allowed</sub></td>
-    <td width="33%" align="center" valign="top"><img src="docs/images/hud/paused.jpg" width="240" alt="Steering paused"><br><sub><b>Steering paused</b>: the driver turned the wheel past 85° off the plan; steering resumes below 15° or once the plan matches the wheel</sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/images/hud/paused.jpg" width="240" alt="Steering paused"><br><sub><b>Steering paused</b>: the driver turned the wheel past 85° off the plan; resumes on the plan or below 15°</sub></td>
     <td width="33%" align="center" valign="top"><img src="docs/images/hud/fault.jpg" width="240" alt="Steering fault"><br><sub><b>Steering fault</b>: the MDPS reports a fault</sub></td>
   </tr>
 </table>
 
-Alerts also play on the board speaker. Tapping the status pill opens a network
-card, and tapping the left column toggles a diagnostic card.
+On the screen, tap the status pill for the network card (a long press turns
+recording on or off) and the left column for a diagnostic card.
 
 ## Safety model
 
@@ -250,7 +261,7 @@ config:
     wrappingWidth: 400
 ---
 flowchart TB
-    gates["1 · controlsd gates<br>model, MPC, CAN, gear,<br>seatbelt, driver SET"] --> limits["2 · controller limits<br>curvature, jerk, torque rate,<br>fault-angle ramp"]
+    gates["1 · controlsd gates<br>model, MPC, CAN, gear,<br>seatbelt, driver SET"] --> limits["2 · controller limits<br>curvature, jerk, torque rate,<br>85° request cuts"]
     limits --> tx["3 · EDGEPILOT_PANDA_TX<br>final transmit switch,<br>0 = shadow mode"]
     tx --> panda["4 · Panda safety<br>hyundaiCommunity,<br>never bypassed"]
     panda --> mdps(["MDPS"])
@@ -264,10 +275,12 @@ flowchart TB
    vehicle state, the right gear, a fastened seatbelt, and an explicit driver
    SET press. A failing gate shows its reason on the HUD.
 2. **Controller limits** cap the curvature at openpilot's `0.2 1/m` with a jerk
-   limit, rate-limit the torque, and ramp it to zero before the MDPS fault angle.
+   limit, rate-limit the torque, and above 85° of wheel angle cut the steer
+   request for 120 ms every 0.89 s, before the MDPS's fault timer runs out.
 3. **`EDGEPILOT_PANDA_TX`** is the final transmit switch; the controller never
    transmits on its own. On the MaixCAM2 the manager starts `pandad` only
-   with `EDGEPILOT_ENABLE_PANDA=1`.
+   with `EDGEPILOT_ENABLE_PANDA=1`. `obdd`'s turn-signal requests take the OBD
+   port instead and carry no steering.
 4. **Panda safety firmware** (`hyundaiCommunity`) enforces the Hyundai torque,
    rate, and driver-override limits and is never bypassed.
 
@@ -306,6 +319,9 @@ flowchart TB
   AX runtime in `/opt/lib`, `libmaixcam_lib` 1.2.5)
 - a comma Panda on the USB-C port (the manager switches it to host mode)
 - a KIA K7 YG HEV
+- optional: a Bluetooth ELM327 in the OBD port for the turn signal
+  ([The ELM327 link](docs/board-setup.md#the-elm327-link)), and an iPhone with
+  the edgepilot GPS app for position logging ([GPS](docs/gps.md))
 
 The MaixCAM2 has a single USB-C port, so a Panda setup needs power from another
 source.
@@ -350,32 +366,27 @@ source.
 ## Development
 
 ```sh
-./scripts/run_host_tests.sh    # build and run every host unit test through ctest
+./scripts/run_host_tests.sh    # build and run every host test through ctest
 ```
 
-- [Host tests](tests/README.md): what each test covers and how to add one
-- [Diagnostic tools](diagnostics/README.md): replay, dataset, and HUD tools
-- [Rehearsal](docs/rehearsal.md): replay a recorded drive through the whole runtime
-  on the board (hardware H.264 decode into the frame ring, CAN on the same timeline)
-- [Closed-loop replay](docs/closed-loop-replay.md): rank control changes against
-  a recorded drive before driving them
-- [Scripts](scripts/README.md): build, deploy, and the board-side Python
-- [Style guide](docs/style-guide.md): how code, comments, documents and diagrams
-  are written
+[Host tests](tests/README.md) says what each test covers and how to add one. To
+try a control change before driving it, replay a drive
+[closed-loop](docs/closed-loop-replay.md) on the host, or
+[rehearse](docs/rehearsal.md) it through the whole runtime on the board.
 
 ## Repository layout
 
 ```text
 src/            runtime code, one folder per subsystem (docs/source-layout.md)
-platform/       MaixCAM2 camera (VI), display (VO), CMM, and GDC wrappers
+platform/       MaixCAM2 camera (VI), display (VO), CMM, GDC, IVE flow, touch, VDEC, VENC wrappers
 params/         runtime parameters, hot-reloaded by the processes
-models/         the axmodel and its manifest
+models/         the axmodel, its manifest, and the lateral NN models
 firmware/       the Panda firmware (firmware/panda)
-tests/          host unit tests and the Python layout checks
+tests/          host unit tests and the Python checks
 diagnostics/    replay, dataset, and HUD tools
 scripts/        SDK fetch, deploy, host tests, board-side Python
-tools/          camera calibration, build container, route readers
-docs/           documentation (index in docs/README.md); docs/images holds the drive and HUD pictures
+tools/          build container, route readers, model, HUD, rehearsal, and doc tools
+docs/           documentation (index in docs/README.md) and the README pictures
 ```
 
 ## Documentation
@@ -386,7 +397,8 @@ document that covers it and gives a reading order.
 - **Get started:** [Board setup](docs/board-setup.md) · [Build and deploy](docs/build-and-deploy.md) ·
   [Boot time](docs/boot-time.md) · [Rehearsal](docs/rehearsal.md)
 - **How it works:** [Runtime](docs/runtime.md) · [Model pipeline](docs/model-pipeline.md) ·
-  [HUD](docs/hud.md) · [Recording](docs/recording.md) · [Source layout](docs/source-layout.md)
+  [HUD](docs/hud.md) · [Recording](docs/recording.md) · [GPS](docs/gps.md) ·
+  [Source layout](docs/source-layout.md)
 - **Operate and tune:** [Runtime options](docs/runtime-options.md) · [Parameters](params/README.md) ·
   [Diagnostics](docs/diagnostics.md) · [Verification](docs/verification.md)
 - **Design notes:** [K7 Panda port](docs/k7-panda-port.md) · [Departure alerts](docs/departure-alerts.md) ·
