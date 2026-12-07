@@ -9,11 +9,11 @@ import struct
 from pathlib import Path
 from typing import Any, Dict
 
-from .files import env_path, read_json_or_none, write_text_atomic
+from .files import env_path, write_text_atomic
 from .refusal import Refusal
-from .shm_channel import IpcReader, freshness, topic_path
+from .shm_channel import IpcReader, read_json_status, topic_path
 from .state_layout import (CONTROL_STATE_MAX_AGE_S, CONTROL_STATE_SIZE, CONTROL_STATE_TOPIC, GEAR_PARK, control_engaged,
-                           control_value)
+                           control_value, engaged_now)
 
 PANDA_STATUS_PATH = "/dev/shm/edgepilot_panda_status.json"
 PANDA_FLASH_REQUEST_PATH = "/dev/shm/edgepilot_panda_flash"
@@ -29,10 +29,11 @@ PANDA_VERSION_PATTERNS = tuple(re.compile(rb"(?<![0-9A-Za-z])[A-Z]{3,8}-[0-9A-Za
                                for suffix in (rb"DEBUG", rb"RELEASE"))
 PARKED_MAX_SPEED_KPH = 1.0
 # pandad·panda_flasher와 flash_blocker의 이유 코드, pandad가 알리는 플래싱 단계. 페이지가 panda.reason.<코드>,
-# panda.step.<단계> 문구로 보인다.
+# panda.step.<단계> 문구로 보인다. CONSOLE_REASONS는 웹 콘솔만 내는 이유(pandad가 없다, 이미 쓰는 중)다.
 REASONS = ("control_stale", "vehicle_stale", "engaged", "not_park", "moving", "image_invalid", "image_changed",
            "no_panda", "hw_unsupported", "busy", "usb_error", "bootstub_timeout", "flasher_missing", "erase_failed",
            "write_failed", "verify_failed", "app_timeout", "version_mismatch")
+CONSOLE_REASONS = ("pandad_missing", "flashing")
 STEPS = ("bootstub", "erase", "write", "verify", "reboot", "check")
 # 설치된 이미지의 문제(panda_image_info의 error). 페이지가 panda.image.<코드> 문구로 보인다.
 IMAGE_ERRORS = ("missing", "too_small", "too_large", "unaligned", "unsigned", "no_tail", "no_version")
@@ -74,9 +75,9 @@ def flash_blocker(control: IpcReader, bootstub: bool = False) -> str:
     """panda_firmware.cc의 panda_flash_allowed와 같은 조건. 막는 이유 코드, 없으면 빈 문자열. 판다가 bootstub에
     머물러 있으면 차 상태는 보지 않고(CAN이 없어 알 수 없다, 상류 pandad도 같다), 살아 있는 제어 상태가 결합
     중이라고 할 때만 막는다."""
-    latest = control.read_fresh(CONTROL_STATE_MAX_AGE_S)
     if bootstub:
-        return "engaged" if latest is not None and control_engaged(latest[2]) else ""
+        return "engaged" if engaged_now(control) else ""
+    latest = control.read_fresh(CONTROL_STATE_MAX_AGE_S)
     if latest is None:
         return "control_stale"
     payload = latest[2]
@@ -101,45 +102,48 @@ class PandaUpdate:
         self.control = IpcReader(control_path, CONTROL_STATE_SIZE)
 
     def status(self) -> Dict[str, Any]:
-        """pandad 상태 파일(stamp_ns가 CLOCK_BOOTTIME)의 신선도와, 신선할 때만 그 내용."""
-        document = read_json_or_none(self.status_path)
-        stamp = document.get("stamp_ns") if document else None
-        fresh = freshness(stamp if isinstance(stamp, int) else None, PANDA_STATUS_MAX_AGE_S)
-        link = document if not fresh["stale"] else {}
+        """pandad 상태 파일의 신선도와 그 내용(신선할 때만), 설치된 이미지, 지금 플래싱하지 못하는 이유(blocker,
+        panda.reason.<코드>, 없으면 빈 문자열). 페이지는 blocker로 버튼을 막고 그 이유를 쓴다."""
+        fresh, link = read_json_status(self.status_path, PANDA_STATUS_MAX_AGE_S)
+        link = link or {}
         flash = link.get("flash") or {}
+        mode = link.get("mode", "none")
+        hw_supported = link.get("hw_type", 0) in PANDA_FLASHABLE_HW
         image = panda_image_info(self.image_path)
-        blocker = flash_blocker(self.control, bootstub=link.get("mode") == "bootstub")
+        request_pending = self.request_path.exists()
+        if fresh["stale"]:
+            blocker = "pandad_missing"
+        elif request_pending or flash.get("state") == "flashing":
+            blocker = "flashing"
+        elif not image["valid"]:
+            blocker = "image_invalid"
+        elif mode == "none":
+            blocker = "no_panda"
+        elif mode == "app" and not hw_supported:
+            blocker = "hw_unsupported"
+        else:
+            blocker = flash_blocker(self.control, bootstub=mode == "bootstub")
         version = link.get("firmware_version", "")
         return {
             **fresh,
-            "mode": link.get("mode", "none"),
+            "mode": mode,
             "hw_type": link.get("hw_type", 0),
             "hw_name": link.get("hw_name", ""),
-            "hw_supported": link.get("hw_type", 0) in PANDA_FLASHABLE_HW,
+            "hw_supported": hw_supported,
             "firmware_version": version,
             "flash": flash,
             "image": image,
             "blocker": blocker,
-            "request_pending": self.request_path.exists(),
+            "request_pending": request_pending,
             "up_to_date": bool(image["version"]) and image["version"] == version,
         }
 
     def request_flash(self, version: str) -> Dict[str, Any]:
+        """version: 페이지가 본 이미지의 버전. 그사이 설치된 이미지가 바뀌었으면 받지 않는다."""
         status = self.status()
-        image = status["image"]
-        if status["stale"]:
-            raise Refusal("error.pandad_missing")
-        if status["request_pending"] or status["flash"].get("state") == "flashing":
-            raise Refusal("error.panda_flashing")
-        if not image["valid"]:
-            raise Refusal(f"panda.image.{image['error']}", max_bytes=image["max_bytes"])
-        if version != image["version"]:
-            raise Refusal("panda.reason.image_changed")
-        if status["mode"] == "none":
-            raise Refusal("panda.reason.no_panda")
-        if status["mode"] == "app" and status["hw_type"] not in PANDA_FLASHABLE_HW:
-            raise Refusal("panda.reason.hw_unsupported")
         if status["blocker"]:
             raise Refusal(f"panda.reason.{status['blocker']}")
+        if version != status["image"]["version"]:
+            raise Refusal("panda.reason.image_changed")
         write_text_atomic(self.request_path, version + "\n")
         return self.status()

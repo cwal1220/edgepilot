@@ -150,6 +150,16 @@ export function infoTable(head, rows) {
       cell("td", value, index === 1 ? "value" : index === 3 ? "note" : ""))))));
 }
 
+// parent의 자식을 nodes(순서대로)로 맞춘다. 남는 노드는 그 자리에 둔다(빠진 것을 먼저 떼고 새것만 끼운다): 한 번
+// 만들어 두는 노드(모델·기록 목록, 긴 안내)를 떼었다 다시 붙이면 그 안의 글자 선택과 키보드 초점이 폴링마다 풀린다.
+export function placeChildren(parent, nodes) {
+  const kept = new Set(nodes);
+  for (const child of [...parent.childNodes]) if (!kept.has(child)) child.remove();
+  nodes.forEach((node, index) => {
+    if (parent.childNodes[index] !== node) parent.insertBefore(node, parent.childNodes[index] || null);
+  });
+}
+
 // 상태 카드: 제목·배지·(머리의 컨트롤)·본문·버튼 줄. 머리와 버튼은 한 번 만들고 본문과 배지만 바꾼다
 // (누르는 중인 스위치를 매초 갈아엎지 않게). 버튼은 첫 상태가 오기 전과 읽지 못한 동안(fail) 막아 둔다: 버튼을 다시
 // 여는 것은 그 카드가 상태를 보고 한다.
@@ -164,7 +174,7 @@ export function liveCard(title, {control = null, actions = []} = {}) {
     actions.length ? el("div.action-row", {}, actions) : null);
   const update = (badgeList, children) => {
     badgeRow.replaceChildren(...badges(badgeList));
-    body.replaceChildren(...children.flat().filter(Boolean));
+    placeChildren(body, children.flat().filter(Boolean));
   };
   return {
     element,
@@ -189,25 +199,48 @@ export function pollJson(url, intervalMs, onData, onError) {
   }, intervalMs);
 }
 
-// 서버 상태 하나를 intervalMs마다 읽어 그리는 상태 카드(Panda 펌웨어, 학습 토크 모델). render(data)가 {badges,
-// children}을 돌려준다. 읽지 못하면 어느 카드나 같은 모양(liveCard.fail)이다. show(data)는 요청의 응답을 곧바로 그릴
-// 때, refresh()는 다른 항목이 바뀌어 마지막 상태를 다시 그릴 때 쓴다(읽지 못한 뒤에는 옛 상태로 덮지 않는다).
-export function pollingCard(title, {url, intervalMs, render, actions = []}) {
-  const card = liveCard(title, {actions});
+// 서버 상태 하나를 그리고 그 카드의 요청을 돌리는 상태 카드(liveCard 위). render(data, busy)가 {badges, children}을
+// 돌려주고 버튼·컨트롤을 막을지도 정한다: busy면 이 카드의 요청이 도는 중이라 다 막는다(폴링이 그사이에 버튼을 다시
+// 열어 두 번 보내지 않게). show(data)는 새 상태(폴링, 요청의 응답), refresh()는 다른 항목이 바뀌어 마지막 상태를 다시
+// 그릴 때 쓴다(읽지 못한 뒤에는 옛 상태로 덮지 않는다). 읽지 못하면(fail) 어느 카드나 같은 모양이다. run(runAction의
+// 옵션, busy 빼고)은 요청 하나: 도는 동안 busy로 다시 그리고, 성공하면 응답(새 상태)을 그린 뒤 돌려준다.
+export function stateCard(title, {render, control = null, actions = []}) {
+  const card = liveCard(title, {control, actions});
   let latest = null;
+  let busy = false;
   const show = data => {
     latest = data;
-    const {badges: badgeList, children} = render(data);
+    const {badges: badgeList, children} = render(data, busy);
     card.update(badgeList, children);
   };
-  const polling = pollJson(url, intervalMs, show, error => {
-    latest = null;
-    card.fail(error);
-  });
-  return {element: card.element, show, refresh: () => latest && show(latest), start: polling.start, stop: polling.stop};
+  const refresh = () => latest && show(latest);
+  return {
+    element: card.element,
+    show,
+    refresh,
+    fail(error) {
+      latest = null;
+      card.fail(error);
+    },
+    async run(options) {
+      const result = await runAction({...options, busy: on => {
+        busy = on;
+        refresh();
+      }});
+      if (result) show(result);
+      return result;
+    },
+  };
 }
 
-// 이름마다 한 줄인 목록(학습 토크 모델, 주행 기록)을 names에 맞춘다. rows는 이름 -> make(이름)이 만든 줄({element,
+// 서버 상태 하나를 intervalMs마다 읽어 그리는 상태 카드(Panda 펌웨어, 모델 고르기, 차선 변경, 주행 기록).
+export function pollingCard(title, {url, intervalMs, ...options}) {
+  const card = stateCard(title, options);
+  const polling = pollJson(url, intervalMs, card.show, card.fail);
+  return {...card, start: polling.start, stop: polling.stop};
+}
+
+// 이름마다 한 줄인 목록(모델 고르기, 주행 기록)을 names에 맞춘다. rows는 이름 -> make(이름)이 만든 줄({element,
 // ...})이다. 이름 목록이 바뀔 때만 줄을 다시 만든다: 폴링마다 갈아 끼우면 누르는 사이에 바뀐 줄이 탭이나 체크를 놓치고
 // 키보드 초점도 사라진다.
 export function syncRows(list, rows, names, make) {
@@ -217,10 +250,10 @@ export function syncRows(list, rows, names, make) {
   list.replaceChildren(...[...rows.values()].map(row => row.element));
 }
 
-// 버튼 하나의 요청. confirm(확인 창 줄 목록, 첫 줄이 질문)이 있으면 먼저 묻는다. 도는 동안 busy(true), 끝나면
-// busy(false)를 부르고, 성공하면 done(응답)의 문구를, 실패하면 failed(이유)의 문구를 토스트로 알린다. 응답을
-// 돌려주고, 취소하거나 실패하면 null이다.
-export async function runAction({confirm = null, busy = () => {}, call, done = null, failed}) {
+// 버튼 하나의 요청(상태 카드는 stateCard.run으로 부른다). confirm(확인 창 줄 목록, 첫 줄이 질문)이 있으면 먼저
+// 묻는다. 도는 동안 busy(true), 끝나면 busy(false)를 부르고, 성공하면 done(응답)의 문구를, 실패하면 failed(이유)의
+// 문구를 토스트로 알린다. 응답을 돌려주고, 취소하거나 실패하면 null이다.
+export async function runAction({confirm = null, busy, call, done = null, failed}) {
   if (confirm && !confirmAction(confirm)) return null;
   busy(true);
   try {

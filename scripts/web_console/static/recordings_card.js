@@ -2,7 +2,7 @@
 // 고른 것을 지운다. 10초마다 읽는다(서버가 route를 훑어 크기를 낸다). 녹화 중이거나 SD로 옮기는 중인 route는 고를 수
 // 없고, 서버도 받지 않는다.
 import {codeText, locale, t} from "./i18n.js";
-import {actionButton, api, badges, DASH, el, helpText, note, pollingCard, runAction, section, syncRows} from "./ui.js";
+import {actionButton, api, badges, DASH, el, helpText, note, pollingCard, section, syncRows} from "./ui.js";
 
 const INTERVAL_MS = 10000;
 const CONFIRM_LISTED = 8;  // 확인 창에 이름을 늘어놓는 수
@@ -54,26 +54,26 @@ export function createRecordingsCard() {
   const rows = new Map();
   const selected = new Set();
   let latest = null;
-  let busy = false;
 
-  const routesByName = () => new Map((latest ? latest.routes : []).map(route => [route.name, route]));
-  const deletable = () => (latest ? latest.routes.filter(route => !route.busy) : []);
+  const routesByName = () => new Map(latest.routes.map(route => [route.name, route]));
+  const deletable = () => latest.routes.filter(route => !route.busy);
 
-  const refreshSelection = () => {
+  // 고른 것과 버튼·체크 상자(busy면 지우는 중이라 다 막는다). 체크를 바꾸면 카드를 다시 그려 여기로 온다.
+  const showSelection = busy => {
     const routes = routesByName();
     for (const name of [...selected]) if (!routes.has(name) || routes.get(name).busy) selected.delete(name);
     const bytes = [...selected].reduce((sum, name) => sum + routes.get(name).bytes, 0);
     button.setContent(t("recordings.delete"),
                       selected.size ? t("recordings.delete_note", {count: selected.size, size: size(bytes)})
                         : t("recordings.delete_none"));
-    button.disabled = busy || !latest || selected.size === 0;
+    button.disabled = busy || selected.size === 0;
     const candidates = deletable();
     selectAll.checked = candidates.length > 0 && candidates.every(route => selected.has(route.name));
     selectAll.indeterminate = selected.size > 0 && !selectAll.checked;
     selectAll.disabled = busy || candidates.length === 0;
     for (const [name, row] of rows) {
       row.box.checked = selected.has(name);
-      row.box.disabled = busy || routes.get(name)?.busy;
+      row.box.disabled = busy || routes.get(name).busy;
     }
   };
 
@@ -83,7 +83,7 @@ export function createRecordingsCard() {
     box.addEventListener("change", () => {
       if (box.checked) selected.add(name);
       else selected.delete(name);
-      refreshSelection();
+      card.refresh();
     });
     const row = {box, length: el("span.recording-length"), size: el("span.recording-size"), tags: el("span.badge-row")};
     row.element = el("label.recording",
@@ -94,7 +94,7 @@ export function createRecordingsCard() {
     return row;
   };
 
-  const render = s => {
+  const render = (s, busy) => {
     latest = s;
     syncRows(list, rows, s.routes.map(route => route.name), makeRow);
     for (const route of s.routes) {
@@ -107,7 +107,7 @@ export function createRecordingsCard() {
       ]));
       row.element.classList.toggle("busy", route.busy);
     }
-    refreshSelection();
+    showSelection(busy);
     const disk = s.disk;
     return {
       badges: [recorderBadge(s.recording), freeBadge(disk)],
@@ -128,34 +128,26 @@ export function createRecordingsCard() {
       if (selectAll.checked) selected.add(route.name);
       else selected.delete(route.name);
     }
-    refreshSelection();
+    card.refresh();
   });
 
-  const remove = async () => {
+  const remove = () => {
     const routes = routesByName();
-    const names = [...selected].filter(name => routes.has(name)).sort().reverse();
-    if (!names.length) return;
+    const names = [...selected].sort().reverse();  // 고른 것은 늘 지금 목록에 있다(showSelection이 맞춘다)
     const bytes = names.reduce((sum, name) => sum + routes.get(name).bytes, 0);
     const listed = names.slice(0, CONFIRM_LISTED).map(name => {
       const {date, time} = started(name);
       return `${date} ${time} · ${size(routes.get(name).bytes)}`;
     });
-    const result = await runAction({
+    // 지운 route는 응답(새 상태)의 목록에 없어 고르기에서 빠진다
+    card.run({
       confirm: [t("recordings.confirm", {count: names.length, size: size(bytes)}), ...listed,
                 names.length > CONFIRM_LISTED ? t("recordings.confirm_more", {count: names.length - CONFIRM_LISTED}) : null,
                 "", t("recordings.confirm_note")],
-      busy: on => {
-        busy = on;
-        refreshSelection();
-      },
       call: () => api.post("/api/recordings/delete", {names}),
       done: r => t("recordings.deleted", {count: r.deleted.length, size: size(r.freed_bytes)}),
       failed: error => t("recordings.delete_failed", {error}),
     });
-    if (result) {
-      selected.clear();
-      card.show(result);
-    }
   };
 
   button.setContent(t("recordings.delete"), t("recordings.delete_none"));  // 첫 상태가 오기 전(막혀 있다)

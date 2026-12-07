@@ -8,7 +8,10 @@ import mmap
 import os
 import struct
 import time
-from typing import Any, Dict
+from pathlib import Path
+from typing import Any, Dict, Tuple
+
+from .files import read_json_or_none
 
 IPC_MAGIC = 0x4B323349
 IPC_VERSION = 1
@@ -36,6 +39,14 @@ def freshness(stamp_ns: int | None, max_age_s: float) -> Dict[str, Any]:
         return {"available": False, "stale": True, "age_s": None}
     age = age_s(stamp_ns)
     return {"available": True, "stale": age > max_age_s, "age_s": round(age, 3)}
+
+
+def read_json_status(path: Path, max_age_s: float) -> Tuple[Dict[str, Any], Dict[str, Any] | None]:
+    """다른 프로세스가 stamp_ns(CLOCK_BOOTTIME)를 달아 주기적으로 쓰는 JSON 상태 파일(pandad, obdd)의 신선도와,
+    신선할 때만 그 내용(아니면 None)."""
+    document = read_json_or_none(path)
+    fresh = freshness(document.get("stamp_ns") if document else None, max_age_s)
+    return fresh, None if fresh["stale"] else document
 
 
 class IpcReader:

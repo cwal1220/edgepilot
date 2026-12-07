@@ -1,7 +1,8 @@
 // 기기 설정 탭의 Panda 펌웨어 카드. pandad가 쓰는 상태를 1초마다 읽고, 주차 중일 때만 설치된 이미지로 플래싱을
-// 요청한다(쓰는 것은 pandad이고, 그쪽도 같은 조건을 다시 본다). 서버는 사유·단계·이미지 문제를 코드로 낸다.
+// 요청한다(쓰는 것은 pandad이고, 그쪽도 같은 조건을 다시 본다). 서버는 막는 이유(blocker)·단계·이미지 문제를 코드로
+// 낸다.
 import {codeText, locale, t} from "./i18n.js";
-import {actionButton, api, DASH, el, helpText, note, pollingCard, runAction, section} from "./ui.js";
+import {actionButton, api, DASH, el, helpText, note, pollingCard, section} from "./ui.js";
 
 const imageError = image => codeText("panda.image", image.error, {max_bytes: image.max_bytes});
 const bytes = size => t("panda.bytes", {size: size.toLocaleString(locale)});
@@ -35,12 +36,7 @@ function describe(p, conditions) {
       : flash.state === "done" ? note(t("panda.last_flash", {version: flash.version})) : null,
     conditions,
   ];
-  const reason = p.stale ? t("panda.reason_no_pandad")
-    : flashing ? t("panda.reason_flashing")
-    : !p.image.valid ? (p.image.present ? t("panda.reason_image_unusable") : t("panda.reason_no_image"))
-    : p.mode === "none" ? codeText("panda.reason", "no_panda")
-    : p.mode === "app" && !p.hw_supported ? codeText("panda.reason", "hw_unsupported")
-    : p.blocker ? codeText("panda.reason", p.blocker) : "";
+  const reason = p.blocker ? codeText("panda.reason", p.blocker) : "";  // 서버가 정한 막는 이유
   const title = p.mode === "bootstub" ? t("panda.rewrite") : p.up_to_date ? t("panda.rewrite_same") : t("panda.flash");
   return {badgeList, children, reason, title};
 }
@@ -52,31 +48,26 @@ export function createPandaCard() {
   const conditions = helpText(t("panda.conditions"), "card-note");
   const card = pollingCard(t("panda.card"), {
     url: "/api/panda", intervalMs: 1000, actions: [button],
-    render: p => {
+    render: (p, busy) => {
       latest = p;  // 누를 때 볼 상태(읽지 못하면 버튼이 막힌다: liveCard.fail)
       const {badgeList, children, reason, title} = describe(p, conditions);
       button.setContent(title, reason || t("panda.image_to_write", {version: p.image.version}));
-      button.disabled = Boolean(reason);
+      button.disabled = busy || Boolean(reason);
       return {badges: badgeList, children};
     },
   });
 
-  const flash = async () => {
+  const flash = () => {
     const p = latest;
-    if (!p || !p.image.valid) return;
-    const result = await runAction({
+    card.run({
       confirm: [t("panda.confirm"),
                 t("panda.confirm_now", {current: p.mode === "app" ? p.firmware_version : p.mode}),
                 t("panda.confirm_image", {version: p.image.version, size: bytes(p.image.size)}), "",
                 t("panda.confirm_effect"), t("panda.confirm_parked")],
-      busy: on => {
-        button.disabled = on;
-      },
       call: () => api.post("/api/panda/flash", {version: p.image.version}),
       done: () => t("panda.requested"),
       failed: error => t("panda.request_failed", {error}),
     });
-    if (result) card.show(result);
   };
   return {element: section(t("panda.section"), [card.element]), start: card.start, stop: card.stop};
 }

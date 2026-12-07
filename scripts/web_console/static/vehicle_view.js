@@ -4,12 +4,12 @@
 // 온다. 1초마다 /api/learners를 읽는다.
 import {codeText, locale, t} from "./i18n.js";
 import {
-  clampToMeta, defaultOf, metaFor, onParamsChanged, params, sectionName, updateRuntime, valueOf,
+  clampToMeta, defaultOf, metaFor, onParamsChanged, params, reloadValues, sectionName, updateRuntime, valueOf,
 } from "./param_state.js";
 import {conditionNoteList, effectsDetails, formatValue, paramEditor} from "./param_editor.js";
 import {
-  actionButton, api, badges, confirmAction, DASH, deg, el, fitRange, helpText, infoTable, liveCard, ms, note, num, poller,
-  runAction, section, segmented, setBadge, sgn, sparkline, staleBadge,
+  actionButton, api, badges, confirmAction, DASH, deg, el, fitRange, helpText, infoTable, ms, note, num, poller, section,
+  segmented, setBadge, sgn, sparkline, staleBadge, stateCard,
 } from "./ui.js";
 
 const GRAVITY = 9.81;  // 편경사 롤 환산. learner_monitor.py와 같은 값과 식이다(check_web_console.py가 대조)
@@ -217,7 +217,6 @@ function quantityCard(key, switchKey, learner) {
 
   // 학습값을 수동값으로: 무엇이 어떻게 바뀌는지와 그 쓰임(학습을 버리는 항목이면 그 주의)을 묻고 저장한다
   const adoptLearned = () => {
-    if (!live) return;
     const current = valueOf("steering", key), target = adoptTarget();
     const auto = steering()[switchKey] === true;
     if (!confirmAction([t("vehicle.adopt_confirm", {label: meta.label}),
@@ -327,6 +326,8 @@ function learnerGroup(id, spec, keys) {
     cards.forEach(card => card.update(live));
   };
   const source = paramEditor("steering", spec.switch, {onSaved: () => update(live)});
+  // 다른 곳에서 바뀐 스위치(다른 기기, 다시 읽은 파일)도 따라 그린다
+  onParamsChanged(() => source.refresh());
   return {
     element: section([sectionName(id), el("span", {text: spec.learner})],
                      [statusRow, el("div.card-grid", {}, cards.map(card => card.element)), summary],
@@ -351,68 +352,38 @@ const sourceText = source => (source === "flow" ? t("calibration.flow") : t("cal
 // 막고 modeld도 해제를 기다린다). 표는 워프에 쓴 값, 광류 추정, 모델 포즈 보정기 자신의 추정과 둘의 차이(모델 pose의
 // 치우침)다. 초기화는 두 보정을 다 지운다.
 function calibrationCard() {
-  let latest = null;
-  let saving = false;
   const button = actionButton({icon: "↺", danger: true, onclick: () => reset()});
   button.setContent(t("calibration.reset"));  // 첫 상태가 오기 전(막혀 있다)
   const source = segmented(t("calibration.source"), [{value: true, label: t("calibration.use_flow")},
                                                       {value: false, label: t("calibration.use_pose")}], useFlow => choose(useFlow));
-  const card = liveCard(t("calibration.card"), {control: source.element, actions: [button]});
   const how = helpText(t("calibration.how"), "card-note");  // 한 번 만들어 펼친 상태가 1초마다 접히지 않게
+  let latest = null;
 
-  const choose = async useFlow => {
-    if (!latest || !latest.available || saving) return;
-    const result = await runAction({
-      busy: on => {
-        saving = on;
-        if (latest) update(latest);
-      },
-      call: () => api.post("/api/calibration/source", {use_flow: useFlow}),
-      done: () => t("calibration.source_changed", {source: useFlow ? t("calibration.use_flow") : t("calibration.use_pose")}),
-      failed: error => t("calibration.source_failed", {error}),
-    });
-    if (result) update(result);
-  };
-
-  const reset = async () => {
-    const c = latest;
-    const result = await runAction({
-      confirm: [t("calibration.confirm"),
-                c && c.available
-                  ? t("calibration.confirm_now", {pitch: sgn(c.rpy_deg[1], 2), yaw: sgn(c.rpy_deg[2], 2), source: sourceText(c.source)})
-                  : t("calibration.confirm_no_state"),
-                "", t("calibration.confirm_effect"), t("calibration.confirm_after")],
-      busy: on => {
-        button.disabled = on;
-      },
-      call: () => api.post("/api/calibration/reset"),
-      done: () => t("calibration.reset_requested"),
-      failed: error => t("calibration.reset_failed", {error}),
-    });
-    if (result) update(result);
-  };
-
-  const update = c => {
+  // 상태 c(/api/learners의 calibration, 늘 있다). busy면 출처 바꾸기나 초기화가 도는 중이라 둘 다 막는다.
+  const render = (c, busy) => {
     latest = c;
-    const blocked = Boolean(c && c.engaged);
-    source.show(c && c.available ? Boolean(c.use_flow) : null);
-    source.setDisabled(saving || blocked || !(c && c.available));
+    const blocked = c.engaged;
+    source.show(c.available ? c.use_flow : null);
+    source.setDisabled(busy || blocked || !c.available);
     source.element.title = blocked ? t("calibration.blocked_source") : "";
-    if (!c || !c.available) {
-      card.update([[t("vehicle.no_state"), "bad"]], [note(t("calibration.no_state"))]);
-    } else {
-      const [r, p, y] = c.rpy_deg;
-      const flow = c.flow, pose = c.pose, w = flow.window;
-      const hasFlow = flow.estimate_blocks > 0;
-      const estimate = flow.status === "estimate";
-      const dp = pose.rpy_deg[1] - flow.pitch_deg, dy = pose.rpy_deg[2] - flow.yaw_deg;
-      card.update([statusBadge(c.status),
-                   c.source === "flow" ? [t("calibration.flow_applied"), "accent"] : [t("calibration.pose_applied"), "muted"],
-                   c.switch_pending ? [t("calibration.switch_pending"), "warn"] : null,
-                   c.ramping ? [t("calibration.ramping"), "accent"] : null,
-                   flow.status === "collecting" ? [t("calibration.flow_collecting", {blocks: flow.estimate_blocks}), "warn"]
-                     : estimate ? [t("calibration.flow_blocks", {blocks: flow.estimate_blocks}), "muted"] : null,
-                   staleBadge(c)], [
+    button.setContent(c.reset_pending ? t("calibration.reset_pending") : t("calibration.reset"),
+                      blocked ? t("calibration.blocked_reset") : t("calibration.reset_note"));
+    button.disabled = busy || blocked || !c.available;
+    if (!c.available) return {badges: [[t("vehicle.no_state"), "bad"]], children: [note(t("calibration.no_state"))]};
+    const [r, p, y] = c.rpy_deg;
+    const flow = c.flow, pose = c.pose, w = flow.window;
+    const hasFlow = flow.estimate_blocks > 0;
+    const estimate = flow.status === "estimate";
+    const dp = pose.rpy_deg[1] - flow.pitch_deg, dy = pose.rpy_deg[2] - flow.yaw_deg;
+    return {
+      badges: [statusBadge(c.status),
+               c.source === "flow" ? [t("calibration.flow_applied"), "accent"] : [t("calibration.pose_applied"), "muted"],
+               c.switch_pending ? [t("calibration.switch_pending"), "warn"] : null,
+               c.ramping ? [t("calibration.ramping"), "accent"] : null,
+               flow.status === "collecting" ? [t("calibration.flow_collecting", {blocks: flow.estimate_blocks}), "warn"]
+                 : estimate ? [t("calibration.flow_blocks", {blocks: flow.estimate_blocks}), "muted"] : null,
+               staleBadge(c)],
+      children: [
         infoTable(["", "pitch (°)", "yaw (°)", ""], [
           [t("calibration.row_warp"), sgn(p, 2), sgn(y, 2), t("calibration.row_warp_note", {roll: sgn(r, 2), source: sourceText(c.source)})],
           [t("calibration.row_flow"), hasFlow ? sgn(flow.pitch_deg, 2) : DASH, hasFlow ? sgn(flow.yaw_deg, 2) : DASH,
@@ -430,19 +401,35 @@ function calibrationCard() {
                                            rotation: num(w.rotation_deg, 3), parallax: num(w.parallax_px, 1),
                                            changes: flow.mount_changes})) : null,
         how,
-      ]);
-    }
-    button.setContent(c && c.reset_pending ? t("calibration.reset_pending") : t("calibration.reset"),
-                      blocked ? t("calibration.blocked_reset") : t("calibration.reset_note"));
-    button.disabled = blocked || !(c && c.available);
+      ],
+    };
   };
-  // 읽지 못하면 옛 상태를 버린다: 출처 버튼도 막고, 고르는 동안의 다시 그리기가 옛 상태로 덮지 않게
+  const card = stateCard(t("calibration.card"), {render, control: source.element, actions: [button]});
+
+  const choose = useFlow => card.run({
+    call: () => api.post("/api/calibration/source", {use_flow: useFlow}),
+    done: () => t("calibration.source_changed", {source: useFlow ? t("calibration.use_flow") : t("calibration.use_pose")}),
+    failed: error => t("calibration.source_failed", {error}),
+  });
+
+  const reset = () => {
+    const c = latest;
+    card.run({
+      confirm: [t("calibration.confirm"),
+                t("calibration.confirm_now", {pitch: sgn(c.rpy_deg[1], 2), yaw: sgn(c.rpy_deg[2], 2), source: sourceText(c.source)}),
+                "", t("calibration.confirm_effect"), t("calibration.confirm_after")],
+      call: () => api.post("/api/calibration/reset"),
+      done: () => t("calibration.reset_requested"),
+      failed: error => t("calibration.reset_failed", {error}),
+    });
+  };
+
+  // 읽지 못하면 옛 상태를 버린다: 출처 버튼도 막는다(초기화 버튼은 stateCard가 막는다)
   const fail = error => {
-    latest = null;
     source.setDisabled(true);
     card.fail(error);
   };
-  return {element: card.element, update, fail};
+  return {element: card.element, update: card.show, fail};
 }
 
 // ------------------------------------------------------------ 추이
@@ -567,6 +554,8 @@ export function createVehicleView() {
       trendLoaded = false;
       groups.forEach(group => group.refresh());
       polling.start();
+      // 파라미터 탭처럼 파일 값을 다시 읽는다(다른 기기에서 바꾼 수동값·자동 학습 스위치). 바뀐 카드는 다시 그린다.
+      reloadValues().catch(() => {});
     },
     stop: polling.stop,
   };

@@ -21,14 +21,15 @@ import * as THREE from "three";
 import {OrbitControls} from "./three/OrbitControls.js";
 import {CSS2DRenderer, CSS2DObject} from "./three/CSS2DRenderer.js";
 import {carModel, fit, wheel} from "./bev_car.js";
-import {BevStream, DEPARTURE_ALERT, GAS_PRESS_HORIZON, HISTORY_S, LANE_SURE, LEAD_HISTORY_S} from "./bev_data.js";
+import {departureCard, kph, leadCard, ttcLabel} from "./bev_cards.js";
+import {BevStream, LANE_SURE, LEAD_HISTORY_S} from "./bev_data.js";
 import {EGO_SIZE, makeEgo} from "./bev_ego.js";
 import {arc, arrow, band, corridor, curb, egoLane, headingAt, normalAt} from "./bev_geometry.js";
-import {BLACK, Batch, CORRIDOR, FOOTPRINT, GROUND, Instances, OVERLAY, SHARED, ink, modelMaterial, shader} from "./bev_gl.js";
+import {BLACK, Batch, CORRIDOR, GROUND, Instances, OVERLAY, SHARED, footprints, ink, modelMaterial, shader} from "./bev_gl.js";
 import {clamp} from "./bev_math.js";
 import {t} from "./i18n.js";
 import {recall, remember} from "./storage.js";
-import {DASH, el, fitRange, sparkline} from "./ui.js";
+import {el} from "./ui.js";
 
 // 바닥: 5 m와 20 m 격자선, 앞으로 GRID.ahead, 양옆으로 GRID.side.
 const GRID = {ahead: 160, behind: 8, side: 25, major: 20};
@@ -57,18 +58,7 @@ const BRAKE = {on: -1.0, off: -0.6};
 const BLINK = {period: 0.7, duty: 0.5};
 // 곡률 원호: 차가 2.5 s 동안 가는 거리만큼, 3 m/s부터
 const ARC = {seconds: 2.5, min: 10, max: 70, width: 0.16, tick: 0.7, speed: 3};
-// departure_alert.cc: 0.1 m/s 이하면 정차로 보고 0.5를 넘어야 움직인 것으로 본다. 2 s 가속 페달 확률은
-// 0.3에서 알림을 내고, 10 s 시점의 계획은 ±5 m 안에서 대기(arm)하고 10 m를 넘으면 알림을 낸다
-const DEPART = {stopped: 0.1, moving: 0.5, gas: 0.3, open: 10, arm: 5, planMax: 20};
-// 앞차 카드: 최근 LEAD_HISTORY_S 동안의 앞차 거리와 상대 속도(bev_data.js가 보관한다). 속도 차트는 적어도
-// ±minScale km/h, 거리 차트는 적어도 minSpan m 높이다. 충돌까지 시간은 ttc s 아래에서 보이고, warn 아래는
-// 호박색, alarm 아래는 빨간색이다. 비전 크루즈는 앞차 트랙을 쓰고(controls_tick observe_cruise_lead) 출발
-// 알림은 모델의 앞차를 그대로 쓴다.
-const LEAD_CARD = {minScale: 10, minSpan: 10, ttc: 10, warn: 6, alarm: 3, inset: 2 / 60};  // inset: 차트 위아래 여백
-// 차트별 선: 선 이름(CSS 클래스) -> 앞차 카드 행 필드
-const LEAD_CHARTS = {distance: {model: "x", trend: "level", fused: "fx"}, speed: {model: "v", flow: "flow", trend: "trend", fused: "fv"}};
-// 이 브라우저에만 기억하는 것: 앞차 카드의 접힘, 숨긴 레이어
-const LEAD_FOLD_KEY = "edgepilot.bev.leadCardFolded";
+// 이 브라우저에만 기억하는 숨긴 레이어
 const HIDDEN_LAYERS_KEY = "edgepilot.bev.hiddenLayers";
 const MAX_PIXEL_RATIO = 1.5;
 const THEME = {
@@ -87,6 +77,7 @@ const LAYER_GROUPS = {labels: ["lead_labels", "path_labels"]};
 const VIEWS = ["behind", "top"];   // 시점 버튼, bev.view.<이름> 문구
 
 // 이 탭의 스타일은 console.css의 BEV 부분이다. HUD 색은 createBev가 CSS 변수(--hud-<이름>, --bev-bg)로 넘긴다.
+// 옆 열의 카드(출발 알림, 앞차)는 bev_cards.js다.
 
 class BevView {
   // container: 3D 패널, side: 그 옆(또는 아래)의 카드용 열, 카드가 화면을 가리지 않도록
@@ -107,8 +98,8 @@ class BevView {
     // 화면 위의 도구 막대, 옆 열의 카드
     this.tools(container.appendChild(el("div.bev-tools")));
     this.sideEmpty = side.appendChild(el("div.bev-side-empty", {text: t("bev.side_empty", {seconds: LEAD_HISTORY_S})}));
-    this.leadCard(side);
-    this.departureCard(side);
+    this.leadCard = leadCard(side, () => this.redraw());
+    this.departureCard = departureCard(side);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(THEME.background);
@@ -168,7 +159,6 @@ class BevView {
 
   // -- 프레임마다 써 넣는 메시 ----------------------------------------------------------------------
   makeParts() {
-    const plane = new THREE.PlaneGeometry(1, 1), print = {iSize: 3, iStyle: 4};
     const put = (layer, part) => { this.layers[layer].add(part.object || part.mesh); return part; };
     this.lanes = put("lanes", new Batch("color", 4, OVERLAY, 2));
     this.rawLanes = put("rawLanes", new Batch("color", 4, OVERLAY, 1));
@@ -191,7 +181,7 @@ class BevView {
       lamps: put("lead", new Instances(model.lamps, this.lampMaterial, {colors: false})),
       brake: put("lead", new Instances(model.brake, this.lampMaterial, {colors: false})),
       wheels: put("lead", new Instances(wheel(), this.wheelMaterial, {colors: false})),
-      prints: put("lead", new Instances(plane, shader(...FOOTPRINT), {order: 4, extra: print})),
+      prints: put("lead", footprints()),
       lines: put("lead", new Batch("color", 4, OVERLAY, 5)),
       tag: this.tag("lead_labels", "", true),
       gap: this.tag("lead_labels", "gap"),
@@ -248,13 +238,13 @@ class BevView {
     const [l, w] = EGO, x = -l / 2;
     this.ego = makeEgo(this.renderer);
     this.ego.position.x = x;
-    this.egoGlow = new Instances(new THREE.PlaneGeometry(1, 1), shader(...FOOTPRINT), {order: 4, extra: {iSize: 3, iStyle: 4}});
-    const shadow = new Instances(new THREE.PlaneGeometry(1, 1), shader(...FOOTPRINT), {order: 4, extra: {iSize: 3, iStyle: 4}});
+    this.egoGlow = footprints();
+    const shadow = footprints();
     shadow.begin(1);
-    shadow.add(x, 0, 0.006, 0, l + 1.2, w + 1.2, 1, BLACK, [l * 0.92, w * 0.9, 0.6], [0.5, 0, 0, 0.5]);
+    shadow.add(x, 0, 0.006, 0, ...shadowPrint(l, w));
     shadow.end();
     // 후광은 HUD의 상태 색을 띤다(drawEgo())
-    this.halo = new Instances(new THREE.PlaneGeometry(1, 1), shader(...FOOTPRINT), {order: 4, extra: {iSize: 3, iStyle: 4}});
+    this.halo = footprints();
     group.add(this.ego, shadow.object, this.halo.object, this.egoGlow.object);
     this.drawEgo(null);
     return group;
@@ -333,7 +323,6 @@ class BevView {
   draw(scene) {
     this.last = scene;
     this.plan = planSummary(scene.path, scene.planNow);
-    this.container.classList.toggle("stale", scene.stale);
     this.drawGround(scene.road);
     this.drawLanes(scene.lanes, scene.road);
     this.drawEdges(scene.edges, scene.road);
@@ -342,9 +331,9 @@ class BevView {
     this.drawLead(scene);
     this.drawEgo(scene);
     this.drawHud(scene);
-    this.drawDeparture(scene);
-    this.drawLeadCard(scene);
-    this.sideEmpty.hidden = !(this.card.hidden && this.leadPanel.hidden);
+    this.departureCard.draw(scene);
+    this.leadCard.draw(scene, this.layers.lead.visible);
+    this.sideEmpty.hidden = !(this.departureCard.element.hidden && this.leadCard.element.hidden);
   }
 
   // 바닥 띠를 노면 높이로 휘고, 거리 라벨을 그 위에 놓는다.
@@ -443,23 +432,22 @@ class BevView {
       const c = Math.cos(yaw), s = Math.sin(yaw), x = lead.x + c * l / 2, y = lead.y + s * l / 2;
       // 앞차는 제 가운데의 노면에 서서 그 기울기만큼 앞을 든다(풋프린트도 같이)
       const z = road.at(x), pitch = Math.atan(road.slope(x)), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      // 차 좌표(가운데에서 앞으로 along, 왼쪽으로 left, 위로 up m)의 점: flat은 도로 위(x, y), lifted는 든 차의 것
+      const flat = (along, left) => [x + c * along - s * left, y + s * along + c * left];
+      const lifted = (along, left, up) => [...flat(along * cp - up * sp, left), z + along * sp + up * cp];
       const hex = riskColor(lead), color = ink(hex);
       parts.body.addPitched(x, y, z, yaw, pitch, ...scale, ink(THEME.model).clone().lerp(color, THEME.modelTint));
       parts.lamps.addPitched(x, y, z, yaw, pitch, ...scale, null);
       if (braking) {                            // 그리고 차 뒤 도로 위의 그 빛
-        const bx = lead.x - c * 0.9;
+        const [bx, by] = flat(-l / 2 - 0.9, 0);
         parts.brake.addPitched(x, y, z, yaw, pitch, ...scale, null);
-        parts.prints.addPitched(bx, lead.y - s * 0.9, road.at(bx) + 0.012, yaw, pitch, 3.4, w + 2.4, 1, ink(HUD.red),
-                                [0.4, w * 0.8, 1.1], [0, 0, 0, 0.55]);
+        parts.prints.addPitched(bx, by, road.at(bx) + 0.012, yaw, pitch, ...brakeGlow(w));
       }
       for (const [wx, wy, wz, r, width] of model.wheels) {
-        // 차 좌표(앞 px, 왼쪽 py, 위 pz)를 든 차의 축으로(Instances.addPitched)
-        const px = wx * scale[0], py = wy * scale[1], pz = wz * scale[2], ahead = px * cp - pz * sp;
-        parts.wheels.addPitched(x + c * ahead - s * py, y + s * ahead + c * py, z + px * sp + pz * cp, yaw, pitch,
-                                r * scale[2], width, r * scale[2]);
+        parts.wheels.addPitched(...lifted(wx * scale[0], wy * scale[1], wz * scale[2]), yaw, pitch, r * scale[2], width,
+                                r * scale[2]);
       }
-      parts.prints.addPitched(x, y, z + 0.006, yaw, pitch, l + 1.2, w + 1.2, 1, BLACK, [l * 0.92, w * 0.9, 0.6],
-                              [0.5, 0, 0, 0.5]);
+      parts.prints.addPitched(x, y, z + 0.006, yaw, pitch, ...shadowPrint(l, w));
       parts.prints.addPitched(x, y, z + 0.016, yaw, pitch, l + 1.6, w + 1.6, 1, color, [l + 0.3, w + 0.3, 0.5],
                               [0.12, 0.85, 0, 0.25]);
       if (lead.x > 1) {                         // 양 끝에 눈금이 있는 치수선
@@ -469,15 +457,14 @@ class BevView {
         this.place(parts.gap, lead.x / 2, lead.y / 2, road.at(lead.x / 2) + 0.05, `${lead.gap.toFixed(1)} m`, "", hex);
       }
       if (lead.relative !== null && Math.abs(lead.relative) >= ARROW.slowest) {
-        arrow(parts.lines, x, y, x + c * lead.relative * ARROW.seconds, y + s * lead.relative * ARROW.seconds, color);
+        arrow(parts.lines, x, y, ...flat(lead.relative * ARROW.seconds, 0), color);
       }
       if (lead.tracked && Math.abs(lead.raw.x - lead.x) > 0.05) {     // 모델 자체 거리
-        const ahead = lead.raw.x - lead.x, rx = lead.x + c * ahead, ry = lead.y + s * ahead, half = w / 2 + 0.2;
-        band(parts.lines, [[rx + s * half, ry - c * half], [rx - s * half, ry + c * half]], 0.14, 0.035, ink(HUD.gray), 0.85);
+        const along = lead.raw.x - lead.x - l / 2, half = w / 2 + 0.2;
+        band(parts.lines, [flat(along, -half), flat(along, half)], 0.14, 0.035, ink(HUD.gray), 0.85);
       }
-      if (lead.ttc < LEAD_CARD.ttc) {
-        this.place(parts.ttc, x - s * (w / 2 + 1.2), y + c * (w / 2 + 1.2), z + 0.3, ttcText(lead.ttc), "", TTC_COLOR[ttcTone(lead.ttc)]);
-      }
+      const ttc = ttcLabel(lead.ttc);
+      if (ttc) this.place(parts.ttc, ...flat(0, w / 2 + 1.2), z + 0.3, ttc.text, "", TTC_COLOR[ttc.tone]);
       this.place(parts.tag, x, y, z + h + 0.3, `${Math.round(lead.speed * 3.6)} km/h`, braking ? "BRAKE" : "LEAD", braking ? HUD.red : hex);
     }
     for (const part of [parts.body, parts.lamps, parts.brake, parts.wheels, parts.prints]) part.end();
@@ -507,7 +494,7 @@ class BevView {
         this.egoGlow.add(corner, (i ? -1 : 1) * (w / 2 + 0.1), 0.014, 0, 2.2, 2.2, 1, ink(HUD.amber), [0.3, 0.3, 0.8], [0, 0, 0, 0.75]);
       }
     });
-    if (braking) this.egoGlow.add(-l - 0.6, 0, 0.012, 0, 3.4, w + 2.4, 1, ink(HUD.red), [0.4, w * 0.8, 1.1], [0, 0, 0, 0.55]);
+    if (braking) this.egoGlow.add(-l - 0.6, 0, 0.012, 0, ...brakeGlow(w));
     this.egoGlow.end();
   }
 
@@ -529,140 +516,7 @@ class BevView {
     this.chip("model", scene.stale ? `<b>MODEL</b>${Number.isFinite(scene.modelAge) ? scene.modelAge.toFixed(1) + " s" : t("bev.none")}` : "", true);
   }
 
-  // -- 정차: 출발 알림의 판단 근거 --------------------------------------------------------------------
-  // D에서 정차해 있는 동안과 알림이 떠 있는 동안 보이는 카드: 2 s 가속 페달 확률과 알림을 내는 0.3, 최근
-  // HISTORY_S 동안의 두 입력, 그리고 10 s 시점 계획의 x와 녹색 신호 알림을 대기시키는 구간(1.5 s
-  // 동안 ±5 m), 알림을 내는 10 m.
-  departureCard(parent) {
-    const card = this.card = parent.appendChild(el("div.bev-card"));
-    card.hidden = true;
-    const head = card.appendChild(el("div.bev-card-head"));
-    head.appendChild(el("b", {text: "DEPART"}));
-    this.badge = head.appendChild(el("span.bev-badge"));
-    const row = (title, mark, zone = 0) => {
-      const line = card.appendChild(el("div.bev-row")), meter = el("div.bev-meter");
-      if (zone) meter.appendChild(el("i.zone")).style.width = `${zone}%`;
-      const fill = meter.appendChild(el("i.fill"));
-      meter.appendChild(el("i.mark")).style.left = `${mark}%`;
-      const value = el("em");
-      line.append(el("span", {text: title}), meter, value);
-      return {fill, value};
-    };
-    this.gasRow = row("GAS 2s", DEPART.gas * 100);
-    // 두 입력을 제 끝값(확률 1, DEPART.planMax m)에 대한 비율로 한 차트에, 알림을 내는 가속 페달 확률을 기준선으로
-    this.departureChart = sparkline({className: "bev-spark", height: 30, series: ["plan", "gas"], levels: ["limit"]});
-    card.appendChild(this.departureChart.element);
-    this.planRow = row("PLAN 10s", DEPART.open / DEPART.planMax * 100, DEPART.arm / DEPART.planMax * 100);
-    const foot = card.appendChild(el("div.bev-card-foot"));
-    for (const [title, color] of [["gas 2s", HUD.green], ["plan 10s", "var(--muted)"], [`${HISTORY_S} s`, null]]) {
-      const item = foot.appendChild(el("span", {text: title}));
-      if (color) item.insertBefore(el("i"), item.firstChild).style.background = color;
-    }
-  }
-
-  drawDeparture(scene) {
-    const card = this.card, departure = scene.departure, speed = scene.speedKph / 3.6;
-    const standing = departure.drive && Number.isFinite(speed) && speed <= (card.hidden ? DEPART.stopped : DEPART.moving);
-    card.hidden = !(standing || departure.alert !== DEPARTURE_ALERT.none);
-    if (card.hidden) return;
-    const [text, tone] = departure.alert === DEPARTURE_ALERT.greenLight ? ["GREEN", "go"]
-      : departure.alert === DEPARTURE_ALERT.leadDeparted ? ["LEAD GO", "go"]
-      : departure.armed ? ["ARMED", "armed"] : ["WAIT", ""];
-    if (this.badge.textContent !== text) {
-      this.badge.textContent = text;
-      this.badge.className = `bev-badge ${tone}`.trim();
-    }
-    const gas = departure.gas.length > GAS_PRESS_HORIZON ? departure.gas[GAS_PRESS_HORIZON] : NaN, plan = departure.plan10;
-    meter(this.gasRow, gas, 1, gas >= DEPART.gas, Number.isFinite(gas) ? gas.toFixed(2) : DASH);
-    meter(this.planRow, plan, DEPART.planMax, plan > DEPART.open, Number.isFinite(plan) ? `${plan.toFixed(1)} m` : DASH);
-    // 모델이 값을 못 낸 프레임(NaN)에서는 선을 끊는다(history 행: [시각 s, 2 s 가속 페달 확률, 10 s 계획 거리 m])
-    const history = departure.history, end = history.length ? history[history.length - 1][0] : 0;
-    this.departureChart.draw({x: [end - HISTORY_S, end], y: [0, 1], at: {limit: DEPART.gas}, data: {
-      gas: history.map(([time, gas]) => [time, gas]),
-      plan: history.map(([time, , plan10]) => [time, plan10 / DEPART.planMax]),
-    }});
-  }
-
-  // -- 앞차가 있을 때: 거리와 상대 속도의 시간 변화 --------------------------------------------------------
-  // 최근 LEAD_HISTORY_S 안에 앞차가 보였던 동안(그리고 앞차 레이어가 켜져 있을 때) 보이는 카드: 앞차 트랙(초록:
-  // 모델 거리와 광류를 융합), 모델 자체 거리와 상대 속도(회색), 광류 상대 속도(청록)와 모델 거리의 추세(호박색
-  // 점선: ±2 s에 걸친 직선이라 2 s 전에서 끝난다)를 값과 시간 변화로 보인다. 배지는 충돌까지 시간이다.
-  leadCard(parent) {
-    const card = this.leadPanel = parent.appendChild(el("div.bev-card"));
-    card.hidden = true;
-    const head = card.appendChild(el("div.bev-card-head"));
-    // 머리를 누르면 차트를 접는다. 선택은 이 브라우저에 기억한다
-    const fold = head.appendChild(el("button", {text: "LEAD"}));
-    fold.type = "button";
-    const setFolded = (folded) => {
-      card.classList.toggle("collapsed", folded);
-      fold.setAttribute("aria-expanded", String(!folded));
-    };
-    setFolded(recall(LEAD_FOLD_KEY) === "1");
-    fold.addEventListener("click", () => {
-      const folded = !card.classList.contains("collapsed");
-      setFolded(folded);
-      remember(LEAD_FOLD_KEY, folded ? "1" : "0");
-    });
-    this.ttcBadge = head.appendChild(el("span.bev-badge"));
-    const value = (title, color) => {
-      const line = card.appendChild(el("div.bev-value"));
-      line.appendChild(el("i")).style.background = color;
-      line.appendChild(el("span", {text: title}));
-      return line.appendChild(el("em"));
-    };
-    this.leadValues = {fused: value(t("bev.lead_track"), HUD.green), model: value(t("bev.lead_model"), HUD.gray),
-                       flow: value(t("bev.lead_flow"), HUD.cyan), trend: value(t("bev.lead_trend"), HUD.amber)};
-    // 위의 값들이 색의 이름을 알려 주므로 차트에는 범례가 필요 없다
-    const chart = (title, lines, levels) => {
-      const box = card.appendChild(el("div.bev-chart"));
-      box.appendChild(el("div.bev-chart-title", {text: title}));
-      const plot = sparkline({className: "bev-spark tall", height: 60, series: Object.keys(lines), levels, label: title});
-      box.appendChild(plot.element);
-      return plot;
-    };
-    this.distanceChart = chart(t("bev.distance"), LEAD_CHARTS.distance, []);
-    this.speedChart = chart(t("bev.relative_speed"), LEAD_CHARTS.speed, ["zero"]);
-    this.leadScale = card.appendChild(el("div.bev-card-foot")).appendChild(el("span"));
-  }
-
-  drawLeadCard(scene) {
-    const card = this.leadPanel, rows = scene.leads, lead = scene.lead;   // rows: 최근 LEAD_HISTORY_S
-    card.hidden = !(this.layers.lead.visible && rows.some((row) => row.segment >= 0));
-    if (card.hidden) return;
-    // 가장 최근에 맞춘 추세(그 행에 앞차가 없으면 NaN)
-    let fitted = rows.length - 1;
-    while (fitted >= 0 && rows[fitted].trend === undefined) fitted--;
-    const show = (em, v) => { const text = Number.isFinite(v) ? kph(v) : DASH; if (em.textContent !== text) em.textContent = text; };
-    show(this.leadValues.fused, lead && lead.tracked ? lead.relative : NaN);
-    show(this.leadValues.model, lead ? lead.raw.relative : NaN);
-    show(this.leadValues.flow, lead && lead.flow ? lead.flow.relative : NaN);
-    show(this.leadValues.trend, fitted >= 0 ? rows[fitted].trend : NaN);
-    const ttc = lead ? lead.ttc : Infinity, tone = ttcTone(ttc);
-    const text = ttc < LEAD_CARD.ttc ? ttcText(ttc) : `TTC ${DASH}`;
-    if (this.ttcBadge.textContent !== text) this.ttcBadge.textContent = text;
-    if (this.ttcBadge.className !== `bev-badge ${tone}`.trim()) this.ttcBadge.className = `bev-badge ${tone}`.trim();
-    // 접었으면 차트와 눈금 줄이 숨어 있으니 그리지 않는다(펼치면 다음 프레임에 그린다)
-    if (card.classList.contains("collapsed")) return;
-    // 차트마다 선 이름 -> 행 필드의 [[시각, 값 × unit]]. 값이 없는 행(NaN)에서 선이 끊긴다.
-    const end = rows[rows.length - 1].t, x = [end - LEAD_HISTORY_S, end];
-    const columns = (fields, unit = 1) => Object.fromEntries(Object.entries(fields).map(([name, key]) =>
-      [name, rows.map((row) => [row.t, row[key] * unit])]));
-    const values = (data) => Object.values(data).flat().map(([, v]) => v);
-    // 거리: 보이는 값의 최저에서 최고까지, 적어도 LEAD_CARD.minSpan m(위아래로 5%씩 더)
-    const distance = columns(LEAD_CHARTS.distance);
-    const near = fitRange(values(distance), {minSpan: LEAD_CARD.minSpan, pad: 0.05});
-    this.distanceChart.draw({x, y: near, data: distance, inset: LEAD_CARD.inset});
-    // 상대 속도(km/h): 0이 가운데, 적어도 ±LEAD_CARD.minScale, 10 단위로
-    const speed = columns(LEAD_CHARTS.speed, 3.6);
-    const scale = fitRange(values(speed), {symmetric: true, minSpan: 2 * LEAD_CARD.minScale, step: 10});
-    this.speedChart.draw({x, y: scale, data: speed, at: {zero: 0}, inset: LEAD_CARD.inset});
-    const note = t("bev.lead_scale", {low: near[0].toFixed(0), high: near[1].toFixed(0), scale: scale[1],
-                                      seconds: LEAD_HISTORY_S});
-    if (this.leadScale.textContent !== note) this.leadScale.textContent = note;
-  }
-
-  // 화면 아래의 작은 칸 하나. HUD처럼 영어 약어(PLAN, LANE W, LAT, LEAD, MODEL)를 쓴다(LCD HUD와 같은 말).
+  // 화면 아래의 작은 칸 하나. 칸 이름은 LCD HUD 글씨처럼 영어 대문자 약어다(PLAN, LANE W, LAT, LEAD, MODEL).
   chip(name, html, warn = false) {
     const span = this.chips[name];
     if (span.shown === html) return;
@@ -702,19 +556,13 @@ function hiddenLayers() {
   }
 }
 
-// 상대 속도(m/s)를 LEAD 칩과 카드가 보여 주는 대로 부호 있는 km/h로.
-function kph(v) {
-  const k = Math.round(v * 3.6);
-  return `${k > 0 ? "+" : k < 0 ? "−" : ""}${Math.abs(k)} km/h`;
-}
-
-// 충돌까지 시간의 단계(배지의 클래스): LEAD_CARD.alarm s 아래는 "alarm", LEAD_CARD.warn s 아래는 "warn", 그리고
-// 그 라벨의 색.
-function ttcTone(ttc) {
-  return ttc < LEAD_CARD.alarm ? "alarm" : ttc < LEAD_CARD.warn ? "warn" : "";
-}
+// 앞차 옆 충돌까지 시간 라벨의 색, ttcLabel()의 tone마다
 const TTC_COLOR = {alarm: HUD.red, warn: HUD.amber, "": HUD.gray};
-const ttcText = (ttc) => `TTC ${ttc.toFixed(1)} s`;
+
+// 도로 위 풋프린트(footprints().add의 크기, 색, iSize, iStyle): 길이 l, 폭 w인 차의 접지 그림자와 그 차 뒤 도로 위의
+// 제동등 빛
+const shadowPrint = (l, w) => [l + 1.2, w + 1.2, 1, BLACK, [l * 0.92, w * 0.9, 0.6], [0.5, 0, 0, 0.5]];
+const brakeGlow = (w) => [3.4, w + 2.4, 1, ink(HUD.red), [0.4, w * 0.8, 1.1], [0, 0, 0, 0.55]];
 
 // -- HUD의 규칙 -------------------------------------------------------------------------------------
 // 앞쪽에서 계획이 가장 많이 감속하는 곳(멈추면 STOP), 또는 대신 가속하면 끝에서 도달하는 속도:
@@ -761,13 +609,6 @@ function riskColor(lead) {
   const risk = clamp(clamp(1 - lead.gap / RISK.distance, 0, 1) + clamp(-relative / RISK.closing, 0, 1), 0, 1);
   if (risk > 0.75) return HUD.red;
   return "#" + ink(HUD.white).clone().lerp(ink(HUD.amber), risk / 0.75).getHexString();
-}
-
-// 출발 카드의 미터 행: full 대비 value, 알림을 낼 때 초록으로 채운다.
-function meter(row, value, full, go, text) {
-  row.fill.style.width = `${(Number.isFinite(value) ? clamp(value / full, 0, 1) : 0) * 100}%`;
-  row.fill.classList.toggle("go", go);
-  if (row.value.textContent !== text) row.value.textContent = text;
 }
 
 // BEV 탭: 뷰와 그 스트림을 한 번 만든다. start()와 stop()은 탭과 페이지가 보이는지를 따른다.

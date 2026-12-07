@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 class Refusal(Exception):
     """code는 문구 키(예: "error.calibration_reset_engaged"), values는 그 문구의 자리 값이다. status는 HTTP 상태다:
-    409 지금 상태로는 받지 않음(기본), 400 잘못된 값, 404 없는 것, 500 파일을 읽지 못함, 503 하드웨어를 쓸 수 없음.
+    409 지금 상태로는 받지 않음(기본), 400 잘못된 값, 404 없는 것, 500 파일을 읽지 못함.
     서버(console_server.py)는 그 상태와 {"detail": {"code", 자리 값...}}로 답한다."""
 
     def __init__(self, code: str, status: int = 409, **values: Any):

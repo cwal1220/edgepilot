@@ -66,7 +66,7 @@ function show(id) {
     if (link.dataset.tab === tab.id) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  nav.querySelector(`[data-tab="${tab.id}"]`)?.scrollIntoView({block: "nearest", inline: "nearest"});
+  nav.querySelector(`[data-tab="${tab.id}"]`).scrollIntoView({block: "nearest", inline: "nearest"});
   if (window.location.hash !== `#${tab.id}`) window.history.replaceState(null, "", `#${tab.id}`);
   document.title = `${tab.label} · edgepilot`;
   if (changed) window.scrollTo(0, 0);

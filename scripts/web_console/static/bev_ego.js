@@ -653,7 +653,17 @@ const studios = new WeakMap();
 function studio(renderer) {
   if (!studios.has(renderer)) {
     const generator = new THREE.PMREMGenerator(renderer);
-    studios.set(renderer, [false, true].map((light) => generator.fromScene(studioScene(light), 0.02).texture));
+    studios.set(renderer, [false, true].map((light) => {
+      const scene = studioScene(light), texture = generator.fromScene(scene, 0.02).texture;
+      // 장면은 환경 맵을 굽는 데만 쓰고 버린다
+      scene.traverse((object) => {
+        if (!object.isMesh) return;
+        object.geometry.dispose();
+        object.material.map?.dispose();
+        object.material.dispose();
+      });
+      return texture;
+    }));
     generator.dispose();
   }
   return studios.get(renderer);

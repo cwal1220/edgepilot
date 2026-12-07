@@ -33,6 +33,7 @@ Use the same Korean word for the same thing:
 | 광류 | optical flow |
 | 확대율 | expansion rate (of the lead in the image) |
 | 출발 알림 | departure alert |
+| 깜빡이, 방향지시등 | the blinker (the driver's stalk, as the car reports it), the turn signal (the lamp the web console lights through obdd) |
 | 결합, 해제 | engage, disengage |
 | 보정, 보정기 | calibration, the calibrator |
 | 워프 | the model input warp |

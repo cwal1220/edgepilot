@@ -384,7 +384,7 @@ knows only its size and the function that builds it, so another car brings its
 own. Today it is a black 2017 Kia K7, built in code from the published
 dimensions and from measurements of Kia's studio photographs (side, front,
 back): its proportions, grille, lamps, chrome, plates and wheels. Its tail
-lamps are lit. It costs the browser 26k triangles in 22 meshes, and is made
+lamps are lit. It costs the browser 26k triangles in 24 meshes, and is made
 once when the tab opens. The lead is the generic car
 (`web_console/static/bev_car.js`).
 

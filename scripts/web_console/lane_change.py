@@ -8,14 +8,13 @@ controlsd가 0.1초마다 읽고 지운 뒤 다음 모델 프레임의 플래너
 멈췄다 풀리면 누른 지 몇 초 뒤에 깜빡이 없이 차선을 바꿨다."""
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import Any, Dict
 
-from .files import env_path, read_json_or_none, write_text_atomic
+from .files import env_path, write_text_atomic
 from .param_store import ParamStore
 from .refusal import Refusal
-from .shm_channel import IpcReader, age_s, boottime_ns, freshness, topic_path
+from .shm_channel import IpcReader, age_s, boottime_ns, read_json_status, topic_path
 from .state_layout import (CONTROL_STATE_MAX_AGE_S, CONTROL_STATE_SIZE, CONTROL_STATE_TOPIC, HUD_FLAG_BITS,
                            control_value)
 
@@ -24,8 +23,9 @@ LANE_CHANGE_REQUEST_PATH = "/dev/shm/edgepilot_lane_change_request"
 SIDES = ("left", "right")
 # 명령을 막는 이유 코드. 페이지가 lane_change.reason.<코드> 문구로 보인다.
 REASONS = ("control_stale", "inactive", "fault", "paused", "changing", "signalling", "slow", "late")
-# obdd(src/obd/obdd.cc)가 1초마다(바뀌면 곧바로) 쓰는 상태. link는 ELM327 링크로 ready·absent·no_answer·lost다. 파일이
-# 없거나 낡으면 none(obdd가 돌지 않는다)으로 보인다. 페이지가 lane_change.blinker.<link> 문구로 보인다.
+# obdd(src/obd/obdd.cc)가 1초마다(바뀌면 곧바로) 쓰는 상태. link는 ELM327 링크로 ready·absent·no_answer·lost다
+# (check_web_console.py가 obdd와 대조한다). 파일이 없거나 낡으면 none(obdd가 돌지 않는다)으로 보인다. 페이지가
+# lane_change.blinker.<link> 문구로 보인다.
 OBD_STATUS_PATH = "/dev/shm/edgepilot_obd.json"
 OBD_STATUS_MAX_AGE_S = 3.0
 OBD_LINKS = ("none", "ready", "absent", "no_answer", "lost")
@@ -50,14 +50,13 @@ class LaneChangeControl:
     def blinker(self) -> Dict[str, Any]:
         """obdd의 ELM327 링크(OBD_LINKS), 지금 켠 등(left·right·None), 최근 REFUSAL_SHOWN_S 안의 게이트웨이 거절
         코드(정수, 없으면 None)."""
-        status = read_json_or_none(self.obd_path)
-        if status is None or freshness(status.get("stamp_ns"), OBD_STATUS_MAX_AGE_S)["stale"]:
+        _, status = read_json_status(self.obd_path, OBD_STATUS_MAX_AGE_S)
+        if status is None:
             return {"link": "none", "lamp": None, "refused": None}
         blinker = status.get("blinker", {})
         refused_ns = blinker.get("refused_ns", 0)
         recent = blinker.get("refused_nrc") and refused_ns and age_s(refused_ns) <= REFUSAL_SHOWN_S
-        return {"link": status.get("link") if status.get("link") in OBD_LINKS else "none",
-                "lamp": {-1: "left", 1: "right"}.get(blinker.get("lamp")),
+        return {"link": status["link"], "lamp": {-1: "left", 1: "right"}.get(blinker.get("lamp")),
                 "refused": blinker["refused_nrc"] if recent else None}
 
     def status(self) -> Dict[str, Any]:
@@ -67,26 +66,33 @@ class LaneChangeControl:
         실어 돌려준다. blinker는 blinker()다."""
         min_speed = self.store.read_group(MIN_SPEED_GROUP)[MIN_SPEED_KEY]
         result, payload = self.control.read_status(CONTROL_STATE_MAX_AGE_S)
-        result.update(state="none", side=None, speed_kph=None, min_speed_kph=min_speed, blocker="control_stale",
-                      board_ns=boottime_ns(), blinker=self.blinker())
+        result.update(state="none", side=None, min_speed_kph=min_speed, blocker="control_stale", board_ns=boottime_ns(),
+                      blinker=self.blinker())
         if payload is None or result["stale"]:
             return result
         flags = control_value(payload, "hud_flags")
         changing, waiting = hud_flag(flags, "LaneChanging"), hud_flag(flags, "LaneChangePending")
-        signal = "left" if hud_flag(flags, "BlinkerRequestLeft") else "right" if hud_flag(flags, "BlinkerRequestRight") else None
-        signalling = signal is not None and not changing
+        lamp = ("left" if hud_flag(flags, "BlinkerRequestLeft")
+                else "right" if hud_flag(flags, "BlinkerRequestRight") else None)
+        planned = "right" if hud_flag(flags, "LaneChangeRight") else "left"
+        if changing:
+            result.update(state="changing", side=planned)
+        elif lamp is not None:  # 명령을 받아 방향지시등을 켜고 기다린다
+            result.update(state="signalling", side=lamp)
+        elif waiting:
+            result.update(state="waiting", side=planned)
         speed = control_value(payload, "ego_speed_kph")  # 휠 속도가 낡으면 NaN
-        result.update(
-            state="changing" if changing else "signalling" if signalling else "waiting" if waiting else "none",
-            side=signal if signalling
-            else ("right" if hud_flag(flags, "LaneChangeRight") else "left") if changing or waiting else None,
-            speed_kph=round(speed, 1) if math.isfinite(speed) else None,
-            blocker="inactive" if not control_value(payload, "active")
-            else "fault" if control_value(payload, "steering_fault")
-            else "paused" if hud_flag(flags, "SteerPaused")
-            else "changing" if changing
-            else "signalling" if signalling
-            else "slow" if not speed >= min_speed else "")
+        if not control_value(payload, "active"):
+            blocker = "inactive"
+        elif control_value(payload, "steering_fault"):
+            blocker = "fault"
+        elif hud_flag(flags, "SteerPaused"):
+            blocker = "paused"
+        elif result["state"] in ("changing", "signalling"):
+            blocker = result["state"]
+        else:
+            blocker = "" if speed >= min_speed else "slow"
+        result["blocker"] = blocker
         return result
 
     def request(self, side: str, seen_ns: int) -> Dict[str, Any]:

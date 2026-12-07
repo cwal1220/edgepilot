@@ -1,7 +1,7 @@
-// BEV(bev.js)가 자차와 앞차로 그리는 차를 코드로 만든다: 미터 단위, x 앞, y 왼쪽, z 위, z = 0에 서고 x와
-// y로는 가운데에 놓인다. 흔한 크기로 한 번, 플랫 셰이딩으로 그리는 로우폴리 메시로 만들고, 차마다 그
-// 인스턴스를 제 크기로 늘인다. 바퀴는 따로 인스턴스라 어떻게 늘여도 둥글다. sv_recorder_bev의
-// static/bev_models.js에서 차만 옮겨 왔다: 모델은 다른 클래스를 보지 않는다.
+// BEV(bev.js)가 앞차로 그리는 차를 코드로 만든다(자차는 이 차 고유의 모델, bev_ego.js): 미터 단위, x 앞,
+// y 왼쪽, z 위, z = 0에 서고 x와 y로는 가운데에 놓인다. 흔한 크기로 한 번, 플랫 셰이딩으로 그리는 로우폴리
+// 메시로 만들고, 그 인스턴스를 앞차 크기로 늘인다. 바퀴는 따로 인스턴스라 어떻게 늘여도 둥글다.
+// sv_recorder_bev의 static/bev_models.js에서 차만 옮겨 왔다: 모델은 다른 클래스를 보지 않는다.
 //
 // carModel()은 {body, lamps, brake, wheels, size}다:
 //   body    position, color(부품마다 제 색)와 paint(인스턴스 색이 물들이는 곳은 1)
@@ -207,7 +207,7 @@ export function wheel() {
   return body.geometry(false);
 }
 
-// 흔한 세단 크기로 한 번 만든 차: 모든 차는 이것을 fit()으로 늘인 것이다.
+// 흔한 세단 크기로 한 번 만든 차: 앞차는 이것을 fit()으로 늘인 것이다.
 let made = null;
 export function carModel() {
   return made || (made = car(4.5, 1.84, 1.46));

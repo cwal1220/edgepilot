@@ -9,6 +9,9 @@ let snapshot = null;
 // 값이 저장될 때마다 부르는 함수들(다른 항목의 값에 따라 바뀌는 안내를 다시 고른다). 화면은 스냅샷을 다시 읽을 때
 // 새로 만들어지므로 그때 비운다.
 let changeListeners = new Set();
+// 저장 요청: 도는 수와, 시작하고 끝날 때마다 하나씩 느는 수(reloadValues가 읽는 사이의 저장을 알아챈다)
+let savesRunning = 0;
+let saveEvents = 0;
 
 const optional = key => (has(key) ? t(key) : "");
 
@@ -55,8 +58,12 @@ export async function loadParams() {
 
 // 파일의 값만 다시 읽는다(구성·메타데이터는 그대로). 이 페이지 밖에서 바뀐 값이 있다: HUD 상태 알약을 길게 눌러
 // 바꾼 녹화 켜고 끄기, 다른 기기의 웹 콘솔. 바뀐 그룹마다 listener를 불러 항목 카드가 다시 그린다.
+// 읽는 동안 저장이 하나라도 있었으면(시작했거나 끝났으면) 읽은 값을 버린다: 저장보다 먼저 읽힌 응답이 늦게 오면 방금
+// 저장한 값을 옛 값으로 덮는다(탭으로 돌아온 폰이 Wi-Fi를 다시 잡는 동안 스위치를 누른 경우).
 export async function reloadValues() {
+  const before = saveEvents;
   const next = await api.get("/api/params");
+  if (savesRunning || saveEvents !== before) return;
   for (const [group, values] of Object.entries(next.params)) {
     if (JSON.stringify(values) === JSON.stringify(snapshot.params[group])) continue;
     snapshot.params[group] = values;
@@ -70,13 +77,7 @@ export function onParamsChanged(listener) {
 }
 
 function notifyChanged(group, key) {
-  for (const listener of changeListeners) {
-    try {
-      listener(group, key);
-    } catch (error) {
-      console.error(error);  // 값은 바뀌었다. 안내 하나를 못 고친 것으로 저장 실패를 알리지 않는다
-    }
-  }
+  for (const listener of changeListeners) listener(group, key);
 }
 
 // 폴링 응답에 실려 온 런타임 사실(GET /api/learners·/api/lateral_nn의 runtime). 바뀌었으면 안내를 다시 고른다:
@@ -88,10 +89,10 @@ export function updateRuntime(runtime) {
 }
 
 // 조건(param_metadata.when)이 참인가: 그 항목의 값(group "runtime"이면 서버가 알린 런타임 사실, 모르면 null)이
-// value와 같고, also가 있으면 그것도 참이어야 한다.
+// value와 같고, also가 있으면 그것도 참이어야 한다. 조건의 항목은 늘 있다(check_web_console.py가 지킨다).
 function holds(condition, group) {
-  const value = condition.group === "runtime" ? snapshot.runtime?.[condition.key]
-    : snapshot.params[condition.group || group]?.[condition.key];
+  const value = condition.group === "runtime" ? snapshot.runtime[condition.key]
+    : snapshot.params[condition.group || group][condition.key];
   return value === condition.value && (!condition.also || holds(condition.also, group));
 }
 
@@ -137,11 +138,20 @@ export function clampToMeta(value, meta, minDigits = 0) {
   return Number(Math.min(meta.max, Math.max(meta.min, value)).toFixed(Math.max(decimals(meta.step), minDigits)));
 }
 
-// 값 하나를 저장하고 스냅샷을 갱신한다. {applied, readerRunning}을 돌려주고, 실패하면 예외를 던진다. 읽는 프로세스는
-// 파일을 스스로 다시 읽는다(controlsd는 1초 안).
+// 값 하나를 저장하고 스냅샷의 그 값을 갱신한다. {applied, readerRunning}을 돌려주고, 실패하면 예외를 던진다. 읽는
+// 프로세스는 파일을 스스로 다시 읽는다(controlsd는 1초 안). 응답의 다른 값은 쓰지 않는다: 다른 카드의 저장 응답이 순서가
+// 바뀌어 오면 그 카드의 새 값을 옛 값으로 덮는다.
 export async function saveParam(group, key, value) {
-  const update = await api.patch(`/api/params/${group}`, {values: {[key]: value}});
-  snapshot.params[group] = update.params;
+  savesRunning += 1;
+  saveEvents += 1;
+  let update;
+  try {
+    update = await api.patch(`/api/params/${group}`, {values: {[key]: value}});
+  } finally {
+    savesRunning -= 1;
+    saveEvents += 1;
+  }
+  snapshot.params[group][key] = update.params[key];
   notifyChanged(group, key);
   return {applied: update.params[key], readerRunning: update.reader_running};
 }

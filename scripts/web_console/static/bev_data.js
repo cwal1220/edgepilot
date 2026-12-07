@@ -68,7 +68,7 @@ const NEEDS = {
 function reader(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return {view, f32: offset => view.getFloat32(offset, true), u32: offset => view.getUint32(offset, true),
-          i8: offset => view.getInt8(offset), seconds: offset => Number(view.getBigUint64(offset, true)) * 1e-9};
+          seconds: offset => Number(view.getBigUint64(offset, true)) * 1e-9};
 }
 
 // 모델 점 xs, ys의 [[x, y(, speed)], ...]. HUD가 그것들로 띠를 그리듯, 유한하고 x가 커지며 reach(모델 x)보다
@@ -280,20 +280,41 @@ function concat(a, b) {
   return joined;
 }
 
+// 최근 seconds 동안의 행, 오래된 것부터. timeOf(행)이 그 시각(s)이고, 시각이 거꾸로 가면(보드 재부팅) 처음부터
+// 다시 쌓는다.
+class Recent {
+  constructor(seconds, timeOf) {
+    Object.assign(this, {seconds, timeOf});
+    this.rows = [];
+  }
+
+  add(row) {
+    const rows = this.rows, time = this.timeOf(row);
+    if (rows.length && time < this.timeOf(rows[rows.length - 1])) rows.length = 0;
+    rows.push(row);
+    this.trim(time);
+  }
+
+  // now보다 seconds 넘게 오래된 행을 버린다
+  trim(now) {
+    while (this.rows.length && this.timeOf(this.rows[0]) < now - this.seconds) this.rows.shift();
+  }
+}
+
 // BEV 탭이 보이는 동안의 스트림: 프레임마다 onScene(scene()), 알릴 내용이 바뀌면 onStatus({state, text}). state는
 // good(모델과 controlsd가 다 온다), warn(모델만), bad(끊김, 모델 없음·멈춤), wait(연결 중)이다. 스스로 다시
 // 연결하며, 실패할 때마다 더 오래 기다린다. 연결할 때마다 필드 위치(/api/bev)부터 다시 받는다: 서버가 다시 뜨며
 // 배치가 바뀌었으면 옛 위치로 읽지 않는다.
 export class BevStream {
-  constructor({onScene, onStatus, hz = 20}) {
-    Object.assign(this, {onScene, onStatus, hz});
+  constructor({onScene, onStatus}) {
+    Object.assign(this, {onScene, onStatus});
     this.layout = null;
     this.model = this.control = null;
     this.run = 0;
     this.abort = null;
-    this.arrivals = [];                 // 최근 1초 동안 모델 프레임이 온 시각, ms
-    this.history = [];                  // 최근 HISTORY_S 동안 모델 프레임의 [t s, gas 2 s, plan10]
-    this.leads = [];                    // 앞차 카드의 행(scene().leads), 모델 프레임마다 하나
+    this.arrivals = new Recent(1, (time) => time);              // 모델 프레임이 페이지에 온 시각, s
+    this.history = new Recent(HISTORY_S, (row) => row[0]);      // 모델 프레임의 [t s, gas 2 s, plan10]
+    this.leads = new Recent(LEAD_HISTORY_S, (row) => row.t);    // 앞차 카드의 행(scene().leads), 모델 프레임마다 하나
     this.segment = 0;                   // 행이 어느 앞차의 것인지(추세 맞춤은 한 앞차 안에서만)
     this.laneFilters = [new LaneLineFilter(), new LaneLineFilter()];   // 자차 차선선, 플래너의 것처럼
     this.said = "";
@@ -326,7 +347,7 @@ export class BevStream {
         const missing = Object.entries(NEEDS).flatMap(([part, keys]) => keys.filter((key) => !(key in (layout[part] || {}))));
         if (missing.length) throw new Error(t("bev.version_mismatch", {fields: missing.join(", ")}));
         this.layout = layout;
-        const response = await fetch(`/api/bev/stream?hz=${this.hz}`, {cache: "no-store", signal: abort.signal});
+        const response = await fetch("/api/bev/stream", {cache: "no-store", signal: abort.signal});
         if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
         await this.read(response.body.getReader(), run);
         wait = RETRY_MS[0];
@@ -335,7 +356,7 @@ export class BevStream {
         if (run !== this.run) return;
         this.status("bad", t("bev.disconnected", {error: error.message || error}));
       } finally {
-        // 읽다 실패해도(잘못된 프레임, 그리기 오류) 그 응답을 닫는다: 열린 채 두면 다시 연결할 때마다 연결이 하나씩
+        // 읽다 실패해도(잘못된 프레임) 그 응답을 닫는다: 열린 채 두면 다시 연결할 때마다 연결이 하나씩
         // 쌓여 브라우저의 호스트당 연결(6개)을 다 쓰고 콘솔의 다른 요청까지 멈춘다
         abort.abort();
       }
@@ -368,11 +389,10 @@ export class BevStream {
   // 모델 프레임 하나의 앞차를 앞차 카드(scene().leads)에 넣는다. 행의 trend와 level은 그보다 TREND.half s
   // 뒤의 행들이 들어오면 채워진다. 아직 기다리는 행은 언제나 가장 새로운 것들이다.
   addLead(stamp, lead) {
-    const rows = this.leads, last = rows[rows.length - 1];
-    if (last && stamp < last.t) rows.length = 0;                 // 재부팅
+    const rows = this.leads.rows, last = rows[rows.length - 1];
     const x = lead ? lead.raw.x : NaN;
     if (!lead || !last || !Number.isFinite(last.x) || Math.abs(x - last.x) > TREND.jump) this.segment++;
-    rows.push({t: stamp, x, v: lead && lead.raw.relative !== null ? lead.raw.relative : NaN, flow: lead && lead.flow ? lead.flow.relative : NaN,
+    this.leads.add({t: stamp, x, v: lead && lead.raw.relative !== null ? lead.raw.relative : NaN, flow: lead && lead.flow ? lead.flow.relative : NaN,
                fx: lead && lead.tracked ? lead.x : NaN, fv: lead && lead.tracked ? lead.relative : NaN,
                trend: undefined, level: undefined, segment: lead ? this.segment : -1});
     let i = rows.length - 1;
@@ -380,7 +400,6 @@ export class BevStream {
     for (; i < rows.length && rows[i].t <= stamp - TREND.half; i++) {
       [rows[i].trend, rows[i].level] = rows[i].segment < 0 ? [NaN, NaN] : trendAt(rows, i);
     }
-    while (rows.length && rows[0].t < stamp - LEAD_HISTORY_S) rows.shift();
   }
 
   // 자차 차선선을 controlsd의 속도와 측정 곡률(플래너가 받는 그대로, ControlState ego_speed_kph와
@@ -410,24 +429,20 @@ export class BevStream {
     if (fresh) {
       this.model = readModel(layout.model, model);
       this.filterLanes(this.model, now);
-      this.arrivals.push(performance.now());
+      this.arrivals.add(performance.now() / 1000);
       stamp = Number(this.model.stamp) / 1e9;
-      const history = this.history;
-      if (history.length && stamp < history[history.length - 1][0]) history.length = 0;  // 재부팅
-      history.push([stamp, this.model.gas[GAS_PRESS_HORIZON], this.model.planEnd]);
-      while (history.length && history[0][0] < stamp - HISTORY_S) history.shift();
+      this.history.add([stamp, this.model.gas[GAS_PRESS_HORIZON], this.model.planEnd]);
     }
-    const shown = scene(this.model, this.control, now, this.history);
+    const shown = scene(this.model, this.control, now, this.history.rows);
     if (fresh) this.addLead(stamp, shown.lead);
-    shown.leads = this.leads;
+    shown.leads = this.leads.rows;
     this.onScene(shown);
-    const since = performance.now() - 1000;
-    while (this.arrivals.length && this.arrivals[0] < since) this.arrivals.shift();
+    this.arrivals.trim(performance.now() / 1000);
     // 서버는 controlsd가 멈춰도 마지막 ControlState를 계속 보낸다: 오래된 것은 멈춤으로 알린다
     const note = !this.control ? ` · ${t("bev.no_controlsd")}`
       : shown.controlAge > CONTROL_STALE_S ? ` · ${t("bev.controlsd_stalled")}` : "";
     if (!this.model) this.status("bad", t("bev.no_model") + note);
     else if (shown.stale) this.status("bad", t("bev.model_stalled", {seconds: Math.round(shown.modelAge)}) + note);
-    else this.status(note ? "warn" : "good", t("bev.model_rate", {hz: this.arrivals.length}) + note);
+    else this.status(note ? "warn" : "good", t("bev.model_rate", {hz: this.arrivals.rows.length}) + note);
   }
 }

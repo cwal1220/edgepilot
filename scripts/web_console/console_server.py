@@ -40,7 +40,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .backlight import DisplayBacklight
-from .bev_stream import BEV_MAX_HZ, bev_frames, bev_layout
+from .bev_stream import bev_frames, bev_layout
 from .calibration_control import CalibrationControl
 from .driving_models import DrivingModels
 from .lane_change import LaneChangeControl
@@ -164,7 +164,7 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
     # 주행 모델 카드: 매니저가 도는지와 modeld가 떠 있는지는 매니저 상태로 본다
     def driving_model_status() -> Dict[str, Any]:
         manager = processes.status()
-        running = manager["available"] and not manager["stale"]
+        running = not manager["stale"]  # 없는 상태도 stale이다
         modeld = running and any(item["name"] == "modeld" and item["running"] for item in manager["processes"])
         return driving_models.status(manager_running=running, modeld_running=modeld)
 
@@ -221,8 +221,8 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
         return bev_layout()
 
     @application.get("/api/bev/stream")
-    async def get_bev_stream(hz: float = Query(BEV_MAX_HZ, ge=1.0, le=BEV_MAX_HZ)):
-        return StreamingResponse(bev_frames(hz, stopping=stopping), media_type="application/octet-stream",
+    async def get_bev_stream():
+        return StreamingResponse(bev_frames(stopping=stopping), media_type="application/octet-stream",
                                  headers={"Cache-Control": "no-store"})
 
     return application

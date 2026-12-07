@@ -13,9 +13,8 @@ from .files import env_path
 from .param_store import ParamStore
 from .refusal import Refusal
 from .shm_channel import IpcReader, flag_names, struct_layout, topic_path, unpack_fields
-from .state_layout import (CONTROL_STATE_MAX_AGE_S, CONTROL_STATE_SIZE, CONTROL_STATE_TOPIC, MODEL_CALIBRATION_AT,
-                           MODEL_CALIBRATION_SOURCE_AT, MODEL_FLOW_CALIBRATION_AT, MODEL_STATE_MAX_AGE_S,
-                           MODEL_STATE_TOPIC, control_engaged)
+from .state_layout import (CONTROL_STATE_SIZE, CONTROL_STATE_TOPIC, MODEL_CALIBRATION_AT, MODEL_CALIBRATION_SOURCE_AT,
+                           MODEL_FLOW_CALIBRATION_AT, MODEL_STATE_MAX_AGE_S, MODEL_STATE_TOPIC, engaged_now)
 
 # modeld(calibration_service.cc)와 같은 변수로 바꿀 수 있다
 CALIBRATION_RESET_PATH = "/dev/shm/edgepilot_calibration_reset"
@@ -62,8 +61,7 @@ class CalibrationControl:
 
     def engaged(self) -> bool:
         """controlsd가 살아 있고 결합 중이면 True. controlsd가 없거나 멈췄으면 조향도 없다."""
-        latest = self.control.read_fresh(CONTROL_STATE_MAX_AGE_S)
-        return latest is not None and control_engaged(latest[2])
+        return engaged_now(self.control)
 
     def use_flow(self) -> bool:
         """설정 파일의 보정 출처. modeld가 다시 읽기 전(1초 안)에도 페이지가 고른 값을 보이게 파일에서 읽는다."""

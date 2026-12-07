@@ -64,7 +64,6 @@ code { font-family: var(--mono); }
 }
 .runtime summary::-webkit-details-marker { display: none; }
 .runtime summary:hover { background: var(--btn-bg); }
-.runtime[data-state="good"] .runtime-text { color: var(--text-soft); }
 .runtime[data-state="warn"] summary { border-color: #6a5630; color: var(--warn); }
 .runtime[data-state="bad"] summary { border-color: #743f3f; color: var(--bad); }
 .dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: var(--faint); }
@@ -210,7 +209,7 @@ main {
 .info-table td.note { color: var(--faint); font-size: 12px; }
 .info-table td.warn { color: var(--warn); }
 
-/* 학습 토크 모델 목록: 줄 하나(파일 이름과 배지)가 고르는 버튼(고른 것은 aria-pressed) */
+/* 모델 고르기 목록(model_picker.js: 주행 모델, 학습 토크 모델): 줄 하나(파일 이름, 작은 설명, 배지)가 고르는 버튼(고른 것은 aria-pressed) */
 .nn-models { display: flex; flex-direction: column; gap: 6px; }
 .nn-model {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; padding: 8px 12px;
@@ -234,7 +233,7 @@ main {
 }
 .recording:hover:not(.busy) { background: var(--btn-bg); }
 .recording:has(input:checked) { border-color: #6b3a3a; background: var(--bad-bg); }
-.recording.busy, .recording.busy input { cursor: default; }
+.recording.busy { cursor: default; }
 .recording-start { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; color: var(--text-soft); }
 .recording-start code { color: var(--text); font: 600 13px var(--mono); }
 .recording-length, .recording-size { color: var(--text-soft); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
@@ -408,7 +407,7 @@ main {
   font: 500 12px/1.5 system-ui, sans-serif; }
 .bev-panel { position: relative; height: calc(100dvh - 230px); min-height: 340px; overflow: hidden;
   border: 1px solid var(--line); border-radius: 7px; background: var(--bev-bg); touch-action: none; }
-.bev-panel.stale canvas, .bev-layout.offline canvas { filter: grayscale(1) brightness(0.6); }
+.bev-layout.offline canvas { filter: grayscale(1) brightness(0.6); }
 .bev-layout.offline .bev-hud, .bev-layout.offline .bev-labels, .bev-layout.offline .bev-side { opacity: 0.55; }
 .bev-labels { position: absolute; top: 0; left: 0; pointer-events: none; }
 .bev-labels .bev-tag { display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 5px; border-radius: 9px;

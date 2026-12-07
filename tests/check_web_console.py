@@ -60,6 +60,7 @@ from scripts.web_console.lateral_nn_models import (
     read_choice,
 )
 from scripts.web_console.panda_update import (
+    CONSOLE_REASONS,
     IMAGE_ERRORS,
     PANDA_APP_MAX_BYTES,
     PANDA_FLASHABLE_HW,
@@ -519,9 +520,9 @@ class ParamMetadataTest(unittest.TestCase):
         texts = [json.dumps(PARAM_METADATA, ensure_ascii=False), json.dumps(PARAM_GROUPS, ensure_ascii=False)]
         texts += [(I18N_DIR / f"{lang}.json").read_text(encoding="utf-8") for lang in LANGUAGES]
         texts += [path.read_text(encoding="utf-8") for path in STATIC_DIR.glob("*.html")]
-        texts += [path.read_text(encoding="utf-8") for path in STATIC_DIR.glob("*_view.js")]
-        texts += [(STATIC_DIR / name).read_text(encoding="utf-8")
-                  for name in ("console.js", "panda_card.js", "lateral_nn_card.js")]
+        # 페이지 모듈 전부. 자차 모델(bev_ego.js)만 빼는데, 그 차의 제원과 출처를 주석에 적는다(화면에는 나오지 않는다).
+        texts += [path.read_text(encoding="utf-8") for path in page_modules() if path.name != "bev_ego.js"]
+        texts += [path.read_text(encoding="utf-8") for path in STATIC_DIR.glob("*.css")]
         for text in texts:
             self.assertNotRegex(text, r"(?i)(?<![0-9a-z])k7(?![0-9a-z])|그랜저|grandeur")
         self.assertEqual([path.name for path in STATIC_DIR.rglob("*") if "k7" in path.name.lower()], [])
@@ -572,7 +573,9 @@ class I18nCatalogTest(unittest.TestCase):
                     continue
                 self.assertIn(key, keys, f"{module.name}: {key}")
                 used.add(key)
-            prefixes.update(re.findall(r"`([a-z_]+(?:\.[A-Za-z0-9_]+)*\.)\$\{", code))
+            # param_state.js의 템플릿 키(param.<그룹>.<키>.*, section.* …)는 아래에서 메타데이터로 하나하나 센다
+            if module.name != "param_state.js":
+                prefixes.update(re.findall(r"`([a-z_]+(?:\.[A-Za-z0-9_]+)*\.)\$\{", code))
         page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         for key in re.findall(r'data-i18n(?:-[a-z-]+)?="([^"]+)"', page):
             self.assertIn(key, keys, f"index.html: {key}")
@@ -590,7 +593,7 @@ class I18nCatalogTest(unittest.TestCase):
                 used.add(f"group.{group}.note")
         used.update(f"section.{name}" for name in VEHICLE_TAB["sections"])
         # 서버의 코드: Panda 사유·단계·이미지 문제와 거부(Refusal)
-        used.update(f"panda.reason.{code}" for code in REASONS)
+        used.update(f"panda.reason.{code}" for code in REASONS + CONSOLE_REASONS)
         used.update(f"panda.step.{code}" for code in STEPS)
         used.update(f"panda.image.{code}" for code in IMAGE_ERRORS if code)
         for module in WEB_CONSOLE.glob("*.py"):
@@ -984,8 +987,8 @@ class LaneChangeControlTest(unittest.TestCase):
     def test_request_writes_the_side(self):
         self.publish_control()
         status = self.lane_change.status()
-        self.assertEqual((status["blocker"], status["state"], status["side"], status["speed_kph"],
-                          status["min_speed_kph"]), ("", "none", None, 60.0, 30))
+        self.assertEqual((status["blocker"], status["state"], status["side"], status["min_speed_kph"]),
+                         ("", "none", None, 30))
         for side in SIDES:
             self.lane_change.request(side, status["board_ns"])
             self.assertEqual(self.request.read_text(encoding="utf-8"), side + "\n")
@@ -1231,7 +1234,7 @@ class DrivingModelsTest(unittest.TestCase):
             if blocker:
                 with self.assertRaises(Refusal) as refused:
                     self.models.select("ea2a_gnb")
-                self.assertEqual(refused.exception.code, f"error.driving_model_{blocker}")
+                self.assertEqual(refused.exception.code, f"driving_model.blocked.{blocker}")
                 self.assertFalse(self.selection.exists())
         publish(self.control, control_payload(engaged=1), stamp=boottime_ns() - int(5e9))
         self.assertEqual(self.models.blocker(), "", "controlsd가 멈췄으면 조향도 없다")
@@ -1252,7 +1255,8 @@ class DrivingModelsTest(unittest.TestCase):
         self.assertIn("steering: () => [createLaneChangeCard(), createDrivingModelCard(), createLateralNnCard()]",
                       page)
         card = (STATIC_DIR / "driving_model_card.js").read_text(encoding="utf-8")
-        self.assertIn('api.post("/api/driving_model"', card)
+        self.assertIn('url: "/api/driving_model"', card)
+        self.assertIn("api.post(spec.url, {model: name})", (STATIC_DIR / "model_picker.js").read_text(encoding="utf-8"))
 
 
 class RecordingsTest(unittest.TestCase):
@@ -1465,20 +1469,25 @@ class PandaUpdateTest(unittest.TestCase):
         with self.assertRaises(Refusal):
             self.panda.request_flash("EDGE-00000000-DEBUG")  # 페이지가 본 이미지가 아니다
         status = self.panda.request_flash("EDGE-f9907afb-DEBUG")
-        self.assertTrue(status["request_pending"])
+        self.assertEqual((status["request_pending"], status["blocker"]), (True, "flashing"))
         self.assertEqual(self.request.read_text(), "EDGE-f9907afb-DEBUG\n")
-        with self.assertRaises(Refusal):
+        with self.assertRaises(Refusal) as refused:
             self.panda.request_flash("EDGE-f9907afb-DEBUG")  # 이미 요청했다
+        self.assertEqual(refused.exception.code, "panda.reason.flashing")
+        self.request.unlink()
+        self.image.write_bytes(b"x")  # 쓸 수 없는 이미지는 차 상태보다 먼저 막는다
+        self.assertEqual(self.panda.status()["blocker"], "image_invalid")
 
     def test_flash_needs_a_running_pandad_and_a_panda(self):
         self.image.write_bytes(panda_image())
         self.publish_control()
         with self.assertRaises(Refusal) as refused:
             self.panda.request_flash("EDGE-f9907afb-DEBUG")
-        self.assertEqual(refused.exception.code, "error.pandad_missing")
+        self.assertEqual(refused.exception.code, "panda.reason.pandad_missing")
         self.publish_pandad(stamp=boottime_ns() - 10_000_000_000)
         stale = self.panda.status()
-        self.assertEqual((stale["available"], stale["stale"], stale["mode"]), (True, True, "none"))
+        self.assertEqual((stale["available"], stale["stale"], stale["mode"], stale["blocker"]),
+                         (True, True, "none", "pandad_missing"))
         self.publish_pandad(mode="none", version="")
         with self.assertRaises(Refusal):
             self.panda.request_flash("EDGE-f9907afb-DEBUG")
@@ -1633,6 +1642,7 @@ class BevTest(unittest.TestCase):
         """BEV가 HUD·출발 알림처럼 그리고 판단하도록 옮겨 온 값들(hud_scene.cc, departure_alert.cc, can_frame.h)이
         C++과 같아야 한다."""
         bev = (STATIC_DIR / "bev.js").read_text(encoding="utf-8")
+        cards = (STATIC_DIR / "bev_cards.js").read_text(encoding="utf-8")
         data = (STATIC_DIR / "bev_data.js").read_text(encoding="utf-8")
         scene = cpp(ROOT / "src" / "hud" / "hud_scene.cc")
         alert = cpp(ROOT / "src" / "controls" / "departure_alert.cc")
@@ -1653,7 +1663,7 @@ class BevTest(unittest.TestCase):
         risk = js_object(bev, "RISK")
         self.assertEqual((risk["distance"], risk["closing"]),
                          (cpp_value(scene, "kLeadRiskDistanceM"), cpp_value(scene, "kLeadRiskClosingMps")))
-        depart = js_object(bev, "DEPART")
+        depart = js_object(cards, "DEPART")
         self.assertEqual(depart["stopped"], cpp_value(alert, "kStoppedSpeedMps"))
         self.assertEqual(depart["moving"], cpp_value(alert, "kMovingResetSpeedMps"))
         self.assertEqual(depart["gas"], cpp_value(alert, "kGasPressGoProbability"))
@@ -1819,7 +1829,7 @@ class BevTest(unittest.TestCase):
             fill(control, 2, 7, CONTROL_STATE_SIZE)
 
             async def take():
-                frames = bev_frames(20, str(model), str(control), idle_s=0.2)
+                frames = bev_frames(str(model), str(control), idle_s=0.2)
                 first = await anext(frames)
                 fill(model, 4, 2, MODEL_STATE_SIZE)
                 second = await anext(frames)
@@ -1839,7 +1849,7 @@ class BevTest(unittest.TestCase):
         stopping = [False]
 
         async def take():
-            frames = bev_frames(20, "/nonexistent/model", "/nonexistent/control", idle_s=0.05,
+            frames = bev_frames("/nonexistent/model", "/nonexistent/control", idle_s=0.05,
                                 stopping=lambda: stopping[0])
             first = await anext(frames)
             stopping[0] = True
@@ -1913,6 +1923,11 @@ class StaticPageTest(unittest.TestCase):
                 calls.add((method.upper(), url))
             for url in re.findall(r"fetch\(\s*[`\"]([^`\"]+)[`\"]", text):
                 calls.add(("GET", url))
+            # 상태 카드(pollingCard)와 모델 고르기 카드가 읽는 곳. 모델 고르기 카드는 같은 곳에 POST도 한다.
+            for url in re.findall(r"\burl: \"(/api/[^\"]+)\"", text):
+                calls.add(("GET", url))
+                if module.name in ("driving_model_card.js", "lateral_nn_card.js"):
+                    calls.add(("POST", url))
         self.assertGreaterEqual(len(calls), 9)
         for method, url in sorted(calls):
             path = re.sub(r"\$\{[^}]+\}", "x", url).split("?", 1)[0]

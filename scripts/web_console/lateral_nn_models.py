@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from .files import defaults_dir, env_path, params_dir, read_json_object, read_json_or_none, write_json_atomic
+from .files import defaults_dir, env_path, params_dir, read_json_or_none, read_model_choice, write_json_atomic
 from .refusal import Refusal
 
 # controlsd와 같이 작업 디렉터리 기준(kLateralNnModelDir, kLateralNnSelectionFile)
@@ -29,17 +29,8 @@ def natural_key(name: str) -> List[Any]:
 
 
 def read_choice(path: Path) -> Tuple[str, str]:
-    """고르기 파일의 (이름, 오류). lateral_nn_choice_from과 같은 규칙: 파일이 없으면 ("", "none")."""
-    try:
-        document = read_json_object(path)
-    except FileNotFoundError:
-        return "", "none"
-    except (OSError, ValueError):
-        return "", "unreadable"
-    name = document.get("model")
-    if not isinstance(name, str):
-        return "", "no_model"
-    return (name, "") if NAME_PATTERN.fullmatch(name) else ("", "bad_name")
+    """고르기 파일의 (이름, 오류)(files.read_model_choice). lateral_nn_choice_from과 같은 규칙이다."""
+    return read_model_choice(path, NAME_PATTERN)
 
 
 class LateralNnModels:

@@ -51,5 +51,12 @@ def control_value(payload: bytes, name: str) -> Any:
 
 
 def control_engaged(payload: bytes) -> bool:
-    """결합 중이거나 조향 중인가. 보정 초기화·출처 바꾸기와 Panda 플래싱이 이때는 받지 않는다."""
+    """결합 중이거나 조향 중인가."""
     return bool(control_value(payload, "engaged") or control_value(payload, "active"))
+
+
+def engaged_now(control: Any) -> bool:
+    """control(ControlState의 IpcReader)이 살아 있고 결합(또는 조향) 중인가. controlsd가 없거나 멈췄으면 조향도 없다.
+    보정 초기화·출처 바꾸기, 주행 모델 바꾸기, bootstub Panda 플래싱이 이때는 받지 않는다."""
+    latest = control.read_fresh(CONTROL_STATE_MAX_AGE_S)
+    return latest is not None and control_engaged(latest[2])

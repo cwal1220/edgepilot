@@ -186,7 +186,7 @@ export const OVERLAY = new THREE.MeshBasicMaterial({vertexColors: true, transpar
 
 // 도로 위 풋프린트, 모서리가 둥근 길이 x 폭 직사각형 둘레를 미터로: iStyle은 채움, 윤곽선,
 // 모서리 괄호만(1)과 글로, iSize는 길이, 폭과 글로가 사라지는 여백이다. 검은색이면 부드러운 접지 그림자다.
-export const FOOTPRINT = [`
+const FOOTPRINT = [`
   attribute vec3 iSize; attribute vec4 iStyle;
   varying vec2 vQ; varying vec3 vSize; varying vec4 vStyle; varying vec3 vColor; varying float vDepth;
   void main() {
@@ -216,6 +216,12 @@ export const FOOTPRINT = [`
     gl_FragColor = vec4(mix(vColor, vec3(1.0), line * 0.15), alpha);
     #include <colorspace_fragment>
   }`];
+
+// 풋프린트 인스턴스: add(x, y, z, yaw, 판의 길이, 폭, 1, 색, iSize, iStyle). 재질은 공유 유니폼만 쓰므로 모두 같이 쓴다.
+const FOOTPRINT_MATERIAL = shader(...FOOTPRINT);
+export function footprints() {
+  return new Instances(new THREE.PlaneGeometry(1, 1), FOOTPRINT_MATERIAL, {order: 4, extra: {iSize: 3, iStyle: 4}});
+}
 
 // 계획 경로를 HUD 리본만큼 넓은 띠로: HUD 경로 색의 밝은 가장자리, 4 m마다 셰브런, 앞으로 갈수록 흐려진다.
 // uStrength는 HUD가 조향하지 않을 때처럼 띠를 흐리게 한다. 안쪽은 모델이 감속을 계획한 곳에서 호박색, 이어

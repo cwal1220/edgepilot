@@ -38,7 +38,7 @@ def bev_frame(model: bytes, control: bytes, now_ns: int) -> bytes:
     return BEV_FRAME.pack(BEV_FRAME_MAGIC, len(model), len(control), now_ns) + model + control
 
 
-async def bev_frames(hz: float, model_path: str = topic_path(MODEL_STATE_TOPIC),
+async def bev_frames(model_path: str = topic_path(MODEL_STATE_TOPIC),
                      control_path: str = topic_path(CONTROL_STATE_TOPIC), idle_s: float = BEV_IDLE_S,
                      stopping: Callable[[], bool] = lambda: False):
     """BEV 스트림. 새 모델 프레임이면 두 페이로드를 복사해 보낸다. 보드 CPU를 아끼려고 다음 프레임이 나올
@@ -47,7 +47,6 @@ async def bev_frames(hz: float, model_path: str = topic_path(MODEL_STATE_TOPIC),
     끝나지 않으면 uvicorn이 응답이 끝나기를 기다려 매니저의 SIGKILL(3초)까지 내려가지 않는다."""
     model = IpcReader(model_path, MODEL_STATE_SIZE)
     control = IpcReader(control_path, CONTROL_STATE_SIZE)
-    period = 1.0 / min(max(hz, 1.0), BEV_MAX_HZ)
     sent_seq = None
     next_frame = sent_at = 0.0
     while not stopping():
@@ -60,7 +59,7 @@ async def bev_frames(hz: float, model_path: str = topic_path(MODEL_STATE_TOPIC),
             yield bev_frame(latest[2] if send else b"", current[2] if current is not None else b"", boottime_ns())
             sent_at = now
             if send:
-                sent_seq, next_frame, pending = latest[0], now + period - BEV_RETRY_S, False
+                sent_seq, next_frame, pending = latest[0], now + 1.0 / BEV_MAX_HZ - BEV_RETRY_S, False
         if pending:
             wait = next_frame - now  # 보낼 프레임이 있다: 보낼 차례까지
         elif latest is None:
