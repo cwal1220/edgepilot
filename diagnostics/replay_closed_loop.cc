@@ -26,6 +26,12 @@
 //   --lane-filter W            차선선 시간 필터의 새 측정 가중(planning/lane_line_filter, 1이면 끈다).
 //   --lateral-nn m.json        학습한 토크 모델(docs/lateral-nn.md). --steering의 nn_feedforward가 켜져 있을 때 쓴다.
 //   --camera-lever a,b         카메라 레버 a − b·v²(m, kDefaultCameraLeverM). 0,0이면 카메라 점이 차체 축으로 나아간다.
+//   --split-anchor 0|1         차로가 갈라질 때 이어지는 선에 붙이기(LaneSplitConfig::enabled). 주지 않으면
+//                              --steering의 lane_split_anchor(기본 켬)를 따른다.
+//   --split-blinker 0|1        깜빡이 쪽 갈라짐 따르기(LaneSplitConfig::follow_blinker). 주지 않으면 --steering의
+//                              lane_split_follow_blinker(기본 켬)를 따른다.
+//   --lane-split s,f,l,r       붙이기의 수치(LaneSplitConfig: excess_start_m, excess_full_m, lookahead_s, ref_rc_s).
+// CSV 열은 diagnostics/README.md의 replay_closed_loop에 있다.
 #include "car/car_specs.h"
 #include "car/hyundai_can.h"
 #include "car/vehicle_can.h"
@@ -87,6 +93,9 @@ struct Options {
     std::optional<std::array<float, 3>> torque;  // factor, offset, friction
     const char *steering_path = nullptr;
     const char *lateral_nn = nullptr;
+    std::optional<std::array<float, 4>> lane_split;  // excess_start, excess_full, lookahead_s, ref_rc_s
+    int split_anchor = -1;   // -1이면 --steering의 lane_split_anchor
+    int split_blinker = -1;  // -1이면 --steering의 lane_split_follow_blinker
     float camera_shift = 0.0f;
     float wn = 16.0f, zeta = 3.0f;
     float path_lag = kDefaultPathLagS;
@@ -101,7 +110,8 @@ struct Options {
                  "       [--path-lag S] [--sad S] [--kp KP] [--ki KI] [--laf LAF] [--driver-high T]\n"
                  "       [--driver-low T] [--driver-release N] [--steering steering.json] [--camera-shift D]\n"
                  "       [--torque factor,offset,friction] [--lane-filter W] [--lateral-nn m.json]\n"
-                 "       [--camera-lever a,b]\n"
+                 "       [--camera-lever a,b] [--split-anchor 0|1] [--split-blinker 0|1]\n"
+                 "       [--lane-split start,full,lookahead,ref_rc]\n"
                  "       <out.csv|-> <events.bin...>\n",
                  argv0);
     std::exit(2);
@@ -162,6 +172,15 @@ Options parse_options(int argc, char **argv) {
             args.read(&o.path_lag, 0.0, 1.0);
         } else if (args.is("--camera-lever")) {
             args.read_list(o.camera_lever.data(), 2);
+        } else if (args.is("--lane-split")) {
+            std::array<float, 4> split{};
+            args.read_list(split.data(), 4);
+            if (split[1] <= split[0] || split[2] <= 0.0f || split[3] <= 0.0f) args.fail();
+            o.lane_split = split;
+        } else if (args.is("--split-anchor")) {
+            args.read(&o.split_anchor, 0, 1);
+        } else if (args.is("--split-blinker")) {
+            args.read(&o.split_blinker, 0, 1);
         } else if (args.is_option()) {
             args.fail();
         } else {
@@ -326,6 +345,17 @@ int main(int argc, char **argv) {
 
     LateralPlanner planner(steering);
     if (opt.lane_filter) planner.set_lane_filter_weight(*opt.lane_filter);
+    LaneSplitConfig split = lane_split_config(steering);
+    if (opt.split_anchor >= 0) split.enabled = opt.split_anchor != 0;
+    if (opt.split_blinker >= 0) split.follow_blinker = opt.split_blinker != 0;
+    if (opt.lane_split) {
+        const auto &v = *opt.lane_split;
+        split.excess_start_m = v[0];
+        split.excess_full_m = v[1];
+        split.lookahead_s = v[2];
+        split.ref_rc_s = v[3];
+    }
+    planner.set_lane_split(split);
     LateralControllerConfig cfg;
     cfg.force_engaged = true;
     cfg.steering_params = steering;
@@ -362,7 +392,7 @@ int main(int argc, char **argv) {
         std::fprintf(out,
                      "t,seg,v_kph,active,block,k_des,k_sim,k_rec,a_cmd,a_act,"
                      "angle_sim,angle_rec,t_des,t_apply,t_rec,driver,active_rec,dy,dpsi,"
-                     "lane_y,lane_ok,clamped,k_path,delay,nn,ff,bank\n");
+                     "lane_y,lane_ok,clamped,k_path,delay,nn,ff,bank,ly0,ry0,olp,orp,lw,dprob,mp,spw,sps,ty,sref\n");
     // 진행 곡률: 시뮬과 녹화의 조향각 곡률을 같은 지연선에 지나게 해, 시뮬이 녹화와 같으면 자세 차이도 0이다
     const int path_lag_frames = static_cast<int>(std::lround(opt.path_lag / kDtCtrl));
     DelayLine sim_path(path_lag_frames), rec_path(path_lag_frames);
@@ -532,15 +562,23 @@ int main(int argc, char **argv) {
             const bool lane_ok = have_model && ms_sim.lane_probabilities[1] >= kLaneSureProbability &&
                                  ms_sim.lane_probabilities[2] >= kLaneSureProbability;
             const float lane_y = lane_ok ? 0.5f * (ms_sim.lanes[1][0].y + ms_sim.lanes[2][0].y) : 0.0f;
+            // 시뮬 차에서 본 자차 두 선(x=0)과 바깥 두 선의 확률. 모델이 아직 없으면 0이다.
+            const float left_y0 = have_model ? ms_sim.lanes[1][0].y : 0.0f;
+            const float right_y0 = have_model ? ms_sim.lanes[2][0].y : 0.0f;
+            const float outer_left_prob = have_model ? ms_sim.lane_probabilities[0] : 0.0f;
+            const float outer_right_prob = have_model ? ms_sim.lane_probabilities[3] : 0.0f;
             std::fprintf(out,
                          "%.3f,%d,%.2f,%d,%s,%.6f,%.6f,%.6f,%.4f,%.4f,%.3f,%.3f,"
-                         "%d,%d,%d,%d,%d,%.4f,%.5f,%.4f,%d,%d,%.6f,%.3f,%d,%.4f,%.4f\n",
+                         "%d,%d,%d,%d,%d,%.4f,%.5f,%.4f,%d,%d,%.6f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,"
+                         "%.3f,%.3f,%d,%.3f,%d,%.3f,%.3f\n",
                          sim_t - route_t0, resync ? 0 : segment, ex.v_kph, r.active ? 1 : 0,
                          block_reason_name(r.active_block), r.desired_curvature, k_sim, ex.k_rec, a_cmd, a_act,
                          angle_sim, ex.angle_rec, r.desired_torque, r.apply_torque, ex.apply_rec, ex.driver_torque,
                          static_cast<int>(ex.active_rec), dy, dpsi, lane_y, lane_ok ? 1 : 0, clamped, k_path,
                          controller.plan_delay_s(), r.nn_feedforward_used ? 1 : 0, r.feedforward,
-                         controller.road_bank_lat_accel());
+                         controller.road_bank_lat_accel(), left_y0, right_y0, outer_left_prob, outer_right_prob,
+                         target.lane_width_m, target.lane_d_prob, target.uses_model_path ? 1 : 0,
+                         target.lane_split_weight, target.lane_split_side, target.target_y_m, target.lane_split_ref_m);
         }
         clamped = 0;
     };

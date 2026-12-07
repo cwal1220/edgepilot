@@ -166,6 +166,7 @@ void DesireHelper::update(const VehicleCanState &vehicle, float v_ego, bool lat_
     lane_change_timer_ = changing ? lane_change_timer_ + kDtMdl : 0.0;
     // 상류: 조향하지 않는 동안 켜 둔 깜빡이는 조향이 다시 켜지면 새로 켠 것으로 본다
     previous_one_blinker_ = road_edge_blocked ? false : one_blinker && lat_active;
+    fresh_blinker_ = one_blinker && used_blinker_ == 0 && turn_direction_ == 0 ? blinker_direction : 0;
     desire_ = changing && direction_ == -1  ? Desire::LaneChangeLeft
               : changing && direction_ == 1 ? Desire::LaneChangeRight
                                             : Desire::None;

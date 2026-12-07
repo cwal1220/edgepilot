@@ -96,6 +96,14 @@ struct SteeringParams {
     bool laneless_mode = false;
     // 이 속도 미만에서는 깜빡이를 켜도 차선 변경을 시작하지 않는다(상류 LANE_CHANGE_SPEED_MIN은 20 mph).
     float lane_change_min_speed_kph = 30.0f;
+    // Lane 모드에서 도로 끝 차로가 넓어지며 갈라질 때(좌회전 포켓, 우회전 차로, 버스베이) 두 선의 가운데 대신 이어지는
+    // 선(가장 왼쪽 차로는 오른쪽 선, 가장 오른쪽 차로는 왼쪽 선)에서 넓어지기 전 폭의 절반을 따른다
+    // (params/README.md의 lane_split_anchor, planning/lateral_planner.h의 LaneSplitConfig).
+    bool lane_split_anchor = true;
+    // lane_split_anchor가 켜져 있을 때, 아직 쓰지 않은 깜빡이를 도로 끝 쪽으로 켜면 이어지는 선 대신 그쪽 선을 따라
+    // 갈라지는 차로(포켓, 우회전 차로, 출구)로 간다. 차선 변경이나 회전에 쓴 깜빡이를 켜 둔 것은 보지 않는다
+    // (params/README.md의 lane_split_follow_blinker).
+    bool lane_split_follow_blinker = true;
 };
 
 // 제어 타이밍(파일에서 읽지 않는 고정값). 낡음 판정은 상류도 고정 규칙이다(메시지 주기의 10배, CAN 버스는 0.5초).

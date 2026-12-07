@@ -43,6 +43,9 @@ public:
     // 깜빡이를 켜고 회전하는 중(모델에 회전 desire를 준다). -1 왼쪽, 1 오른쪽, 0 아님
     int turn_direction() const { return turn_direction_; }
     bool turning() const { return turn_direction_ != 0; }
+    // 켜져 있고 아직 차선 변경·회전에 쓰지 않은 깜빡이 쪽(-1 왼쪽, 1 오른쪽, 0 없음). 차로가 갈라질 때 그쪽 차로를
+    // 따를지 정한다(LaneSplitConfig::follow_blinker). 변경을 마친 뒤 그대로 켜 둔 깜빡이는 쓴 것으로 본다.
+    int fresh_blinker() const { return fresh_blinker_; }
     // 켜 달라는 방향지시등(-1 왼쪽, 1 오른쪽, 0 없음): 웹 명령으로 켜고 기다리는 동안과 그 변경을 마칠 때까지. 넛지로
     // 시작한 변경은 운전자의 깜빡이 그대로다.
     int blinker_request() const { return signal_side_ != 0 ? signal_side_ : web_change_ ? direction_ : 0; }
@@ -67,6 +70,7 @@ private:
     // 이 쪽 깜빡이(-1 왼쪽, 1 오른쪽)로는 차선 변경을 하지 않는다(이미 했거나, 취소했거나, 그 깜빡이로 회전했다).
     // 깜빡이를 끄거나 반대쪽으로 바꾸면 푼다. 0이면 막지 않는다.
     int used_blinker_ = 0;
+    int fresh_blinker_ = 0;
     // 깜빡이를 켤 때마다 1씩 는다. 변경을 시작한 켜짐이 그대로면 마친 뒤 막고, 그 사이 껐다 켰으면 새 신호로 본다.
     unsigned blinker_activation_ = 0;
     unsigned change_activation_ = 0;

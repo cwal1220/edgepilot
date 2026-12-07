@@ -118,14 +118,17 @@ public:
         }
         left_prob_ = model.lane_probabilities[1];
         right_prob_ = model.lane_probabilities[2];
+        outer_left_prob_.update(model.lane_probabilities[0]);
+        outer_right_prob_.update(model.lane_probabilities[3]);
         lane_change_scale_ = 1.0;
         left_std_ = model.lane_stds[1];
         right_std_ = model.lane_stds[2];
     }
 
-    // 폭/std 보정을 반영한 유효 확률과 폭 추정을 갱신한다. 랜리스 모드에서도
-    // 매 프레임 호출해야 폭 필터와 로그 값이 멈추지 않는다.
-    void update_probabilities(float v_ego) {
+    // 폭/std 보정을 반영한 유효 확률과 폭 추정, 차로 갈라짐 붙이기를 갱신한다. 랜리스 모드에서도
+    // 매 프레임 호출해야 폭 필터와 로그 값이 멈추지 않는다. blinker는 아직 차선 변경·회전에 쓰지 않은 깜빡이 쪽이다
+    // (DesireHelper::fresh_blinker, LaneSplitConfig::follow_blinker).
+    void update_probabilities(float v_ego, int blinker) {
         std::array<double, kTrajectorySize> width{};
         for (int i = 0; i < kTrajectorySize; ++i) width[i] = right_y_[i] - left_y_[i];
 
@@ -189,26 +192,39 @@ public:
 
         const double certainty = left_prob * right_prob;
         lane_width_certainty_.update(certainty);
+        update_split(width, v_ego, blinker);
         // 양쪽이 다 보일 때만 폭을 학습한다. estimate는 certainty보다 시정수가 10배
         // 길어(약 10초 대 1초), 한 번 오염되면 재획득 직후 그대로 신뢰된다.
-        if (certainty > kWidthLearnMinCertainty) lane_width_estimate_.update(std::fabs(right_y_[0] - left_y_[0]));
+        // 도로 끝 차로가 갈라지는 동안(split_active_)은 배우지 않는다: 학습 폭은 한쪽 선이 흐릴 때 다른 선에서 둘
+        // 거리이고 기준 폭이 없을 때의 기준이라, 넓어진 폭을 배우면 갈라지는 차로 사이로 간다.
+        if (certainty > kWidthLearnMinCertainty && !split_active_) lane_width_estimate_.update(std::fabs(width[0]));
         const double speed_width = interp(v_ego, kLaneWidthSpeed.data(), kLaneWidth.data(), kLaneWidthSpeed.size());
         lane_width_ = lane_width_certainty_.value() * lane_width_estimate_.value() +
                       (1.0 - lane_width_certainty_.value()) * speed_width;
         d_prob_ = left_prob + right_prob - left_prob * right_prob;
     }
 
+    void set_split(const LaneSplitConfig &config) { split_ = config; }
+
     std::array<std::array<double, 3>, kTrajectorySize> lane_path(
         const std::array<double, kTrajectorySize> &path_t,
         std::array<std::array<double, 3>, kTrajectorySize> path) const {
-        const double half_width = std::min(4.0, lane_width_) * 0.5;
+        const double half_width = std::min(kMaxLaneWidthM, lane_width_) * 0.5;
         const double denominator = left_prob_eff_ + right_prob_eff_ + 0.0001;
+        const double split_half_width = 0.5 * split_reference_width();
 
         std::array<double, kTrajectorySize> lane_path_y{};
         for (int i = 0; i < kTrajectorySize; ++i) {
             const double from_left = left_y_[i] + half_width;
             const double from_right = right_y_[i] - half_width;
-            lane_path_y[i] = (left_prob_eff_ * from_left + right_prob_eff_ * from_right) / denominator;
+            double y = (left_prob_eff_ * from_left + right_prob_eff_ * from_right) / denominator;
+            // 갈라짐 붙이기: 붙인 선에서 기준 폭의 절반인 곳으로 가중만큼 옮긴다
+            if (split_weight_ > 0.0) {
+                const double anchor =
+                    split_anchor_side_ > 0 ? right_y_[i] - split_half_width : left_y_[i] + split_half_width;
+                y += split_weight_ * (anchor - y);
+            }
+            lane_path_y[i] = y;
         }
 
         std::array<double, kTrajectorySize> valid_t{};
@@ -249,11 +265,109 @@ public:
         left_prob_ = 0.0;
         right_prob_ = 0.0;
     }
+    // 갈라짐 붙이기의 가중(0~1)과 붙인 쪽(+1 오른쪽 선, -1 왼쪽 선, 0 없음). 재생 CSV용.
+    double split_weight() const { return split_weight_; }
+    int split_side() const { return split_anchor_side_; }
+    // 갈라짐을 재는 기준 폭(m). 붙인 선에서 그 절반인 곳을 따른다. 기준 폭을 아직 못 잡았으면 학습 폭이다.
+    double split_reference_width() const {
+        if (split_ref_valid_) return std::clamp(split_ref_width_, kSplitRefMinM, kMaxLaneWidthM);
+        return std::min(kMaxLaneWidthM, lane_width_);
+    }
 
 private:
+    // 갈라짐 붙이기(LaneSplitConfig)를 한 프레임 진행한다: 붙일 쪽, 목표 가중, 가중, 기준 폭 순서다. 기준 폭은 이번
+    // 프레임에 갈라지는 중인지(split_active_)를 보고 멈추므로 가중 다음에 갱신한다. 꺼지면 목표 가중이 0이라 남은
+    // 가중이 초당 kSplitRatePerS로 빠진다.
+    void update_split(const std::array<double, kTrajectorySize> &width, double v_ego, int blinker) {
+        update_split_side(blinker);
+        const double target = split_target_weight(width, v_ego);
+        update_split_weight(target);
+        split_active_ = target > 0.0 || split_weight_ > 0.0;
+        update_split_reference(width[0], v_ego);
+    }
+
+    // 도로 끝 차로인지: 바깥 선(lanes 0, 3) 확률을 0.5초 거른 값이 kSplitEdgeProb 밑이면 그쪽 끝이고
+    // kSplitNotEdgeProb 위면 아니다. 가장 왼쪽 차로는 오른쪽 선에, 가장 오른쪽 차로는 왼쪽 선에 붙인다(갈라져 생기는
+    // 차로는 끝 쪽에 생긴다). 양쪽 다 끝이면(1차로 도로) 붙이지 않는다. 아직 쓰지 않은 깜빡이가 끝 쪽을 가리키면
+    // 그쪽 선에 붙는다(LaneSplitConfig::follow_blinker).
+    void update_split_side(int blinker) {
+        const auto edge = [](double prob, bool was) {
+            return prob < kSplitEdgeProb ? true : prob > kSplitNotEdgeProb ? false : was;
+        };
+        left_edge_ = edge(outer_left_prob_.value(), left_edge_);
+        right_edge_ = edge(outer_right_prob_.value(), right_edge_);
+        split_side_ = left_edge_ == right_edge_ ? 0 : left_edge_ ? 1 : -1;
+        if (split_.follow_blinker && blinker != 0 && (blinker < 0 ? left_edge_ : right_edge_)) split_side_ = blinker;
+    }
+
+    // 목표 가중: 앞 거리 v·lookahead_s(최소 kSplitMinLookaheadM)의 폭이 기준 폭을 넘은 만큼이다. excess_start_m에서 0,
+    // excess_full_m에서 1. 붙일 쪽이 없거나, 차선 변경 중이거나, 붙일 선이 흐리면 0이다.
+    double split_target_weight(const std::array<double, kTrajectorySize> &width, double v_ego) const {
+        if (!split_.enabled || split_side_ == 0 || lane_change_scale_ < 1.0) return 0.0;
+        if ((split_side_ > 0 ? right_prob_eff_ : left_prob_eff_) <= kSplitLineMinProb) return 0.0;
+        const double x = std::max(kSplitMinLookaheadM, v_ego * split_.lookahead_s);
+        const double excess = interp(x, lane_x_grid().data(), width.data(), width.size()) - split_reference_width();
+        const double span = std::max(1e-3, split_.excess_full_m - split_.excess_start_m);
+        return std::clamp((excess - split_.excess_start_m) / span, 0.0, 1.0);
+    }
+
+    // 가중을 목표 쪽으로 초당 kSplitRatePerS만큼 옮긴다. 붙인 쪽은 가중이 0이 될 때까지 붙잡는다. 붙일 쪽이 바뀌면
+    // (깜빡이를 켜거나 끔) 가중을 0까지 내린 뒤 새 쪽에서 올린다: 쪽만 바로 바꾸면 경로가 두 붙일 곳의 거리(넘친
+    // 폭)만큼 한 프레임에 건너뛴다(재생 11-29 고속 495초: 0.65 m).
+    void update_split_weight(double target) {
+        const bool wanted = target > 0.0;
+        if (wanted && split_anchor_side_ == 0) split_anchor_side_ = split_side_;
+        const bool switching = wanted && split_side_ != split_anchor_side_;
+        const double step = kSplitRatePerS * kDtMdl;
+        split_weight_ = std::clamp(switching ? 0.0 : target, split_weight_ - step, split_weight_ + step);
+        if (split_weight_ <= 0.0) split_anchor_side_ = wanted ? split_side_ : 0;
+    }
+
+    // 기준 폭: 두 선이 또렷하고 갈라지지 않는 동안 가까운 폭(x=0)을 거른다. 좁아지는 쪽은 빨리(kSplitRefDownRcS),
+    // 넓어지는 쪽은 ref_rc_s로 따른다: 테이퍼가 완만하면 앞과 가까운 폭이 같이 넓어져, 대칭으로 거르면 기준이 따라
+    // 올라가 갈라짐을 늦게 알아본다(45 11-26, 39 11-16). 차선 변경이 시작되면 버리고 새 차로에서 다시 잡는다.
+    // 갈라지지 않는데 선이 1초 넘게 흐리면 버린다(학습 폭으로 돌아간다). 붙이는 동안은 꺾여 나가는 선이 흐려도 버리지
+    // 않는다(기준이 바뀌면 경로가 뛴다). 갈라짐이 kSplitMaxDistanceM 넘게 이어지면 넓어진 차로로 보고 다시 거른다:
+    // 넘친 폭이 줄어 가중이 빠지고 차는 넓은 차로의 가운데로 간다.
+    void update_split_reference(double near_width, double v_ego) {
+        if (lane_change_scale_ < 1.0) {
+            split_ref_valid_ = false;
+            split_distance_ = 0.0;
+            return;
+        }
+        split_distance_ = split_active_ ? split_distance_ + std::max(0.0, v_ego) * kDtMdl : 0.0;
+        if (left_prob_eff_ <= kSplitLineMinProb || right_prob_eff_ <= kSplitLineMinProb) {
+            if (!split_active_ && ++split_ref_lost_frames_ > kSplitRefLostFrames) split_ref_valid_ = false;
+            return;
+        }
+        split_ref_lost_frames_ = 0;
+        if (split_active_ && split_distance_ < kSplitMaxDistanceM) return;
+        if (!split_ref_valid_) {
+            split_ref_width_ = near_width;
+            split_ref_valid_ = true;
+            return;
+        }
+        const double rc = near_width < split_ref_width_ ? kSplitRefDownRcS : split_.ref_rc_s;
+        split_ref_width_ += kDtMdl / (rc + kDtMdl) * (near_width - split_ref_width_);
+    }
+
     static constexpr std::array<double, 2> kLaneWidthSpeed = {0.0, 31.0};
     static constexpr std::array<double, 2> kLaneWidth = {2.8, 3.5};
     static constexpr double kWidthLearnMinCertainty = 0.25;
+    // 경로를 만들 때 쓰는 차로 폭의 상한(m): 학습 폭과 갈라짐 기준 폭
+    static constexpr double kMaxLaneWidthM = 4.0;
+    // 갈라짐 붙이기(LaneSplitConfig). 바깥 선 확률이 kSplitEdgeProb 밑이면 도로 끝 차로, kSplitNotEdgeProb 위면
+    // 아니다(사이는 그대로 둔다).
+    static constexpr double kSplitEdgeProb = 0.3;
+    static constexpr double kSplitNotEdgeProb = 0.6;
+    // 붙일 선, 그리고 기준 폭을 재는 두 선의 유효 확률이 이 위여야 한다
+    static constexpr double kSplitLineMinProb = 0.5;
+    static constexpr double kSplitMinLookaheadM = 10.0;  // 폭을 재는 앞 거리의 하한
+    static constexpr double kSplitRatePerS = 2.0;        // 가중 변화율 상한(1/s)
+    static constexpr double kSplitRefMinM = 2.2;         // 기준 폭의 하한
+    static constexpr double kSplitRefDownRcS = 0.5;      // 기준 폭이 좁아지는 쪽 시정수(s)
+    static constexpr int kSplitRefLostFrames = 20;       // 선이 이만큼(모델 20 Hz로 1초) 흐리면 기준 폭을 버린다
+    static constexpr double kSplitMaxDistanceM = 150.0;  // 이보다 길게 넓으면 갈라짐이 아니라 넓은 차로로 본다
     // 유효 확률 변화율 상한(1/s). 0→1에 0.5초.
     static constexpr double kProbRatePerS = 2.0;
     // 대체 판정이 std를 보는 창(모델 20 Hz로 0.5초)
@@ -292,6 +406,20 @@ private:
     double lane_width_ = 3.7;
     double d_prob_ = 0.0;
     LaneLineFilter left_filter_, right_filter_;
+    // 갈라짐 붙이기(LaneSplitConfig)
+    LaneSplitConfig split_;
+    FirstOrderFilter outer_left_prob_{1.0, 0.5};  // 바깥 선(lanes 0, 3) 확률, 0.5초 거름
+    FirstOrderFilter outer_right_prob_{1.0, 0.5};
+    bool left_edge_ = false;  // 가장 왼쪽 차로다(바깥 왼쪽 선이 없다)
+    bool right_edge_ = false;
+    int split_side_ = 0;            // 이번 프레임에 붙일 쪽(update_split_side)
+    int split_anchor_side_ = 0;     // 지금 붙인 쪽. 가중이 0이 될 때까지 붙잡는다
+    double split_weight_ = 0.0;     // 붙이기 가중(0~1, 변화율 제한)
+    bool split_active_ = false;     // 갈라지는 중(목표 가중이나 가중이 0보다 크다): 기준 폭과 학습 폭을 멈춘다
+    double split_distance_ = 0.0;   // 이번 갈라짐에서 달린 거리(m)
+    double split_ref_width_ = 0.0;  // 기준 폭(가까운 폭을 거른 값)
+    bool split_ref_valid_ = false;
+    int split_ref_lost_frames_ = 0;
 };
 
 // MPC 노드 시각의 기준 횡위치와 heading.
@@ -337,6 +465,13 @@ MpcReferences mpc_references(const std::array<std::array<double, 3>, kTrajectory
 
 }  // namespace
 
+LaneSplitConfig lane_split_config(const SteeringParams &steering) {
+    LaneSplitConfig config;
+    config.enabled = steering.lane_split_anchor;
+    config.follow_blinker = steering.lane_split_follow_blinker;
+    return config;
+}
+
 struct LateralPlanner::Impl {
     explicit Impl(const SteeringParams &steering) { update_params(steering); }
 
@@ -346,6 +481,7 @@ struct LateralPlanner::Impl {
         desire_params.lane_change_min_speed_mps = steering.lane_change_min_speed_kph / 3.6;
         desire_helper.update_params(desire_params);
         laneless_mode = steering.laneless_mode;
+        lane_planner.set_split(lane_split_config(steering));
     }
 
     LateralTarget update(const ModelState &model, const VehicleCanState &vehicle, const LateralPlannerInput &in) {
@@ -361,7 +497,7 @@ struct LateralPlanner::Impl {
             path_t[i] = model_t_idx(i);
         }
 
-        lane_planner.update_probabilities(v_ego);
+        lane_planner.update_probabilities(v_ego, desire_helper.fresh_blinker());
         if (laneless_mode) return upstream_target(model, v_ego, measured_curvature);
         // 여기부터는 Lane 모드다(laneless 모드는 위에서 upstream_target으로 끝난다).
         const bool use_model_path = update_path_source();
@@ -502,6 +638,9 @@ struct LateralPlanner::Impl {
         target->lane_left_std = static_cast<float>(lane_planner.left_std());
         target->lane_right_std = static_cast<float>(lane_planner.right_std());
         target->lane_d_prob = static_cast<float>(d_prob);
+        target->lane_split_weight = static_cast<float>(lane_planner.split_weight());
+        target->lane_split_side = lane_planner.split_side();
+        target->lane_split_ref_m = static_cast<float>(lane_planner.split_reference_width());
         target->target_y_m = static_cast<float>(target_y);
         target->desire = desire_helper.desire();
         target->lane_change_state = desire_helper.lane_change_state();
@@ -575,6 +714,8 @@ LateralPlanner::~LateralPlanner() = default;
 void LateralPlanner::update_params(const SteeringParams &params) { impl_->update_params(params); }
 
 void LateralPlanner::set_lane_filter_weight(double weight) { impl_->lane_planner.set_filter_weight(weight); }
+
+void LateralPlanner::set_lane_split(const LaneSplitConfig &config) { impl_->lane_planner.set_split(config); }
 
 LateralTarget LateralPlanner::update(const ModelState &model, const VehicleCanState &vehicle,
                                      const LateralPlannerInput &in) {

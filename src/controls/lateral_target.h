@@ -71,4 +71,9 @@ struct LateralTarget {
     float lane_left_std = 0.0f;
     float lane_right_std = 0.0f;
     float lane_d_prob = 0.0f;
+    // 차로 갈라짐 붙이기(LaneSplitConfig)의 가중(0~1)과 붙인 쪽(+1 오른쪽 선, -1 왼쪽 선, 0 없음). 제어에는 쓰지 않는다
+    // (replay_closed_loop CSV의 spw, sps, sref).
+    float lane_split_weight = 0.0f;
+    int lane_split_side = 0;
+    float lane_split_ref_m = 0.0f;  // 갈라짐을 재는 기준 폭(m)
 };

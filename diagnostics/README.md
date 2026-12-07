@@ -94,6 +94,12 @@ stretch starts from the real pose.
   [Closed-loop replay](../docs/closed-loop-replay.md).
 - `--torque F,O,R`: substitutes torqued values (factor, offset, friction) to see
   the behaviour once they are valid.
+- Lane splits: `--split-anchor 0|1` and `--split-blinker 0|1` override
+  `lane_split_anchor` and `lane_split_follow_blinker` of `--steering`;
+  `--lane-split s,f,l,r` sets the anchoring numbers (`LaneSplitConfig`: the
+  width excess where it starts and where it is full, m, the look-ahead time, s,
+  and the reference width's widening time constant, s). See
+  [Lane splits](../docs/lateral-control.md#lane-splits).
 - In laneless mode no lane holds the position, so the closed loop diverges
   (2 m clamp). Use it only in Lane mode.
 
@@ -102,7 +108,13 @@ output. Give `-` as the output path when no CSV is needed. Besides the earlier
 columns, the CSV has `k_path` (the simulated path curvature), `delay` (the
 path delay the controller used), `nn` and `ff` (whether the learned torque
 model was blended in, and the feed-forward in lateral-acceleration units) and
-`bank` (the controller's road-bank estimate). Plant identification
+`bank` (the controller's road-bank estimate). For lane splits it has `ly0` and
+`ry0` (the simulated car's ego lines at x = 0, m, + right), `olp` and `orp`
+(the outer-left and outer-right line probabilities), `lw` (the planner's lane
+width), `dprob` (the lane path's share of the blend), `mp` (1 while the model
+path is used), `spw`, `sps` and `sref` (the split anchoring weight, its side,
++1 right line and −1 left line, and the reference width, m) and `ty` (the
+target lateral position, m). Plant identification
 and how to read the score are in
 [Closed-loop replay](../docs/closed-loop-replay.md).
 

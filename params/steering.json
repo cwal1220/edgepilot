@@ -14,6 +14,8 @@
   "angle_offset_deg": -1.77,
   "torque_lat_accel_offset": -0.23,
   "lane_path_weight": 3.0,
+  "lane_split_anchor": true,
+  "lane_split_follow_blinker": true,
   "min_steer_speed_mps": 0.5,
   "laneless_mode": false,
   "lane_change_min_speed_kph": 30.0,

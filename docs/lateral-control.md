@@ -26,6 +26,7 @@ Each rule, where it lives, and where its evidence is:
 | Rule | Code | Evidence |
 | --- | --- | --- |
 | Lane probability falls with lane width from 4.5 to 5.5 m (upstream 4 to 5 m) | `lateral_planner.cc`, lane probabilities | [Lane width](#lane-width) |
+| An edge lane that widens keeps to the line that continues, or with a fresh blinker toward the split follows it | `lateral_planner.cc`, `LaneSplitConfig` | [Lane splits](#lane-splits) |
 | The switch to the model path reads the smallest lane std of the last 0.5 s, on a 0.25 to 0.5 band | `lateral_planner.cc`, `switch_std_mod` | [Lane std](#lane-std) |
 | Without lanes the target is the plan-yaw law, mixed in over 0.5 s and out over 0.25 s | `lateral_planner.cc`, `update_path_source` | [Model path](#model-path) |
 | The lane MPC starts from 25 % measured curvature | `kMeasuredCurvatureSeed` | [Lane MPC](#lane-mpc) |
@@ -54,6 +55,100 @@ switched 14.7 times a minute, and the distance to the right line moved 3.7
 times as much as elsewhere. The band is 0.5 m higher. On the drives the 99th
 percentile of the lane width was 4.69 m, so a width above 5.5 m is still
 refused.
+
+### Lane splits
+
+Where a lane widens because another lane is opening beside it, the middle of
+the two lines is the middle of two lanes. Before the left turn at Samjeon
+station (2026-12-07, and the same on 2026-11-29) the leftmost lane widened
+from 2.6 to 3.5 m over about 3 s: the car followed the middle, about 0.5 m
+toward the pocket, and moved 0.4–0.5 m right over 2 s only when the divider
+appeared. On 2026-12-07 the driver pushed it right before that. The width
+band above does not act at 3.5 m.
+
+So in the edge lane, where the outer line on that side is missing (outer
+line probability, filtered over 0.5 s, below 0.3; back above 0.6), the path
+moves toward the line that continues: in the leftmost lane the right line
+minus half the reference width, in the rightmost lane the left line plus half.
+The weight is 0 until the width 1.5 s ahead (at least 10 m) is 0.2 m over
+the reference, 1 at 0.5 m, and moves at 2 per second. The reference is the
+near width, following a narrowing over 0.5 s and a widening over 3 s; it
+stops while the lane widens and starts again from the new lane after a lane
+change. After 150 m of widening the reference follows again, so a lane that
+simply stays wide goes back to its middle in a few seconds. While it anchors
+the learned lane width (the distance kept from one line when the other is
+faint) is not updated either. The setting is `lane_split_anchor`.
+
+Closed-loop replay (`replay_closed_loop`, driver threshold 250 so that the
+driver's own push does not end the simulation) of the pocket on the drives
+that took that turn in Lane mode or replayed in Lane mode:
+
+| Drive | Offset from the through lane's centre when the divider appears, m | Drift away from the right line, m |
+| --- | ---: | ---: |
+| 2026-12-07 (66) | 0.53 → 0.15 | 0.45 → 0.10 |
+| 2026-11-29 (61) | 0.49 → 0.14 | 0.60 → 0.26 |
+| 2026-11-26 (45) | 0.42 → 0.26 | 0.44 → 0.32 |
+| 2026-11-16 (39, Laneless drive) | 0.43 → 0.31 | 0.58 → 0.48 |
+
+On 45 and 39 the model shows the widening late and the near width grows
+with the far one, so less is left to take. Three things did worse:
+
+- The learned lane width as the reference (time constant 10 s) fired 1 s
+  later on 2026-12-07: after the lane change it still held the previous
+  lane's 3.2 m, against 2.6 m for the leftmost lane.
+- A reference that followed widening as fast as narrowing (1 s) rose with
+  the gradual tapers of 45 and 39 and took a quarter of the gain there.
+- Lower start thresholds (0.15 and 0.1 m) took 2–4 cm more on 45 and 39 and
+  were active twice and three times as long.
+
+On 16 drives (9.8 h, town, ring road and motorway, 2026-11-07 to 12-07) it
+was active 5.5 % of the time, 88 times an hour, mostly without a visible
+move. 7.5 times an hour it moved the simulated car more than 0.15 m from
+the old path for over a second; the 12 largest (0.3–0.7 m) were all real
+splits on video: three passes of the same exit gore, a motorway exit, an
+on-ramp merge, a ramp fork, a lane widening where a work-zone barrier ended,
+and town right-side widenings. In each the car kept to the lane that went
+on. The time within 0.2 m of a line stayed at 3.42 %, and the RMS rate of
+the desired curvature rose 2 %.
+
+With a blinker toward the split the anchoring works against the driver: at
+exits and right-turn lanes it held the line of the lane they were leaving.
+So a blinker that has not been used for a lane change or a turn
+(`DesireHelper::fresh_blinker`) and points to the edge turns the anchor
+round: the path follows the outer line, plus or minus half the reference
+width, into the new lane. A blinker left on after a lane change does not
+count. On 2026-12-07 it stayed on after the move into the leftmost lane and
+the driver pushed toward the through lane; on 2026-11-29 (motorway, 2421 s)
+the same pattern took an exit, and the signals cannot tell the two apart.
+When the side changes while the path is anchored (the blinker comes on or
+goes off mid-split), the weight goes down to 0 and comes up again on the new
+side, at the same 2 per second, so the path crosses over in about a second.
+Switching the side at once, as first written, moved the path by the whole
+width excess in one frame: in hands-off replay of 11 drives 5 times by
+more than 0.2 m, up to 0.65 m (2026-11-29, motorway, 495 s). The setting is
+`lane_split_follow_blinker`.
+
+Hands-off replay (driver threshold 10000) of the 20 splits on 13 drives with
+the blinker toward the edge, distance from where the car really went (m,
+largest / 2 s after the split):
+
+| Splits | Before anchoring | Anchoring | With the blinker |
+| --- | --- | --- | --- |
+| All 20 | 0.88 / 0.54 | 0.93 / 0.58 | 0.86 / 0.51 |
+| The 8 where it acted | 0.68 / 0.52 | 0.75 / 0.57 | 0.62 / 0.45 |
+
+The 8 were exit ramps, right-turn lanes, a right branch and lane changes;
+in none did the driver push the other way. On the 16 drives the whole-drive
+figures did not change, and it moved the car more than 0.15 m for over a
+second 0.4 times an hour, each time toward the blinker on video. The
+Samjeon pocket is unchanged (the blinker there had been used).
+
+Keeping the lane path's share at the anchor weight while anchoring was also
+tried: when the bending line blurs, the blend falls to the probability of
+the continuing line alone (0.7–0.9 on 45 and 39) and the model path pulls
+toward the middle. It took 2–4 cm more on 45 and 39, made the desired
+curvature busier there and held the wrong line at one exit, so it was left
+out.
 
 ### Lane std
 

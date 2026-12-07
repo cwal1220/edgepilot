@@ -16,6 +16,8 @@ constexpr JsonBoolField<SteeringParams> kSteeringBools[] = {
     {"use_live_delay", &SteeringParams::use_live_delay},
     {"nn_feedforward", &SteeringParams::nn_feedforward},
     {"laneless_mode", &SteeringParams::laneless_mode},
+    {"lane_split_anchor", &SteeringParams::lane_split_anchor},
+    {"lane_split_follow_blinker", &SteeringParams::lane_split_follow_blinker},
 };
 constexpr JsonIntField<SteeringParams> kSteeringInts[] = {
     {"steering_pressed_threshold", 0, 500, &SteeringParams::steering_pressed_threshold},

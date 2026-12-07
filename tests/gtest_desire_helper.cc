@@ -350,6 +350,34 @@ TEST(DesireHelper, OneLaneChangePerBlinker) {
     ASSERT_EQ(switching.desire(), Desire::LaneChangeRight);
 }
 
+// 아직 쓰지 않은 깜빡이(fresh_blinker): 켜면 그쪽이고, 차선 변경을 마친 뒤 켜 둔 것과 회전에 쓴 것은 0이다. 껐다
+// 켜거나 반대쪽으로 바꾸면 다시 새 깜빡이다. 차로가 갈라질 때 깜빡이 쪽 차로를 따를지 정한다
+// (LaneSplitConfig::follow_blinker).
+TEST(DesireHelper, FreshBlinkerIsOneNotUsedYet) {
+    DesireHelper helper;
+    run(&helper, 1, with_blinker(0), open_road());
+    EXPECT_EQ(helper.fresh_blinker(), 0);
+    run(&helper, 1, with_blinker(-1), open_road());
+    EXPECT_EQ(helper.fresh_blinker(), -1) << "켜면 그쪽";
+    change_left(&helper);
+    EXPECT_EQ(helper.fresh_blinker(), 0) << "변경을 마친 뒤 켜 둔 깜빡이는 쓴 것이다";
+    run(&helper, 1, with_blinker(0), open_road());
+    run(&helper, 1, with_blinker(-1), open_road());
+    EXPECT_EQ(helper.fresh_blinker(), -1) << "껐다 켜면 새 깜빡이";
+    run(&helper, 1, with_blinker(1), open_road());
+    EXPECT_EQ(helper.fresh_blinker(), 1) << "반대쪽으로 바꾸면 그쪽";
+
+    constexpr float kCitySpeedMps = 45.0f / 3.6f;
+    DesireHelper turning;
+    VehicleCanState wheel = with_blinker(-1);
+    wheel.steering_angle_deg = 60.0f;
+    run(&turning, 1, with_blinker(-1), open_road(), kCitySpeedMps);
+    run(&turning, 1, wheel, open_road(), kCitySpeedMps);
+    EXPECT_EQ(turning.fresh_blinker(), 0) << "회전 중";
+    run(&turning, 20, with_blinker(-1), open_road(), kCitySpeedMps);
+    EXPECT_EQ(turning.fresh_blinker(), 0) << "회전에 쓴 깜빡이를 켜 둔 것";
+}
+
 // 깜빡이를 켜고 교차로를 돌면(핸들 45도 이상) 차선 변경이 아니라 회전이다: 대기 중이면 끄고, 변경 중이면
 // 그만두며, 모델에는 회전 desire를 주고, 그 깜빡이로는 차선 변경을 다시 시작하지 않는다. 회전하려고 감속하는
 // 동안은 회전 쪽으로 밀어도 차선 변경을 시작하지 않는다.

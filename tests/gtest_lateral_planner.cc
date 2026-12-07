@@ -507,4 +507,104 @@ TEST(LateralPlanner, LanePathWeightStrengthensCentering) {
     EXPECT_LT(stronger, upstream * 1.2f) << "가중치 3은 더 강하게 되돌린다";
 }
 
+// 차로 갈라짐 테스트(LaneSplitConfig)의 도로. 자차 차로 폭 2.6 m, 바깥 선은 3 m 더 밖이다. 차가 s m를 달렸을 때의
+// 모델 출력이며, 꺾이는 쪽(side -1 왼쪽, 1 오른쪽) 선이 kSplitTaperStartM부터 kSplitTaperLengthM에 걸쳐
+// kSplitTaperOutM 바깥으로 벌어진다(좌회전 포켓, 우회전 차로의 테이퍼). outer_left/outer_right는 바깥 선 확률이다
+// (0.05면 그쪽이 도로 끝).
+constexpr float kSplitSpeedMps = 19.0f;
+constexpr double kSplitTaperStartM = 150.0;
+constexpr double kSplitTaperLengthM = 40.0;
+constexpr double kSplitTaperOutM = 0.7;
+constexpr double kSplitTaperEndM = kSplitTaperStartM + kSplitTaperLengthM;
+
+ModelState split_road_at(double s, int side, float outer_left, float outer_right) {
+    ModelState ms{};
+    ms.valid = 1;
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        const double x = 192.0 * (i / 32.0) * (i / 32.0);
+        const double bend = kSplitTaperOutM * std::clamp((s + x - kSplitTaperStartM) / kSplitTaperLengthM, 0.0, 1.0);
+        const float left = static_cast<float>(-1.3 - (side < 0 ? bend : 0.0));
+        const float right = static_cast<float>(1.3 + (side > 0 ? bend : 0.0));
+        ms.plan[i] = {kSplitSpeedMps * model_t_idx(i), 0.0f, 0.0f};
+        ms.lanes[0][i] = {left - 3.0f, 0.0f};
+        ms.lanes[1][i] = {left, 0.0f};
+        ms.lanes[2][i] = {right, 0.0f};
+        ms.lanes[3][i] = {right + 3.0f, 0.0f};
+    }
+    ms.lane_probabilities[0] = outer_left;
+    ms.lane_probabilities[1] = ms.lane_probabilities[2] = 0.9f;
+    ms.lane_probabilities[3] = outer_right;
+    for (int l = 0; l < 4; ++l) ms.lane_stds[l] = 0.05f;
+    ms.desire_state[0] = 1.0f;
+    return ms;
+}
+
+struct SplitRun {
+    float end_y = 0.0f;     // 마지막 목표 위치(m, + 오른쪽)
+    float max_step = 0.0f;  // 처음 1초 뒤 한 프레임 목표 위치 변화의 최댓값(m)
+};
+
+// 갈라지는 도로를 테이퍼 끝 + extra_m까지 달린다. blinker(-1 왼쪽, 1 오른쪽)는 blinker_from_m부터 켜 둔다.
+SplitRun drive_split(const SteeringParams &steering, int side, float outer_left, float outer_right,
+                     double extra_m = 0.0, int blinker = 0, double blinker_from_m = 0.0) {
+    LateralPlanner planner(steering);
+    SplitRun result;
+    LateralTarget r;
+    float prev = 0.0f;
+    int frame = 0;
+    for (double s = 0.0; s <= kSplitTaperEndM + extra_m; s += kSplitSpeedMps * 0.05, ++frame) {
+        VehicleCanState vehicle;
+        vehicle.left_blinker = blinker < 0 && s >= blinker_from_m;
+        vehicle.right_blinker = blinker > 0 && s >= blinker_from_m;
+        r = planner.update(split_road_at(s, side, outer_left, outer_right), vehicle, steering_input(kSplitSpeedMps));
+        if (frame > 20) result.max_step = std::max(result.max_step, std::fabs(r.target_y_m - prev));
+        prev = r.target_y_m;
+    }
+    EXPECT_FALSE(r.uses_model_path);
+    result.end_y = r.target_y_m;
+    return result;
+}
+
+// 차로가 갈라질 때(lane_split_anchor): 가장 왼쪽 차로(바깥 왼쪽 선 없음)의 왼쪽 선이 바깥으로 꺾이면 경로는 두 선의
+// 가운데로 가지 않고 오른쪽 선에서 넓어지기 전 폭의 절반에 남는다. 가운데 차로(바깥 선이 다 보임)는 예전처럼 가운데로
+// 간다. 가장 오른쪽 차로는 거울처럼 왼쪽 선에 붙는다. 넓어진 채로 150 m 넘게 이어지면 갈라짐이 아니라 넓은 차로로
+// 보고 천천히 가운데로 돌아간다.
+TEST(LateralPlanner, LaneSplitKeepsTheEdgeLaneOnTheContinuingLine) {
+    SteeringParams anchor;
+    SteeringParams off;
+    off.lane_split_anchor = false;
+    // 넓어진 차로의 가운데는 0.35 m 바깥이다
+    EXPECT_LT(drive_split(off, -1, 0.05f, 0.9f).end_y, -0.3f) << "끄면 넓어진 차로의 가운데(왼쪽)로 간다";
+    const SplitRun left_edge = drive_split(anchor, -1, 0.05f, 0.9f);
+    EXPECT_NEAR(left_edge.end_y, 0.0f, 0.08f) << "가장 왼쪽 차로: 오른쪽 선에서 넓어지기 전 폭의 절반";
+    EXPECT_LT(left_edge.max_step, 0.04f) << "한 번에 옮기지 않는다";
+    EXPECT_LT(drive_split(anchor, -1, 0.9f, 0.9f).end_y, -0.3f) << "가운데 차로는 그대로 가운데";
+    EXPECT_NEAR(drive_split(anchor, 1, 0.9f, 0.05f).end_y, 0.0f, 0.08f) << "가장 오른쪽 차로: 왼쪽 선에 붙는다";
+    EXPECT_GT(drive_split(off, 1, 0.9f, 0.05f).end_y, 0.3f);
+    const SplitRun stays_wide = drive_split(anchor, -1, 0.05f, 0.9f, 400.0);
+    EXPECT_LT(stays_wide.end_y, -0.3f) << "150 m 넘게 넓으면 넓은 차로의 가운데로 돌아간다";
+    EXPECT_LT(stays_wide.max_step, 0.04f) << "돌아갈 때도 천천히";
+}
+
+// 아직 쓰지 않은 깜빡이를 갈라지는 쪽으로 켜면(lane_split_follow_blinker) 그쪽 선 ± 폭/2를 따라 새 차로로 간다.
+// 왼쪽 선은 0.7 m 꺾여 -2.0 m이므로 그 선에서 1.3 m 안쪽은 -0.7 m다. 붙이는 중에 깜빡이를 켜면 가중을 0까지 내린
+// 뒤 새 쪽에서 올려, 경로가 두 붙일 곳 사이를 한 번에 건너뛰지 않는다.
+TEST(LateralPlanner, LaneSplitFollowsAFreshBlinkerTowardTheEdge) {
+    SteeringParams follow;
+    SteeringParams no_follow;
+    no_follow.lane_split_follow_blinker = false;
+    const SplitRun pocket = drive_split(follow, -1, 0.05f, 0.9f, 0.0, -1);
+    EXPECT_NEAR(pocket.end_y, -0.7f, 0.1f) << "가장 왼쪽 차로 + 왼쪽 깜빡이: 꺾이는 왼쪽 선을 따른다(포켓)";
+    EXPECT_LT(pocket.max_step, 0.04f);
+    EXPECT_NEAR(drive_split(no_follow, -1, 0.05f, 0.9f, 0.0, -1).end_y, 0.0f, 0.08f) << "끄면 깜빡이를 보지 않는다";
+    EXPECT_NEAR(drive_split(follow, -1, 0.05f, 0.9f, 0.0, 1).end_y, 0.0f, 0.08f) << "반대쪽 깜빡이는 그대로";
+    EXPECT_NEAR(drive_split(follow, 1, 0.9f, 0.05f, 0.0, 1).end_y, 0.7f, 0.1f) << "가장 오른쪽 + 오른쪽 깜빡이";
+
+    // 오른쪽 선에 다 붙은 뒤(테이퍼 15 m 지점) 왼쪽 깜빡이를 켠다. 0.7 m를 가중 변화율(초당 2)로만 옮겨 한 프레임에
+    // 0.045 m쯤이다. 쪽을 바로 바꾸던 때는 0.27 m를 한 번에 건너뛰었다.
+    const SplitRun late = drive_split(follow, -1, 0.05f, 0.9f, 20.0, -1, kSplitTaperStartM + 15.0);
+    EXPECT_NEAR(late.end_y, -0.7f, 0.1f) << "붙이는 중에 켜도 깜빡이 쪽으로 간다";
+    EXPECT_LT(late.max_step, 0.06f) << "쪽을 바꿀 때 경로가 건너뛰지 않는다";
+}
+
 }  // namespace

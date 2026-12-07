@@ -94,6 +94,8 @@ NN_LOADED = when("lateral_nn_loaded", True, group="runtime")
 NN_ON = when("nn_feedforward", True, "nn_feedforward", also=NN_LOADED)
 LANELESS = when("laneless_mode", True, "laneless")
 LANE_MODE = when("laneless_mode", False, "lane_mode")
+# 깜빡이 쪽 갈라짐 따르기는 끝 차로 붙이기(lane_split_anchor)의 일부라, 그것을 끄면 쓰이지 않는다.
+SPLIT_OFF = when("lane_split_anchor", False, "lane_split_off")
 LEARNING = ("auto", "manual")  # 학습기 스위치: 켜면 자동 학습(학습값), 끄면 수동(수동값)
 CRUISE_OFF = (when("enabled", False, "cruise_off"), when("enabled", False, "steering_off_cruise", group="steering"))
 
@@ -132,6 +134,8 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
                                           unused=(STEERING_OFF, NN_ON)),
         "angle_offset_deg": number("vehicle_model", "°", 0.01, -10, 10, tab="vehicle", learned=True),
         "lane_path_weight": number("lane_position", "", 0.1, 0.5, 10, unused=(STEERING_OFF, LANELESS)),
+        "lane_split_anchor": toggle("lane_position", unused=(STEERING_OFF, LANELESS)),
+        "lane_split_follow_blinker": toggle("lane_position", unused=(STEERING_OFF, LANELESS, SPLIT_OFF)),
         "min_steer_speed_mps": number("basics", "m/s", 0.1, 0, 5, unused=(STEERING_OFF,)),
         "laneless_mode": toggle("path_mode"),
         "lane_change_min_speed_kph": number("driver", "km/h", 1, 0, 80, unused=(STEERING_OFF,)),
