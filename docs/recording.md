@@ -208,7 +208,7 @@ Record header (16 B):
 | 6 | `LearnerState` | 128 B |
 | 7 | `Imu` | 16 B + 40 B per sample (about 10 samples every 100 ms) |
 | 8 | `Localization` | 128 B |
-| 9 | `GpsLocation` | 72 B (about 1 per second from the phone app) |
+| 9 | `GpsLocation` | 72 B (1 per second from the GPS module) |
 
 - State payloads are the structs of `src/common/ipc_messages.h` as they are.
 - A CAN batch is an 8-byte header (`count`, `dropped`) and `count` frames of
@@ -222,11 +222,13 @@ Record header (16 B):
 - An `Imu` record holds only the samples of that batch, not the whole buffer.
 - The IMU axes are the chip's and the gyro bias is not removed
   (`recording_reader.iter_states`).
-- A `GpsLocation` record is one GPS fix as `gpsd` received it: WGS84 latitude
-  and longitude (double), altitude, speed and course with their accuracies,
-  flags for the values the source did not know, the source's fix time in UTC
-  (`fix_unix_ms`), its sequence number and the source (today always the
-  iPhone app). The record time is when the board received it ([GPS](gps.md)).
+- A `GpsLocation` record is one second of the GPS module as `gpsd` read it:
+  WGS84 latitude and longitude (double), altitude, speed and course, the
+  horizontal and vertical error, flags for the values it did not have
+  (`kGpsNoFix` when it had no fix), the fix time in UTC (`fix_unix_ms`), a
+  sequence number and the source. The record time is when the burst's first
+  byte arrived. Routes from 2026-12-02 to 2026-12-10 hold an iPhone app's
+  fixes instead, source 0 ([GPS](gps.md#the-gps-record)).
 - `ModelState` leaves out what can be derived: the model's time grid
   (`model_t_idx`), the distance of every lane-line and road-edge point (the
   openpilot `X_IDXS` grid, `model_x_idx`, so a point is only its `y` and `z`)

@@ -165,6 +165,12 @@ int main(int argc, char **argv) {
     drive.lane_center_offset_m = lane_center_offset_m(output);
     std::snprintf(drive.wired_interface, sizeof(drive.wired_interface), "usb0");
     std::snprintf(drive.wired_ipv4, sizeof(drive.wired_ipv4), "198.51.100.1");
+    drive.obd_connected = true;
+    // GPS는 위치를 잡았다(표본 위치는 서울시청)
+    drive.gps_receiving = drive.gps_fix = true;
+    drive.gps_latitude_deg = 37.56646;
+    drive.gps_longitude_deg = 126.97798;
+    drive.gps_accuracy_m = 2.4f;
     // 학습 카드: paramsd는 쓰는 중, torqued·lagd는 아직 학습 중
     drive.learner_fresh = true;
     drive.params_valid = true;
@@ -258,8 +264,9 @@ int main(int argc, char **argv) {
     network.network_card = true;
     network.cpu_temp_c = 74.0f;
 
-    HudState offline = drive;  // 와이파이가 끊기고 USB 링크만 있을 때의 네트워크 카드
+    HudState offline = drive;  // 와이파이가 끊기고 USB 링크만 있을 때의 네트워크 카드, GPS는 위치를 찾는 중
     offline.network_card = true;
+    offline.gps_fix = false;
     offline.network_connected = false;
     offline.wifi_signal_dbm = 0;
     offline.network_ssid[0] = '\0';
@@ -277,6 +284,8 @@ int main(int argc, char **argv) {
     warnings.recording = false;
     warnings.storage_full = true;
     warnings.network_connected = false;
+    warnings.gps_receiving = warnings.gps_fix = false;  // GPS 모듈이 조용하다
+    warnings.obd_connected = false;                     // ELM327도 떨어졌다(알약 아이콘이 모두 회색에 빗금)
 
     HudState standby = drive;
     standby.controller_engaged = standby.controller_active = false;

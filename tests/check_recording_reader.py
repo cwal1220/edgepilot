@@ -88,10 +88,11 @@ class RecordingReaderLayout(unittest.TestCase):
     def test_gps_location(self):
         self.assertEqual(rr.GPS_LOCATION.itemsize, cpp_size("GpsLocation"))
         self.assertEqual(dtype_fields(rr.GPS_LOCATION), struct_fields("GpsLocation", IPC))
-        for name in ("GPS_SPEED_VALID", "GPS_COURSE_VALID", "GPS_ALTITUDE_VALID", "GPS_SIMULATED"):
+        for name in ("GPS_SPEED_VALID", "GPS_COURSE_VALID", "GPS_ALTITUDE_VALID", "GPS_SIMULATED", "GPS_NO_FIX"):
             cpp = "kGps" + "".join(part.capitalize() for part in name.split("_")[1:])
             self.assertEqual(getattr(rr, name), 1 << pinned(cpp + r" = 1U << (\d+);"), name)
         self.assertEqual(rr.GPS_SOURCE_PHONE, pinned(r"kGpsSourcePhone = (\d+);"))
+        self.assertEqual(rr.GPS_SOURCE_NMEA, pinned(r"kGpsSourceNmea = (\d+);"))
 
     def test_model_state(self):
         self.assertEqual(rr.RECORDING_VERSION, pinned(r"kRecordingVersion = (\d+)", FORMAT))

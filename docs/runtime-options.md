@@ -94,7 +94,7 @@ axmodel rather than misreading it.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `EDGEPILOT_GPS_PHONE_PORT` | `8766` | The TCP port `gpsd` listens on for the edgepilot GPS app ([GPS](gps.md)). |
+| `EDGEPILOT_GPS_PORT` | `/dev/ttyS2` | The tty of the GPS module that `gpsd` reads (UART2 on the front header; [GPS](gps.md)). |
 
 ### OBD-II
 

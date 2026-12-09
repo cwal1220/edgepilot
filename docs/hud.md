@@ -91,7 +91,7 @@ The engaged HUD, from the off-line renderer (`hud_snapshot`, see
 | Edge | border in the steering state colour |
 | Top centre | speed with the turn-signal chevrons, `AUTO HOLD` under it |
 | Top left | set speed and gear cards, steering mode chip, manoeuvre chip |
-| Top right | status pill, network card, chips that apply, green-light wait icon |
+| Top right | status pill, network and GPS cards, chips that apply, green-light wait icon |
 | Road | road edges, lane lines, path, vision lead, lane-position marker |
 | Left, low | board state card above the TPMS card |
 | Right, low | learned values card above the camera calibration card |
@@ -125,11 +125,12 @@ The mode chip reads `LANE` or `LANELESS` while control is active, `READY` or
 - **Steering mode chip** below them, with a manoeuvre chip below it while
   steering (`CHANGING LANES`, with an arrow to the side).
 - **Status pill** at the top right: a red `REC` while `recordd` writes a route,
-  an OBD-II connector while the ELM327 in the OBD port is connected (its
-  Bluetooth tty `/dev/rfcomm0`, checked every second; see
-  [The ELM327 link](board-setup.md#the-elm327-link)), and a Wi-Fi fan lit by
-  signal, or `OFFLINE` unless a `wlan` link is
-  associated with an AP. The USB link does not count.
+  an OBD-II connector for the ELM327 in the OBD port (see
+  [The ELM327 link](board-setup.md#the-elm327-link)), a GPS satellite (see
+  [GPS](gps.md#hud)) and a Wi-Fi fan lit by signal. Each of the three turns
+  grey with a slash through it when its link is down: no ELM327 Bluetooth tty
+  `/dev/rfcomm0` (checked every second), no GPS data for 3 s, or no `wlan` link
+  associated with an AP (the USB link does not count).
 - **Chips** below the pill only when they apply: `PANDA` (not connected or not
   healthy), `STORAGE FULL` (SD reserve exhausted), `SD CARD SLOW` (recording
   stopped because the tmpfs staging filled), and a lead that only the car's
@@ -244,10 +245,10 @@ A press that moves further, or that lets go between 0.6 and 1 s, does nothing.
 
 | Gesture on | Action |
 | --- | --- |
-| tap on the status pill | opens a network card for 10 s (SSID, IPv4, interface, signal, or `Not connected`, plus the USB link's address); a second tap closes it |
+| tap on the status pill | opens a network card for 10 s (SSID, IPv4, interface, signal, or `Not connected`, plus the USB link's address) with a GPS card under it (fix and horizontal error, latitude and longitude, or `Searching` / `No data`); a second tap closes them |
 | long press on the status pill | turns recording on or off: flips `enabled` in `params/recording.json`, the file the web console's recording switch writes, and `recordd` follows it within 250 ms. The red `REC` in the pill appears or goes within about a second; if the storage reserve is low, `STORAGE FULL` shows instead ([Recording](recording.md)) |
 | tap on the left column (set speed and gear cards, chips, board state card) | shows or hides the diagnostics card, which is off when `overlayd` starts |
-| tap anywhere else | closes the network card |
+| tap anywhere else | closes the network and GPS cards |
 | long press anywhere else | nothing |
 
 Every gesture is logged: `overlayd: tap x=... y=... <action>` and

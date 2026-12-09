@@ -25,7 +25,7 @@ flowchart TB
     locationd --> controlsd
     controlsd <-- "CAN, sendcan" --> pandad
     pandad <-- USB --> car(["Panda and K7"])
-    phone(["iPhone app"]) --> gpsd
+    gps(["GPS module"]) -- UART2 --> gpsd
     gpsd --> recordd
     controlsd -- "turn signal" --> obdd
     obdd -- Bluetooth --> elm(["ELM327 and<br>K7 gateway"])
@@ -36,7 +36,7 @@ flowchart TB
     class cam,camerad,ring,overlayd pixel
     class modeld,controlsd,locationd compute
     class recordd,imud,pandad,imu,gpsd,obdd proc
-    class car,phone,elm external
+    class car,gps,elm external
 ```
 
 What `overlayd` draws is in [HUD](hud.md), and what `recordd` writes is in
@@ -260,18 +260,17 @@ The processes are described in the order data passes through them.
 
 ### `gpsd`
 
-- publishes GPS fixes to `/dev/shm/edgepilot_gps_location`, the only process
-  that writes it; `recordd` records each as a `GpsLocation` record. It is for
-  logging only: no control reads it ([GPS](gps.md))
-- has one source today, the iPhone: the edgepilot GPS app (repository
-  `edgepilot-gps-ios`) connects to TCP port 8766 (`EDGEPILOT_GPS_PHONE_PORT`)
-  at the board address and port chosen on the phone (the hotspot and home Wi-Fi
-  presets, or one the user added)
-- keeps one phone connection: a new one replaces the old, and one silent for
-  15 s (the app sends a heartbeat every 5 s) is closed. If the port cannot be
-  opened it retries every 5 s
-- logs the fix count, rate, missed sequence numbers and the last accuracy every
-  60 s and when a connection ends
+- reads the GPS module's NMEA on UART2 (`/dev/ttyS2`, 9600 8N1;
+  `EDGEPILOT_GPS_PORT`), cutting its output to GGA, RMC and GST at start
+- publishes one fix a second to `/dev/shm/edgepilot_gps_location`, a burst
+  without a fix too (`kGpsNoFix`), the only process that writes it; `recordd`
+  records each as a `GpsLocation` record and `overlayd` shows it. No control
+  reads it ([GPS](gps.md))
+- sets the system clock and the RTC from a fix when the clock is more than
+  1 s off, as upstream's `timed.py` does
+  ([The board clock](gps.md#the-board-clock))
+- logs the first fix, clock steps and a silent module at once, and the bursts,
+  fixes and bad lines every 60 s
 - is not started in rehearsal mode
 
 ### `obdd`
@@ -508,7 +507,7 @@ behind a seqlock; a queue holds up to 64 CAN batches in order. In rehearsal,
 | `edgepilot_panda_state` | `PandaState` | latest | `pandad` | `controlsd`, `overlayd`, `recordd` |
 | `edgepilot_imu` | `ImuBatch` | latest | `imud` | `locationd`, `recordd` |
 | `edgepilot_localization` | `LocalizationState` | latest | `locationd` | `controlsd`, `overlayd`, `recordd`, web console |
-| `edgepilot_gps_location` | `GpsLocation` | latest | `gpsd` | `recordd` |
+| `edgepilot_gps_location` | `GpsLocation` | latest | `gpsd` | `overlayd`, `recordd` |
 | `edgepilot_record_state` | `RecordState` | latest | `recordd` | `overlayd`, web console (recording files card) |
 | `edgepilot_manager_state` | `ManagerState` | latest | `manager.py` | `overlayd`, web console |
 

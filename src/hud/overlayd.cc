@@ -2,7 +2,7 @@
 // 비디오 레이어 0(IVPS로 가운데 4:3을 640x480에), HUD는 렌더러가 640x480 화면 좌표로
 // 세로 패널 방향 그림판에 그려 그래픽 레이어 fb0로 옮기고, 합성은 하드웨어가 한다. 알림은
 // 화면 카드와 로그에 더해 보드 스피커로 알림음을 낸다(alert_sound.h). 터치스크린은 오른쪽
-// 위 상태 알약(탭은 네트워크 카드, 길게 누르면 녹화 켜고 끄기)과 왼쪽 열(진단 카드)에 쓴다.
+// 위 상태 알약(탭은 네트워크·GPS 카드, 길게 누르면 녹화 켜고 끄기)과 왼쪽 열(진단 카드)에 쓴다.
 
 #include "common/app_config.h"
 #include "common/background_writer.h"
@@ -44,6 +44,8 @@ void on_test_sound_signal(int) { ++g_test_sound_requests; }
 constexpr int kOutW = MaixDisplay::kWidth;
 constexpr int kOutH = MaixDisplay::kHeight;
 constexpr uint64_t kStateFreshNs = 2'000'000'000ULL;
+// GPS는 1초마다 와서(첫 바이트 시각이 찍혀 0.3초쯤 늦게 닿는다) 한 묶음을 놓쳐도 아이콘이 깜빡이지 않게 넉넉히
+constexpr uint64_t kGpsFreshNs = 3'000'000'000ULL;
 // 오버레이(HUD 그림, CPU)는 새 모델 출력이 오면 곧바로(20 Hz) 다시 그린다. 모델이 멈춰도 속도·알림이
 // 따라가도록 지난번에 그린 지 100 ms가 지나면 그린다. 영상은 하드웨어 레이어라 카메라 프레임마다 올린다.
 constexpr uint64_t kMaxDrawIntervalNs = 100'000'000ULL;
@@ -85,6 +87,7 @@ public:
         if (!learner_state_.open(kLearnerStateTopic)) throw std::runtime_error("open learnerState ipc failed");
         if (!localization_state_.open(kLocalizationStateTopic))
             throw std::runtime_error("open localization ipc failed");
+        if (!gps_location_.open(kGpsLocationTopic)) throw std::runtime_error("open gpsLocation ipc failed");
         if (!touch_.open()) std::fprintf(stderr, "overlayd: no touchscreen; touch actions disabled\n");
 
         StatsWindow window(monotonic_now_ns());  // fps·CPU를 재는 1초 창(상태 줄 한 줄)
@@ -204,7 +207,7 @@ private:
         return true;
     }
 
-    // 새 panda/control/manager/record/학습기/locationd 스냅샷을 받는다.
+    // 새 panda/control/manager/record/학습기/locationd/GPS 스냅샷을 받는다.
     void poll_states() {
         panda_state_.poll();
         control_state_.poll();
@@ -212,9 +215,10 @@ private:
         record_state_.poll();
         learner_state_.poll();
         localization_state_.poll();
+        gps_location_.poll();
     }
 
-    // 터치: 탭은 네트워크·진단 카드를 여닫고(HudTouch), 상태 알약을 길게 누르면 녹화를 켜고 끈다(recording.json을
+    // 터치: 탭은 네트워크·GPS 카드와 진단 카드를 여닫고(HudTouch), 상태 알약을 길게 누르면 녹화를 켜고 끈다(recording.json을
     // 뒤집으면 recordd가 따르고, 알약의 REC가 그 결과를 보인다). 둘 다 로그에 남긴다. 파일 쓰기는 BackgroundWriter가
     // 한다: 녹화를 끄는 순간은 SD가 녹화로 바빠 쓰기가 몇 초씩 막힐 수 있다(modeld 보정 저장이 겪었다).
     void update_touch(uint64_t now_ns) {
@@ -263,6 +267,8 @@ private:
         hud_apply_learner_state(learner_state_.latest(), fresh(learner_state_.latest().timestamp_ns), &hud_);
         hud_apply_localization_state(localization_state_.latest(), fresh(localization_state_.latest().timestamp_ns),
                                      &hud_);
+        const GpsLocation &gps = gps_location_.latest();
+        hud_apply_gps_location(gps, timestamp_fresh_ns(gps.timestamp_ns, now, kGpsFreshNs), &hud_);
         play_alert(alert_policy_.update(control_state_.latest(), control_fresh, panda_state_.latest(), panda_fresh, now,
                                         &hud_));
     }
@@ -325,6 +331,7 @@ private:
     Subscription<RecordState> record_state_;
     Subscription<LearnerState> learner_state_;
     Subscription<LocalizationState> localization_state_;
+    Subscription<GpsLocation> gps_location_;
     LatestChannel frame_sub_;
     MaixDisplay display_;
     MaixTouch touch_;

@@ -241,7 +241,7 @@ TEST(HudRenderer, ReusedBufferMatchesFreshBuffer) {
     EXPECT_TRUE(reused.pixels == fresh.pixels);
 }
 
-// ELM327이 붙어 있으면 상태 알약의 와이파이 왼쪽에 OBD 단자 아이콘이 생기고 알약이 그만큼 넓어진다. 알약 밖은 그대로다.
+// ELM327이 붙으면 상태 알약의 OBD 단자 아이콘이 회색 빗금에서 흰색으로 바뀐다. 알약 밖은 그대로다.
 TEST(HudRenderer, StatusPillShowsTheObdLink) {
     using namespace hud_draw;
     HudState plain;
@@ -259,7 +259,7 @@ TEST(HudRenderer, StatusPillShowsTheObdLink) {
         for (int x = 0; x < 640; ++x) {
             if (without.at(x, y) == with.at(x, y)) continue;
             ++changed;
-            outside += y < kMargin || y >= kMargin + kChipH || x < 640 - 120;
+            outside += y < kMargin || y >= kMargin + kChipH || x < 640 - 160;
         }
     EXPECT_GT(changed, 200);
     EXPECT_EQ(outside, 0);

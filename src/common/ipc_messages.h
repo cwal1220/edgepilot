@@ -612,31 +612,34 @@ struct LocalizationState {
 };
 static_assert(sizeof(LocalizationState) == 128, "LocalizationState layout is shared with the recording reader");
 
-// GPS 측정 하나. gpsd가 소스에서 받을 때마다(폰은 약 1 Hz) 발행하고 recordd가 RecordType::GpsLocation으로 그대로
-// 남긴다. 기록 전용이고 제어에는 쓰지 않는다. 위치는 WGS84다.
-constexpr uint32_t kGpsSpeedValid = 1U << 0;     // speed_mps를 쓸 수 있다(소스가 속도와 그 정확도를 냈다)
+// GPS 측정 하나. gpsd가 GPS 모듈의 1초 묶음마다(gps/nmea.h) 발행하고 recordd가 RecordType::GpsLocation으로 그대로
+// 남긴다. overlayd가 HUD에 보이고 제어에는 쓰지 않는다. 위치는 WGS84다. 위치를 못 잡은 묶음도 kGpsNoFix로 낸다(업스트림
+// gpsLocationExternal이 hasFix=false로 내듯이).
+constexpr uint32_t kGpsSpeedValid = 1U << 0;     // speed_mps를 쓸 수 있다(정확도는 옛 폰 레코드에만 있다)
 constexpr uint32_t kGpsCourseValid = 1U << 1;    // course_deg를 쓸 수 있다
 constexpr uint32_t kGpsAltitudeValid = 1U << 2;  // altitude_m을 쓸 수 있다
-constexpr uint32_t kGpsSimulated = 1U << 3;      // 소스가 소프트웨어로 만든 위치라고 알렸다(시뮬레이터·가짜 위치)
+constexpr uint32_t kGpsSimulated = 1U << 3;      // 소스가 소프트웨어로 만든 위치라고 알렸다(옛 폰 레코드)
+// 위치를 못 잡았다: 위치·속도·방향·고도가 없다(업스트림 hasFix의 반대라 위치만 있던 옛 폰 레코드는 0이다)
+constexpr uint32_t kGpsNoFix = 1U << 4;
 
-// GpsLocation::source: 측정을 낸 곳(업스트림 gpsLocation.source처럼). source를 더하기 전의 v15 녹화도 이 자리가
-// 0이라 폰으로 읽힌다.
-constexpr uint32_t kGpsSourcePhone = 0;  // 아이폰 앱(gps/phone_link.h)
+// GpsLocation::source: 측정을 낸 곳(업스트림 gpsLocation.source처럼).
+constexpr uint32_t kGpsSourcePhone = 0;  // 옛 아이폰 앱(2026-12-10에 뺐다): 그 전 v15 녹화의 GPS 레코드
+constexpr uint32_t kGpsSourceNmea = 1;   // UART의 NMEA GPS 모듈(ATGM336H, gps/nmea.h)
 
 struct GpsLocation {
-    uint64_t timestamp_ns = 0;  // CLOCK_BOOTTIME, 보드가 받은 시각
-    int64_t fix_unix_ms = 0;    // 소스의 측정 시각(UTC, Unix ms)
+    uint64_t timestamp_ns = 0;  // CLOCK_BOOTTIME, 보드가 받은 시각(모듈은 묶음 첫 바이트)
+    int64_t fix_unix_ms = 0;    // 소스의 측정 시각(UTC, Unix ms). 모듈이 아직 시각을 모르면 0
     double latitude_deg = 0.0;
     double longitude_deg = 0.0;
     float altitude_m = 0.0f;             // 해발 고도
-    float horizontal_accuracy_m = 0.0f;  // 위치 불확실 반경
+    float horizontal_accuracy_m = 0.0f;  // 위치 불확실 반경(모듈은 GST 위도·경도 1σ의 합성). 0이면 모른다
     float vertical_accuracy_m = 0.0f;
     float speed_mps = 0.0f;
     float speed_accuracy_mps = 0.0f;
     float course_deg = 0.0f;  // 진행 방향, 진북에서 시계 방향
     float course_accuracy_deg = 0.0f;
     uint32_t flags = 0;     // kGps*
-    uint32_t sequence = 0;  // 소스가 매긴 측정 번호(빠진 측정을 센다)
+    uint32_t sequence = 0;  // 측정 번호(gpsd가 묶음마다 1씩 올린다. 옛 폰 레코드는 앱이 매겼다)
     uint32_t source = 0;    // kGpsSource*
 };
 static_assert(sizeof(GpsLocation) == 72, "GpsLocation layout is shared with the recording reader");

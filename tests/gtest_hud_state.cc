@@ -210,6 +210,24 @@ TEST(HudState, LearnerAndLaneMapping) {
     hud_apply_localization_state(localization, false, &hud);
     ASSERT_EQ(hud.lag_blocks, -1) << "locationd가 멈추면 lagd 없음";
 
+    // GPS: 위치를 잡은 묶음, 못 잡은 묶음, 멈춘 gpsd
+    GpsLocation gps;
+    gps.latitude_deg = 37.56646;
+    gps.longitude_deg = 126.97798;
+    gps.horizontal_accuracy_m = 2.4f;
+    hud_apply_gps_location(gps, true, &hud);
+    ASSERT_TRUE(hud.gps_receiving && hud.gps_fix);
+    ASSERT_EQ(hud.gps_latitude_deg, 37.56646);
+    ASSERT_EQ(hud.gps_longitude_deg, 126.97798);
+    ASSERT_EQ(hud.gps_accuracy_m, 2.4f);
+    gps.flags = kGpsNoFix;
+    hud_apply_gps_location(gps, true, &hud);
+    ASSERT_TRUE(hud.gps_receiving);
+    ASSERT_FALSE(hud.gps_fix) << "모듈은 보내지만 위치가 없다";
+    gps.flags = 0;
+    hud_apply_gps_location(gps, false, &hud);
+    ASSERT_FALSE(hud.gps_receiving || hud.gps_fix) << "gpsd가 멈추면 GPS 없음";
+
     ParsedModelOutput output;
     output.valid = true;
     output.lanes[1].probability = output.lanes[2].probability = 0.9f;

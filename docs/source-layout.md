@@ -30,8 +30,6 @@ The board build runs in the arm64 container of `tools/docker_ax630/`. The
 diagnostics join it only when it is configured with
 `-DEDGEPILOT_BUILD_DIAGNOSTICS=ON`. The rest of `tools/` is Python run on the
 host ([Tools and tests](#tools-and-tests)), and `docs/` holds the documents.
-The iPhone app that sends the phone's GPS to the board is a separate
-repository, `edgepilot-gps-ios` ([GPS](gps.md)).
 
 ## Folders and include roots
 
@@ -50,7 +48,7 @@ it runs.
 | `src/planning/` | lateral planner, desire helper, lateral MPC | `planning` | |
 | `src/learners/` | paramsd and torqued (run inside `controlsd`) | `learners` | |
 | `src/localization/` | locationd and lagd, the board IMU reader (`imud`) | `localization` | `imud`, `locationd` |
-| `src/gps/` | the GPS publisher (`gpsd`) and its iPhone source | `gps` | `gpsd` |
+| `src/gps/` | the GPS module reader (`gpsd`) and its NMEA parser | `gps` | `gpsd` |
 | `src/model/` | `modeld`: NPU session, input warp, online calibration, `ModelState` packing | `model` | `modeld` |
 | `src/camera/` | `camerad` | | `camerad` |
 | `src/hud/` | the HUD (`overlayd`): state mapping, drawing, alert policy and sounds | `hud_state`, `hud`, `alert_tones`, `alert_sound` (board) | `overlayd` |
@@ -502,15 +500,12 @@ Library `localization`, processes `imud` and `locationd`.
 
 Library `gps`, process `gpsd`.
 
-- `gpsd.cc`: the only writer of the GPS channel; publishes the fixes of its
-  sources for `recordd` ([GPS](gps.md)). A GPS module would be another source
-  here.
-- `phone_link.*`: the phone source, the TCP server the iPhone app connects to
-  (one connection, replaced by a new one, closed after 15 s of silence);
-  host-tested over loopback by `gtest_phone_link`.
-- `phone_line.*`: turns one JSON line from the app into a `GpsLocation` (the
-  phone's unknown values clear their flags); host-tested by
-  `gtest_phone_line`.
+- `gpsd.cc`: reads the GPS module on UART2, the only writer of the GPS channel
+  (for `recordd` and `overlayd`), and sets the system clock and RTC from a fix
+  ([GPS](gps.md)).
+- `nmea.*`: NMEA checksums, the module's one-second burst of GGA, RMC and GST
+  as one `GpsLocation` (`NmeaAssembler`), and when to step the clock
+  (`gps_clock_step`); host-tested by `gtest_nmea`.
 
 ### `src/model`
 

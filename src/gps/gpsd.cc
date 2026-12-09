@@ -1,33 +1,102 @@
-// GPS 소스에서 받은 측정을 공유 메모리(/edgepilot_gps_location)에 발행한다. recordd가 녹화에 남기고, 제어에는 쓰지
-// 않는다. 이 토픽을 쓰는 프로세스는 gpsd 하나다(LatestChannel은 쓰는 쪽이 하나라고 본다): GPS 모듈을 붙이면 소스로
-// 여기에 더한다. 지금 소스는 아이폰 앱 하나다(phone_link.h).
+// UART의 GPS 모듈(ATGM336H, 9600 8N1)이 내는 NMEA를 1초 묶음마다 GpsLocation 하나로 모아(gps/nmea.h) 공유 메모리
+// (/edgepilot_gps_location)에 발행하고, 위치를 잡은 묶음으로 시스템 시계와 RTC를 맞춘다(gps_clock_step). recordd가
+// 녹화에 남기고 overlayd가 HUD에 보이며, 제어에는 쓰지 않는다. 이 토픽을 쓰는 프로세스는 gpsd 하나다(LatestChannel은
+// 쓰는 쪽이 하나라고 본다). 첫 위치, 시계를 옮긴 일, 모듈이 조용해진 일을 그때 로그에 남기고, 집계(묶음, 위치를 잡은
+// 묶음, 체크섬이 틀린 줄, 수평 오차)는 60초마다 남긴다.
 //
-// 환경: EDGEPILOT_GPS_PHONE_PORT(앱이 접속하는 TCP 포트, 기본 8766).
+// 환경: EDGEPILOT_GPS_PORT(모듈이 붙은 tty, 기본 /dev/ttyS2: 앞 2×6 헤더의 UART2).
 
 #include "common/build_version.h"
 #include "common/ipc_channels.h"
 #include "common/ipc_messages.h"
 #include "common/utils_process.h"
 #include "common/utils_time.h"
-#include "gps/phone_link.h"
+#include "gps/nmea.h"
 
+#include <fcntl.h>
+#include <linux/rtc.h>
+#include <poll.h>
 #include <signal.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
 
-#include <chrono>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <ctime>
 #include <string>
-#include <thread>
 
 namespace {
 
 volatile sig_atomic_t g_stop = 0;
 
-constexpr uint64_t kRetryIntervalNs = 5'000'000'000ULL;  // 포트를 열지 못했을 때 다시 해 볼 때까지
+constexpr int kBurstGapMs = 100;       // 줄이 이만큼 끊기면 묶음이 끝났다(묶음 안은 이어서 오고 묶음 사이는 약 0.8초)
+constexpr size_t kMaxLineBytes = 128;  // NMEA 문장은 82바이트까지다. 줄바꿈 없이 더 길면 잡음이라 버린다
+constexpr uint64_t kSilentNs = 5'000'000'000ULL;  // 이만큼 아무 바이트도 없으면 모듈이 조용하다고 알린다
+constexpr uint64_t kStatsNs = 60'000'000'000ULL;
 
-void sleep_ns(uint64_t duration_ns) {
-    const uint64_t end_ns = monotonic_now_ns() + duration_ns;
-    while (!g_stop && monotonic_now_ns() < end_ns) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+int64_t to_ns(const timespec &ts) { return static_cast<int64_t>(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec; }
+
+// tty를 9600 8N1 원시 모드로 연다. poll로 기다리므로 read는 있는 만큼만 읽고 돌아온다(VMIN = VTIME = 0).
+int open_uart(const std::string &path) {
+    const int fd = open(path.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    termios tio{};
+    if (tcgetattr(fd, &tio) != 0) {
+        close(fd);
+        return -1;
+    }
+    cfmakeraw(&tio);
+    tio.c_cflag |= CLOCAL | CREAD;
+    tio.c_cflag &= ~(CSTOPB | CRTSCTS);
+    tio.c_cc[VMIN] = 0;
+    tio.c_cc[VTIME] = 0;
+    cfsetispeed(&tio, B9600);
+    cfsetospeed(&tio, B9600);
+    if (tcsetattr(fd, TCSANOW, &tio) != 0) {
+        close(fd);
+        return -1;
+    }
+    tcflush(fd, TCIOFLUSH);
+    return fd;
+}
+
+// 시스템 시계를 옮긴 뒤 RTC(pcf8563, 초 단위)도 맞춘다. 커널은 NTP가 맞춘 시계만 RTC에 옮기고(RTC_SYSTOHC), 보드의
+// /opt/scripts/rtc-time-sync.sh는 망이 없을 때 RTC가 시스템 시계보다 5초 넘게 앞서면 시스템 시계를 RTC로 옮긴다.
+void write_rtc(int64_t unix_ns) {
+    const time_t seconds = static_cast<time_t>((unix_ns + 500'000'000) / 1'000'000'000);
+    std::tm utc{};
+    gmtime_r(&seconds, &utc);
+    rtc_time rtc{};
+    rtc.tm_sec = utc.tm_sec;
+    rtc.tm_min = utc.tm_min;
+    rtc.tm_hour = utc.tm_hour;
+    rtc.tm_mday = utc.tm_mday;
+    rtc.tm_mon = utc.tm_mon;
+    rtc.tm_year = utc.tm_year;
+    const int fd = open("/dev/rtc0", O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || ioctl(fd, RTC_SET_TIME, &rtc) != 0)
+        std::fprintf(stderr, "gpsd: cannot set the RTC: %s\n", std::strerror(errno));
+    if (fd >= 0) close(fd);
+}
+
+// 위치를 잡은 묶음으로 시스템 시계를 맞춘다(gps_clock_step).
+void sync_clock(const GpsLocation &fix) {
+    timespec realtime{};
+    clock_gettime(CLOCK_REALTIME, &realtime);
+    const uint64_t boot_now_ns = monotonic_now_ns();
+    int64_t target_ns = 0;
+    if (!gps_clock_step(fix, boot_now_ns, to_ns(realtime), &target_ns)) return;
+    const timespec target{static_cast<time_t>(target_ns / 1'000'000'000), static_cast<long>(target_ns % 1'000'000'000)};
+    if (clock_settime(CLOCK_REALTIME, &target) != 0) {
+        std::fprintf(stderr, "gpsd: cannot set the system clock: %s\n", std::strerror(errno));
+        return;
+    }
+    std::fprintf(stderr, "gpsd: system clock set from GPS (was %+.3f s off)\n",
+                 static_cast<double>(to_ns(realtime) - target_ns) / 1e9);
+    write_rtc(target_ns);
 }
 
 }  // namespace
@@ -41,20 +110,84 @@ int main() {
         std::fprintf(stderr, "gpsd: cannot open %s\n", kGpsLocationTopic);
         return 1;
     }
-    {
-        PhoneLink phone([&pub](const GpsLocation &fix) { pub.publish(&fix, sizeof(fix)); });
-        const unsigned port = env_unsigned("EDGEPILOT_GPS_PHONE_PORT", kPhoneLinkDefaultPort);
-        // 포트를 열지 못하면(먼저 뜬 gpsd가 아직 쥐고 있을 때 등) 5초마다 다시 해 본다. 같은 오류는 한 번만 알린다.
-        std::string error, last_error;
-        while (!g_stop && !phone.listen(port, &error)) {
-            if (error != last_error)
-                std::fprintf(stderr, "gpsd: phone port %u: %s (retrying every 5 s)\n", port, error.c_str());
-            last_error = error;
-            sleep_ns(kRetryIntervalNs);
-        }
-        if (!g_stop) std::fprintf(stderr, "gpsd: phone listening on port %u\n", port);
-        while (!g_stop) phone.poll(1000);
+    const std::string port = env_string("EDGEPILOT_GPS_PORT", "/dev/ttyS2");
+    const int fd = open_uart(port);
+    if (fd < 0) {
+        std::fprintf(stderr, "gpsd: cannot open %s: %s\n", port.c_str(), std::strerror(errno));
+        return 1;
     }
+    const std::string command = nmea_sentence(kNmeaOutputCommand);
+    if (write(fd, command.data(), command.size()) != static_cast<ssize_t>(command.size()))
+        std::fprintf(stderr, "gpsd: cannot send the output setting to %s\n", port.c_str());
+    std::fprintf(stderr, "gpsd: reading NMEA from %s\n", port.c_str());
+
+    const uint64_t start_ns = monotonic_now_ns();
+    NmeaAssembler assembler;
+    uint32_t sequence = 0;
+    unsigned epochs = 0, fixes = 0;  // 집계 창 안
+    uint64_t reported_bad_lines = 0;
+    bool had_fix = false;
+    GpsLocation last{};
+    auto publish = [&](GpsLocation fix) {
+        fix.sequence = ++sequence;
+        pub.publish(&fix, sizeof(fix));
+        ++epochs;
+        last = fix;
+        if ((fix.flags & kGpsNoFix) != 0) return;
+        ++fixes;
+        if (!had_fix)
+            std::fprintf(stderr, "gpsd: first fix %.0f s after start\n",
+                         static_cast<double>(fix.timestamp_ns - start_ns) / 1e9);
+        had_fix = true;
+        sync_clock(fix);
+    };
+
+    std::string line;
+    uint64_t line_ns = 0;  // 지금 줄의 첫 바이트를 받은 시각
+    uint64_t last_byte_ns = start_ns;
+    bool silent = false;
+    StatsWindow window(start_ns, kStatsNs);
+    char buffer[256];
+    while (!g_stop) {
+        pollfd waiting{fd, POLLIN, 0};
+        const int ready = poll(&waiting, 1, assembler.pending() ? kBurstGapMs : 1000);
+        const uint64_t now = monotonic_now_ns();
+        GpsLocation fix;
+        if (ready > 0) {
+            const ssize_t count = read(fd, buffer, sizeof(buffer));
+            for (ssize_t i = 0; i < count; ++i) {
+                if (line.empty()) line_ns = now;
+                line.push_back(buffer[i]);
+                if (buffer[i] == '\n') {
+                    if (assembler.add(line, line_ns, &fix)) publish(fix);
+                    line.clear();
+                } else if (line.size() > kMaxLineBytes) {
+                    line.clear();
+                }
+            }
+            if (count > 0) {
+                if (silent) std::fprintf(stderr, "gpsd: NMEA from %s again\n", port.c_str());
+                silent = false;
+                last_byte_ns = now;
+            }
+        } else if (ready == 0 && assembler.flush(&fix)) {
+            publish(fix);
+        }
+        if (!silent && now - last_byte_ns >= kSilentNs) {
+            std::fprintf(stderr, "gpsd: no NMEA from %s for %.0f s\n", port.c_str(), kSilentNs / 1e9);
+            silent = true;
+        }
+        if (window.close_if_due(now)) {
+            char accuracy[16] = "--";
+            if ((last.flags & kGpsNoFix) == 0 && last.horizontal_accuracy_m > 0.0f)
+                std::snprintf(accuracy, sizeof(accuracy), "%.1f m", last.horizontal_accuracy_m);
+            std::fprintf(stderr, "gpsd: epochs=%u fixes=%u bad_lines=%llu hacc=%s\n", epochs, fixes,
+                         static_cast<unsigned long long>(assembler.bad_lines() - reported_bad_lines), accuracy);
+            epochs = fixes = 0;
+            reported_bad_lines = assembler.bad_lines();
+        }
+    }
+    close(fd);
     std::fprintf(stderr, "gpsd: done\n");
     return 0;
 }

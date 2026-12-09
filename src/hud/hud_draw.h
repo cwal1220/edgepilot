@@ -60,7 +60,7 @@ constexpr int kRowH = 19;  // 카드 안 이름·값 줄 간격
 // (gtest_hud_canvas가 모든 문구를 잰다).
 constexpr int kCornerCardW = 126;
 constexpr int kCornerCardH = kAlertH + kGap + kTorqueBarH;
-constexpr int kStatusTouchW = 190;  // 상태 알약을 누른 것으로 보는 오른쪽 위 영역(손가락만큼 넉넉하게)
+constexpr int kStatusTouchW = 220;  // 상태 알약을 누른 것으로 보는 오른쪽 위 영역(손가락만큼 넉넉하게)
 constexpr int kStatusTouchH = 76;
 constexpr int kLeftColumnTouchW = 250;  // 왼쪽 열을 누른 것으로 보는 폭(진단 카드 대부분)
 constexpr int kWeakWifiDbm = -75;
@@ -140,6 +140,7 @@ void draw_lane_position(HudCanvas &canvas, const ParsedModelOutput &output, cons
 // ---- 카드(hud_cards.cc) ----
 
 int draw_network_card(HudCanvas &canvas, int y, const HudState &hud);
+int draw_gps_card(HudCanvas &canvas, int y, const HudState &hud);
 void draw_tpms(HudCanvas &canvas, const HudState &hud);
 void draw_calibration(HudCanvas &canvas, const HudState &hud);
 void draw_learned(HudCanvas &canvas, const HudState &hud);

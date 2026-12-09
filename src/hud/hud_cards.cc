@@ -7,7 +7,7 @@
 #include <iterator>
 
 // HUD의 카드: 아래 두 모서리의 TPMS와 카메라 보정, 그 위 보드 상태와 학습값(늘 있다), 상태 알약을
-// 눌러 여는 네트워크 카드, 왼쪽 열을 눌러 여는 HUD 진단 카드.
+// 눌러 여는 네트워크·GPS 카드, 왼쪽 열을 눌러 여는 HUD 진단 카드.
 
 namespace hud_draw {
 namespace {
@@ -59,33 +59,23 @@ void card_rows(HudCanvas &canvas, int x, int bottom, const CardRow (&rows)[N]) {
     }
 }
 
-}  // namespace
+// 상태 알약 아래 카드의 한 줄
+struct StackLine {
+    const char *text;
+    const HudFont &font;
+    uint32_t color;
+    int advance;  // 앞 줄 기준선에서 이 줄 기준선까지
+};
 
-// 상태 알약을 눌러 연 네트워크 카드: 머리글에 신호 세기, 아래에 와이파이 이름, 주소,
-// 인터페이스(끊겼으면 "Not connected"). 와이파이 밖의 링크(USB 가상 이더넷)가 있으면 맨 아래에
-// 작게. 다음 줄 y를 돌려준다.
-int draw_network_card(HudCanvas &canvas, int y, const HudState &hud) {
-    const char *title = "WI-FI";
-    const bool online = hud.network_connected, known_dbm = online && hud.wifi_signal_dbm != 0;
-    const std::string status = !online ? "OFFLINE" : known_dbm ? format_text("%d dBm", hud.wifi_signal_dbm) : "";
-    const bool weak = !online || (known_dbm && hud.wifi_signal_dbm <= kWeakWifiDbm);
-    const std::string wired =
-        hud.wired_interface[0] != '\0' ? format_text("%s  %s", hud.wired_interface, hud.wired_ipv4) : "";
-    struct Line {
-        const char *text;
-        const HudFont &font;
-        uint32_t color;
-        int advance;  // 앞 줄 기준선에서 이 줄 기준선까지
-    };
-    const Line lines[] = {
-        {online ? hud.network_ssid : "Not connected", kHudBodyFont, online ? kText : kTextSecondary, 25},
-        {online ? hud.network_ipv4 : "", kHudBodyFont, kText, 23},
-        {online ? hud.network_interface : "", kHudCaptionFont, kTextSecondary, 19},
-        {wired.c_str(), kHudCaptionFont, kTextSecondary, 19}};
+// 상태 알약 아래 카드 한 장: 머리글 왼쪽에 이름, 오른쪽에 상태, 그 아래 줄들(글이 빈 줄은 건너뛴다). 폭은 글에 맞추되
+// kNetworkCardMinW보다 좁지 않고 오른쪽 여백에 붙인다. 다음 카드가 올 y를 돌려준다.
+template <size_t N>
+int stack_card(HudCanvas &canvas, int y, const char *title, const std::string &status, uint32_t status_color,
+               const StackLine (&lines)[N]) {
     const int header_baseline = kCardPad + cap_glyph(kHudCaptionFont).h;
     int w = kHudCaptionFont.width(title) + 2 * kGap + kHudCaptionFont.width(status);
     int h = header_baseline + kCardPad;
-    for (const Line &line : lines) {
+    for (const StackLine &line : lines) {
         if (line.text[0] == '\0') continue;
         w = std::max(w, line.font.width(line.text));
         h += line.advance;
@@ -95,14 +85,52 @@ int draw_network_card(HudCanvas &canvas, int y, const HudState &hud) {
     canvas.fill_round_rect(x, y, w, h, kRadius, kCardStrong);
     int baseline = y + header_baseline;
     canvas.text(x + kCardPad, base_line(kHudCaptionFont, baseline), title, kHudCaptionFont, kTextSecondary);
-    canvas.text(x + w - kCardPad, base_line(kHudCaptionFont, baseline), status, kHudCaptionFont,
-                weak ? kAmber : kTextSecondary, HudAlign::Right);
-    for (const Line &line : lines) {
+    canvas.text(x + w - kCardPad, base_line(kHudCaptionFont, baseline), status, kHudCaptionFont, status_color,
+                HudAlign::Right);
+    for (const StackLine &line : lines) {
         if (line.text[0] == '\0') continue;
         baseline += line.advance;
         canvas.text(x + kCardPad, base_line(line.font, baseline), line.text, line.font, line.color);
     }
     return y + h + kGap;
+}
+
+}  // namespace
+
+// 상태 알약을 눌러 연 네트워크 카드: 머리글에 신호 세기, 아래에 와이파이 이름, 주소,
+// 인터페이스(끊겼으면 "Not connected"). 와이파이 밖의 링크(USB 가상 이더넷)가 있으면 맨 아래에
+// 작게. 다음 줄 y를 돌려준다.
+int draw_network_card(HudCanvas &canvas, int y, const HudState &hud) {
+    const bool online = hud.network_connected, known_dbm = online && hud.wifi_signal_dbm != 0;
+    const std::string status = !online ? "OFFLINE" : known_dbm ? format_text("%d dBm", hud.wifi_signal_dbm) : "";
+    const bool weak = !online || (known_dbm && hud.wifi_signal_dbm <= kWeakWifiDbm);
+    const std::string wired =
+        hud.wired_interface[0] != '\0' ? format_text("%s  %s", hud.wired_interface, hud.wired_ipv4) : "";
+    const StackLine lines[] = {
+        {online ? hud.network_ssid : "Not connected", kHudBodyFont, online ? kText : kTextSecondary, 25},
+        {online ? hud.network_ipv4 : "", kHudBodyFont, kText, 23},
+        {online ? hud.network_interface : "", kHudCaptionFont, kTextSecondary, 19},
+        {wired.c_str(), kHudCaptionFont, kTextSecondary, 19}};
+    return stack_card(canvas, y, "WI-FI", status, weak ? kAmber : kTextSecondary, lines);
+}
+
+// 네트워크 카드 아래 GPS 카드: 위치를 잡았으면 머리글이 FIX와 수평 오차(모르면 FIX만)이고 아래에 위도·경도(소수
+// 다섯째 자리, 약 1 m). 모듈이 보내지만 위치가 없으면 NO FIX와 "Searching", 아무것도 오지 않으면(gpsd가 없거나 모듈이
+// 조용하면) OFFLINE과 "No data"(둘 다 주황). 와이파이 카드가 다 차도 학습 카드에 닿지 않게 두 줄까지다.
+int draw_gps_card(HudCanvas &canvas, int y, const HudState &hud) {
+    if (!hud.gps_fix) {
+        const StackLine lines[] = {{hud.gps_receiving ? "Searching" : "No data", kHudBodyFont, kTextSecondary, 25}};
+        return stack_card(canvas, y, "GPS", hud.gps_receiving ? "NO FIX" : "OFFLINE", kAmber, lines);
+    }
+    auto coordinate = [](double deg, char positive, char negative) {
+        return format_text("%.5f\xb0 %c", std::fabs(deg), deg < 0.0 ? negative : positive);
+    };
+    const std::string latitude = coordinate(hud.gps_latitude_deg, 'N', 'S');
+    const std::string longitude = coordinate(hud.gps_longitude_deg, 'E', 'W');
+    const std::string status = hud.gps_accuracy_m > 0.0f ? format_text("FIX %.1f m", hud.gps_accuracy_m) : "FIX";
+    const StackLine lines[] = {{latitude.c_str(), kHudBodyFont, kText, 25},
+                               {longitude.c_str(), kHudBodyFont, kText, 23}};
+    return stack_card(canvas, y, "GPS", status, kTextSecondary, lines);
 }
 
 // 왼쪽 아래 TPMS: 위에서 본 차의 바퀴 넷과 그 옆 공기압. 낮으면 주황, 높으면 빨강이고, 차가

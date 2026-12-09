@@ -12,8 +12,8 @@
 // 깜빡이·비상등(노랑), 설정 속도(비전 크루즈가 낮게 잡으면 SET도)와 기어, 조향 모드와 하고 있는
 // 조작(차선 변경), 경로·차선과 길 위의 차선 안 위치 눈금, 앞차, 토크 바(운전자 토크 눈금 포함),
 // 알림, 오토 홀드(속도 아래 큰 배지). 아래 두 모서리에는 TPMS와 카메라 보정을, 그 위에는 보드 상태와
-// 주행에 쓰는 학습값을 좌우 짝으로 늘 두고, 오른쪽 위 상태 알약은 녹화와 와이파이를 보이며 누르면
-// 네트워크 카드를 연다. panda·저장 공간은 문제가 있을 때 칩으로도 띄우고(온도는 보드 상태 카드가 색으로),
+// 주행에 쓰는 학습값을 좌우 짝으로 늘 두고, 오른쪽 위 상태 알약은 녹화·OBD·GPS·와이파이를 보이며 누르면
+// 네트워크·GPS 카드를 연다. panda·저장 공간은 문제가 있을 때 칩으로도 띄우고(온도는 보드 상태 카드가 색으로),
 // 다른 카드에 없는 수치 진단은 왼쪽 열을 누르면(처음에는 꺼져 있다) 진단 카드에 모은다. 색·간격·글꼴
 // 크기는 hud_draw.h의 토큰 한 곳에서 정한다. 도로 장면은 hud_scene.cc, 카드는
 // hud_cards.cc가 그린다. 크기는 2.4" 패널(333 ppi)을 차 안에서 읽을 만큼(2026-10-04
@@ -223,28 +223,144 @@ int draw_cruise(HudCanvas &canvas, const HudState &hud) {
 constexpr float kWifiRadius = 20.5f;   // 와이파이 부채의 바깥 반지름(아이콘 폭 = 2·r·sin45°)
 constexpr int kObdW = 24, kObdH = 14;  // OBD 단자 아이콘
 
-// OBD-II 단자: 위가 넓은 사다리꼴에 핀 두 줄(4개, 3개). (x, top)은 왼쪽 위.
-void draw_obd_icon(HudCanvas &canvas, float x, float top) {
+constexpr int kGpsW = 26;          // GPS 인공위성 아이콘 폭(45° 기울인 전지판 끝에서 신호 호 끝까지)
+constexpr float kGpsShift = 0.7f;  // 신호 호가 왼쪽 위로 더 나가 몸체를 오른쪽 아래로 옮겨 아이콘을 가운데에
+constexpr float kSlashW = 2.5f, kSlashGap = 1.5f;  // 끊김 빗금 굵기와 그 양쪽을 비우는 폭
+
+// 상태 알약 아이콘 하나를 칠한다. 끊겼으면(slashed) center를 지나는 왼쪽 위 → 오른쪽 아래 빗금 둘레를 비우고
+// 칠한다(조각마다 빗금 띠 양쪽 반평면으로 잘라 따로 칠한다). 빗금은 slash()로 긋는다.
+class PillIcon {
+public:
+    PillIcon(HudCanvas &canvas, HudPoint center, bool slashed) : canvas_(canvas), center_(center), slashed_(slashed) {}
+
+    void fill(const HudPoint *points, int count, uint32_t color) const {
+        if (!slashed_) {
+            canvas_.fill_polygon(points, count, color);
+            return;
+        }
+        for (const float side : {-1.0f, 1.0f}) {
+            HudPoint piece[kHudMaxPolygonPoints];  // 잘린 조각은 점이 많아야 원래의 두 배(아이콘 조각은 24점까지)
+            const int n = clip(points, count, side, piece);
+            if (n >= 3) canvas_.fill_polygon(piece, n, color);
+        }
+    }
+
+    void disc(HudPoint c, float r, uint32_t color) const {
+        if (!slashed_) {
+            canvas_.fill_round_rect(c.x - r, c.y - r, 2.0f * r, 2.0f * r, r, color);
+            return;
+        }
+        constexpr int kSegments = 12;
+        HudPoint points[kSegments];
+        for (int i = 0; i < kSegments; ++i) {
+            const float angle = 2.0f * kPiF * static_cast<float>(i) / kSegments;
+            points[i] = {c.x + r * std::cos(angle), c.y + r * std::sin(angle)};
+        }
+        fill(points, kSegments, color);
+    }
+
+    // 빗금: center에서 가로·세로로 ±reach까지, 끝은 둥글게.
+    void slash(float reach, uint32_t color) const {
+        constexpr int kCap = 4;
+        const float r = kSlashW / 2.0f;
+        HudPoint points[2 * (kCap + 1)];
+        for (int i = 0; i <= kCap; ++i) {  // 오른쪽 아래 끝의 반원(-45°~135°), 이어서 왼쪽 위 끝의 반원
+            const float angle = kPiF * (-0.25f + static_cast<float>(i) / kCap);
+            const float c = r * std::cos(angle), s = r * std::sin(angle);
+            points[i] = {center_.x + reach + c, center_.y + reach + s};
+            points[kCap + 1 + i] = {center_.x - reach - c, center_.y - reach - s};
+        }
+        canvas_.fill_polygon(points, 2 * (kCap + 1), color);
+    }
+
+private:
+    // 다각형에서 빗금 띠 side 쪽(+1 오른쪽 위, -1 왼쪽 아래)으로 kSlashW/2 + kSlashGap보다 먼 부분
+    // (Sutherland–Hodgman, 반평면 하나).
+    int clip(const HudPoint *in, int count, float side, HudPoint *out) const {
+        constexpr float kHalf = 0.70710678f;  // cos 45°
+        auto beyond = [&](HudPoint p) {
+            return side * (p.x - center_.x - (p.y - center_.y)) * kHalf - (kSlashW / 2.0f + kSlashGap);
+        };
+        int n = 0;
+        for (int i = 0; i < count; ++i) {
+            const HudPoint a = in[i], b = in[(i + 1) % count];
+            const float da = beyond(a), db = beyond(b);
+            if (da >= 0.0f) out[n++] = a;
+            if ((da >= 0.0f) != (db >= 0.0f)) {
+                const float t = da / (da - db);
+                out[n++] = {a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)};
+            }
+        }
+        return n;
+    }
+
+    HudCanvas &canvas_;
+    HudPoint center_;
+    bool slashed_;
+};
+
+// OBD-II 단자: 위가 넓은 사다리꼴에 핀 두 줄(4개, 3개). ELM327이 붙어 있으면 흰색, 떨어졌으면 회색에 빗금.
+// (x, top)은 왼쪽 위.
+void draw_obd_icon(HudCanvas &canvas, float x, float top, bool connected) {
     constexpr float kInset = 3.0f, kPin = 2.5f, kPitch = 5.0f;
+    const PillIcon icon(canvas, {x + kObdW / 2.0f, top + kObdH / 2.0f}, !connected);
     const HudPoint body[4] = {{x, top}, {x + kObdW, top}, {x + kObdW - kInset, top + kObdH}, {x + kInset, top + kObdH}};
-    canvas.fill_polygon(body, 4, kText);
+    icon.fill(body, 4, connected ? kText : kGray);
     for (int row = 0; row < 2; ++row) {
         const int pins = 4 - row;
-        const float left = x + (kObdW - kPitch * static_cast<float>(pins - 1) - kPin) / 2.0f;
-        for (int i = 0; i < pins; ++i)
-            canvas.fill_round_rect(left + kPitch * static_cast<float>(i), top + 3.0f + 5.0f * static_cast<float>(row),
-                                   kPin, kPin, kPin / 2.0f, kCardStrong);
+        const float left = x + (kObdW - kPitch * static_cast<float>(pins - 1)) / 2.0f;  // 첫 핀 가운데
+        const float cy = top + 3.0f + kPin / 2.0f + 5.0f * static_cast<float>(row);
+        for (int i = 0; i < pins; ++i) icon.disc({left + kPitch * static_cast<float>(i), cy}, kPin / 2.0f, kCardStrong);
+    }
+    if (!connected) icon.slash(8.5f, kGray);
+}
+
+// GPS 인공위성: 가운데 몸체, 양쪽 태양 전지판, 몸체 위 안테나를 45° 기울여(전지판은 왼쪽 아래에서
+// 오른쪽 위로, 안테나는 왼쪽 위로) 그린다. 모듈이 보내는 동안 흰색에 안테나 신호 호 둘(위치를 잡았으면 흰색, 찾는
+// 중이면 흐리게), 끊겼으면 회색에 빗금. 색은 모두 불투명이라 조각이 겹쳐도 된다. (cx, cy)는 몸체 가운데.
+void draw_gps_icon(HudCanvas &canvas, float cx, float cy, bool receiving, bool fix) {
+    constexpr float kHalf = 0.70710678f;  // cos 45°
+    constexpr float kTipY = -7.5f;        // 안테나 끝(위성 좌표)
+    // 위성 좌표(x = 전지판 쪽, y = 아래가 +, 안테나는 -y) → 화면: +x는 오른쪽 위, -y는 왼쪽 위
+    auto at = [&](float x, float y) { return HudPoint{cx + (x + y) * kHalf, cy + (y - x) * kHalf}; };
+    const PillIcon icon(canvas, {cx, cy}, !receiving);
+    const uint32_t color = receiving ? kText : kGray;
+    auto rect = [&](float x0, float y0, float x1, float y1) {
+        const HudPoint points[4] = {at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)};
+        icon.fill(points, 4, color);
+    };
+    rect(-3.75f, -3.75f, 3.75f, 3.75f);  // 몸체
+    rect(-7.0f, -1.25f, 7.0f, 1.25f);    // 전지판 지지대(몸체와 전지판 사이가 보이게)
+    rect(-1.25f, kTipY, 1.25f, -3.75f);  // 안테나 기둥
+    for (const float side : {-1.0f, 1.0f}) rect(side * 6.25f, -4.75f, side * 12.5f, 4.75f);  // 전지판
+    icon.disc(at(0.0f, kTipY), 2.0f, color);
+    if (!receiving) {
+        icon.slash(9.0f, kGray);
+        return;
+    }
+    constexpr int kSegments = 6;
+    constexpr float kBands[2][2] = {{3.0f, 5.0f}, {6.25f, 8.25f}};
+    for (const auto &band : kBands) {  // 안테나 끝을 가운데로 한 ±45° 호
+        HudPoint points[2 * (kSegments + 1)];
+        for (int i = 0; i <= kSegments; ++i) {
+            const float angle = (static_cast<float>(i) / kSegments - 0.5f) * (kPiF / 2.0f);
+            const float sx = std::sin(angle), sy = -std::cos(angle);
+            points[i] = at(band[1] * sx, kTipY + band[1] * sy);
+            points[2 * kSegments + 1 - i] = at(band[0] * sx, kTipY + band[0] * sy);
+        }
+        icon.fill(points, 2 * (kSegments + 1), fix ? kText : kTrack);
     }
 }
 
 // 와이파이 부채: 아래 꼭짓점의 점과 그 위 호 셋(45°~135°). 세기만큼 점부터 켜고 나머지 호는
-// 흐리게, 가장 약하면 점만 주황. 무선이 아니면(dbm 0) 다 켠다. (cx, apex)는 꼭짓점.
-void draw_wifi_icon(HudCanvas &canvas, float cx, float apex, int dbm) {
+// 흐리게, 가장 약하면 점만 주황. 무선이 아니면(dbm 0) 다 켠다. 끊겼으면 다 회색에 빗금. (cx, apex)는 꼭짓점.
+void draw_wifi_icon(HudCanvas &canvas, float cx, float apex, bool online, int dbm) {
     constexpr int kSegments = 8;
     constexpr float kBands[3][2] = {{7.0f, 9.5f}, {12.5f, 15.0f}, {18.0f, kWifiRadius}};
-    const int level = dbm == 0 || dbm >= -55 ? 4 : dbm >= -65 ? 3 : dbm > kWeakWifiDbm ? 2 : 1;
-    const uint32_t lit = level <= 1 ? kAmber : kText;
-    canvas.fill_round_rect(cx - 2.5f, apex - 5.0f, 5.0f, 5.0f, 2.5f, lit);
+    const int level = !online || dbm == 0 || dbm >= -55 ? 4 : dbm >= -65 ? 3 : dbm > kWeakWifiDbm ? 2 : 1;
+    const uint32_t lit = !online ? kGray : level <= 1 ? kAmber : kText;
+    const PillIcon icon(canvas, {cx, apex - kWifiRadius / 2.0f}, !online);
+    icon.disc({cx, apex - 2.5f}, 2.5f, lit);
     for (int band = 0; band < 3; ++band) {
         HudPoint points[2 * (kSegments + 1)];
         for (int i = 0; i <= kSegments; ++i) {
@@ -253,19 +369,19 @@ void draw_wifi_icon(HudCanvas &canvas, float cx, float apex, int dbm) {
             points[i] = {cx + kBands[band][1] * c, apex - kBands[band][1] * s};
             points[2 * kSegments + 1 - i] = {cx + kBands[band][0] * c, apex - kBands[band][0] * s};
         }
-        canvas.fill_polygon(points, 2 * (kSegments + 1), band + 1 < level ? lit : kTrack);
+        icon.fill(points, 2 * (kSegments + 1), band + 1 < level ? lit : kTrack);
     }
+    if (!online) icon.slash(9.5f, kGray);
 }
 
-// 오른쪽 위 상태 알약: 녹화 중이면 빨간 점과 REC, ELM327이 붙어 있으면 OBD 단자, 그리고 와이파이 부채(끊기면
-// OFFLINE). 누르면 네트워크 카드가 열린다(hud_status_touch). 다음 줄 y를 돌려준다.
+// 오른쪽 위 상태 알약: 녹화 중이면 빨간 점과 REC, ELM327의 OBD 단자, GPS 인공위성(위치를 잡으면 신호 호가
+// 켜진다), 와이파이 부채. OBD·GPS·와이파이는 끊기면 회색에 빗금이다. 누르면 네트워크·GPS 카드가 열린다
+// (hud_status_touch). 다음 줄 y를 돌려준다.
 int draw_status_pill(HudCanvas &canvas, const HudState &hud) {
     constexpr int kWifiW = 30, kItemGap = 12;  // kWifiW ≈ 2·kWifiRadius·sin45°
     const int y = kMargin;
     const int rec_w = hud.recording ? kDot + 6 + kHudBodyFont.width("REC") + kItemGap : 0;
-    const int obd_w = hud.obd_connected ? kObdW + kItemGap : 0;
-    const int network_w = hud.network_connected ? kWifiW : kHudBodyFont.width("OFFLINE");
-    const int w = 2 * kChipPadX + rec_w + obd_w + network_w;
+    const int w = 2 * kChipPadX + rec_w + kObdW + kItemGap + kGpsW + kItemGap + kWifiW;
     int x = canvas.width() - kMargin - w;
     canvas.fill_round_rect(x, y, w, kChipH, kChipH / 2.0f, kCard);
     x += kChipPadX;
@@ -275,24 +391,22 @@ int draw_status_pill(HudCanvas &canvas, const HudState &hud) {
         canvas.text(x + kDot + 6, line, "REC", kHudBodyFont, kText);
         x += rec_w;
     }
-    if (hud.obd_connected) {
-        draw_obd_icon(canvas, x, y + (kChipH - kObdH) / 2.0f);
-        x += obd_w;
-    }
+    draw_obd_icon(canvas, x, y + (kChipH - kObdH) / 2.0f, hud.obd_connected);
+    x += kObdW + kItemGap;
+    draw_gps_icon(canvas, x + kGpsW / 2.0f + kGpsShift, y + kChipH / 2.0f + kGpsShift, hud.gps_receiving, hud.gps_fix);
+    x += kGpsW + kItemGap;
     // 부채 높이(바깥 반지름)를 알약 높이 가운데에
-    if (hud.network_connected)
-        draw_wifi_icon(canvas, x + kWifiW / 2.0f, y + (kChipH + kWifiRadius) / 2.0f, hud.wifi_signal_dbm);
-    else
-        canvas.text(x, line, "OFFLINE", kHudBodyFont, kAmber);
+    draw_wifi_icon(canvas, x + kWifiW / 2.0f, y + (kChipH + kWifiRadius) / 2.0f, hud.network_connected,
+                   hud.wifi_signal_dbm);
     return y + kChipH + kGap;
 }
 
-// 오른쪽 위: 상태 알약, 열려 있으면 네트워크 카드, 그 아래 문제 칩(panda, 저장 공간, 레이더 앞차)과
+// 오른쪽 위: 상태 알약, 열려 있으면 네트워크·GPS 카드, 그 아래 문제 칩(panda, 저장 공간, 레이더 앞차)과
 // 신호 대기 신호등. CPU 온도는 보드 상태 카드가 색으로 알린다.
 void draw_status(HudCanvas &canvas, const HudState &hud, const LeadInfo &lead) {
     const int right = canvas.width() - kMargin;
     int y = draw_status_pill(canvas, hud);
-    if (hud.network_card) y = draw_network_card(canvas, y, hud);
+    if (hud.network_card) y = draw_gps_card(canvas, draw_network_card(canvas, y, hud), hud);
     auto warn = [&](const std::string &text, uint32_t color) {
         chip(canvas, right, y, text, color, HudAlign::Right);
         y += kChipH + kGap;

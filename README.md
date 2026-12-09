@@ -125,7 +125,8 @@ around the lead that [lead flow](docs/lead-flow.md) tracks. Not drawn above:
 - `manager.py` starts and supervises the processes, and
   `scripts/install_autostart.sh` runs it at boot in place of the stock launcher.
 - The web console (`scripts/web_console/`) serves the tuning UI.
-- `gpsd` adds the phone's GPS fixes to the log ([GPS](docs/gps.md)).
+- `gpsd` reads the GPS module for the log and the HUD, and sets the board's
+  clock from it ([GPS](docs/gps.md)).
 
 See [Runtime](docs/runtime.md) for each process.
 
@@ -320,8 +321,9 @@ flowchart TB
 - a comma Panda on the USB-C port (the manager switches it to host mode)
 - a KIA K7 YG HEV
 - optional: a Bluetooth ELM327 in the OBD port for the turn signal
-  ([The ELM327 link](docs/board-setup.md#the-elm327-link)), and an iPhone with
-  the edgepilot GPS app for position logging ([GPS](docs/gps.md))
+  ([The ELM327 link](docs/board-setup.md#the-elm327-link)), and an ATGM336H
+  GPS module on the front header's UART2 for position logging and the board
+  clock ([GPS](docs/gps.md))
 
 The MaixCAM2 has a single USB-C port, so a Panda setup needs power from another
 source.

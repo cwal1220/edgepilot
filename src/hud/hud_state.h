@@ -44,6 +44,12 @@ struct HudState {
     bool services_healthy = false;
     bool network_connected = false;  // 와이파이가 AP에 붙고 주소가 있다
     bool obd_connected = false;      // OBD-II 포트의 ELM327이 블루투스로 붙어 있다(obdd가 쓰는 /dev/rfcomm0)
+    // GPS(gpsd의 GpsLocation, 1초마다): 모듈이 묶음을 보내는 동안 gps_receiving, 위치를 잡았으면 gps_fix와 그 위치
+    bool gps_receiving = false;
+    bool gps_fix = false;
+    double gps_latitude_deg = 0.0;
+    double gps_longitude_deg = 0.0;
+    float gps_accuracy_m = 0.0f;  // 수평 오차(1σ). 0이면 모른다
     unsigned panda_faults = 0;
     int gear = 0;
     int wifi_signal_dbm = 0;
@@ -95,7 +101,7 @@ struct HudState {
     char network_ssid[33] = {};
     char wired_interface[16] = {};  // 와이파이 밖의 링크(usb0 같은 USB 가상 이더넷). 연결 표시와 무관
     char wired_ipv4[16] = {};
-    bool network_card = false;  // 상태 알약을 눌러 연 네트워크 카드
+    bool network_card = false;  // 상태 알약을 눌러 연 네트워크 카드(그 아래 GPS 카드도)
     bool recording = false;     // recordd가 route를 쓰는 중
     bool storage_full = false;  // SD 여유가 예비분 밑이라 녹화를 거부했거나 멈춤
     bool storage_slow = false;  // SD가 기록을 따라오지 못해(tmpfs 스테이징이 참) 녹화를 멈춤
@@ -138,6 +144,7 @@ void hud_apply_model_state(const ModelState &model, bool fresh, HudState *hud);
 void hud_apply_record_state(const RecordState &record, bool fresh, HudState *hud);
 void hud_apply_learner_state(const LearnerState &learner, bool fresh, HudState *hud);
 void hud_apply_localization_state(const LocalizationState &localization, bool fresh, HudState *hud);
+void hud_apply_gps_location(const GpsLocation &gps, bool fresh, HudState *hud);
 
 // 아래 가운데 알림 카드의 무게. 렌더러가 색으로 옮긴다(흰색, 초록, 주황, 빨강).
 enum class HudAlertLevel { Notice, Proceed, Caution, Critical };

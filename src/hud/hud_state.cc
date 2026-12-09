@@ -147,6 +147,14 @@ void hud_apply_localization_state(const LocalizationState &localization, bool fr
     hud->lag_estimate_s = localization.lag_estimate_s;
 }
 
+void hud_apply_gps_location(const GpsLocation &gps, bool fresh, HudState *hud) {
+    hud->gps_receiving = fresh;
+    hud->gps_fix = fresh && (gps.flags & kGpsNoFix) == 0;
+    hud->gps_latitude_deg = gps.latitude_deg;
+    hud->gps_longitude_deg = gps.longitude_deg;
+    hud->gps_accuracy_m = gps.horizontal_accuracy_m;
+}
+
 float lane_center_offset_m(const ParsedModelOutput &output) {
     constexpr float kMinProbability = 0.5f;
     const ParsedLaneLine &left = output.lanes[1], &right = output.lanes[2];
