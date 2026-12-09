@@ -134,6 +134,51 @@ TEST(HudAlertPolicy, TakeControlWaitsForAFrameWithoutAnEvent) {
     ASSERT_EQ(f.step(40 * kMs).sound, HudSound::TakeControl) << "조향 한계도 같은 소리";
 }
 
+// 조향 한계는 한 커브에 한 번: 포화가 잠깐씩 꺼졌다 켜져도 다시 울리지 않고, 마지막으로 켜져 있던 때부터 2초가
+// 지나 다시 켜지면 새 커브로 울린다. 해제 예고는 따로 켜질 때마다 울린다.
+TEST(HudAlertPolicy, SteerLimitSoundsOncePerCurve) {
+    PolicyFrame f;
+    f.step(0);
+    f.hud.steer_saturated = true;
+    ASSERT_EQ(f.step(10 * kMs).sound, HudSound::TakeControl) << "커브에서 한 번";
+    ASSERT_EQ(f.step(20 * kMs).sound, HudSound::None) << "켜져 있는 동안은 조용하다";
+    f.hud.steer_saturated = false;
+    f.step(30 * kMs);
+    f.hud.steer_saturated = true;
+    ASSERT_EQ(f.step(300 * kMs).sound, HudSound::None) << "0.3초 꺼졌다 켜진 것은 같은 커브";
+    f.hud.steer_saturated = false;
+    f.step(310 * kMs);
+    f.hud.steer_saturated = true;
+    ASSERT_EQ(f.step(2299 * kMs).sound, HudSound::None) << "마지막으로 켜져 있던 때부터 2초가 안 됐다";
+    f.hud.steer_saturated = false;
+    f.step(2309 * kMs);
+    f.hud.soft_disabling = true;
+    ASSERT_EQ(f.step(2400 * kMs).sound, HudSound::TakeControl) << "해제 예고는 따로 울린다";
+    f.hud.soft_disabling = false;
+    f.step(2500 * kMs);
+    f.hud.steer_saturated = true;
+    ASSERT_EQ(f.step(4299 * kMs).sound, HudSound::TakeControl) << "2초 넘게 꺼졌다 켜지면 새 커브";
+
+    PolicyFrame g;
+    g.step(0);
+    g.control.disengage_event_id = 1;
+    g.hud.steer_saturated = true;
+    ASSERT_EQ(g.step(10 * kMs).sound, HudSound::Disengage) << "제어 이벤트가 먼저";
+    ASSERT_EQ(g.step(20 * kMs).sound, HudSound::TakeControl) << "아직 한계면 미룬 경고는 다음 프레임에 울린다";
+    ASSERT_EQ(g.step(30 * kMs).sound, HudSound::None) << "한 번만";
+
+    PolicyFrame h;
+    h.step(0);
+    h.control.disengage_event_id = 1;
+    h.hud.steer_saturated = true;
+    ASSERT_EQ(h.step(10 * kMs).sound, HudSound::Disengage);
+    h.hud.steer_saturated = false;
+    ASSERT_EQ(h.step(20 * kMs).sound, HudSound::None) << "해제로 한계가 풀렸으면 해제음 뒤에 덧붙이지 않는다";
+    h.hud.steer_saturated = true;
+    ASSERT_EQ(h.step(500 * kMs).sound, HudSound::TakeControl) << "그 커브에서 다시 걸리면 그때 한 번";
+    ASSERT_EQ(h.step(510 * kMs).sound, HudSound::None);
+}
+
 TEST(HudAlertPolicy, UnavailableSoundsOnTheTransitionOnly) {
     PolicyFrame f;
     f.control_fresh = false;

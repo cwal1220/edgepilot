@@ -13,6 +13,9 @@ constexpr uint64_t kNetworkCardNs = 10'000'000'000ULL;
 // 다른 알림이 울린 뒤 이 시간 안에 시작한 차선 변경은 시작음을 내지 않는다. 알림음은 대기 칸이 하나라 새 소리가
 // 재생 중인 소리를 끊으므로, 미뤄 내면 자주 울리는 시작음이 경고음을 덮었다. 알림은 들리는 길이가 0.6~1.0초다.
 constexpr uint64_t kLaneChangeQuietNs = 1'000'000'000ULL;
+// 조향 한계 경고는 한 커브에 한 번 낸다. 포화 플래그는 한 커브 안에서도 0.01~0.3초씩 꺼졌다 켜진다(2026-12-08 램프에서
+// 0.9초에 4번 울렸다). 마지막으로 켜져 있던 때부터 이 시간이 지나 다시 켜져야 새 커브로 보고 울린다.
+constexpr uint64_t kSteerSaturatedRearmNs = 2'000'000'000ULL;
 
 }  // namespace
 
@@ -86,13 +89,22 @@ HudSoundDecision HudAlertPolicy::update(const ControlState &control, bool contro
     }
     if (now_ns >= reject_label_until_ns_) hud->engage_reject_label[0] = '\0';
 
-    // 해제 예고·조향 한계: 다른 알림이 울린 프레임에는 이전 값을 두어 다음 프레임에 울린다.
+    // 조향 한계: 처음 켜졌거나, 마지막으로 켜져 있던 때부터 2초 넘게 꺼져 있다가 켜지면(새 커브) 울릴 차례로 둔다.
+    if (hud->steer_saturated) {
+        if (!saturated_seen_ || now_ns - last_saturated_ns_ >= kSteerSaturatedRearmNs) saturated_alert_due_ = true;
+        saturated_seen_ = true;
+        last_saturated_ns_ = now_ns;
+    }
+    // 해제 예고·조향 한계: 다른 알림이 울린 프레임에는 미뤄 다음 프레임에 울린다. 미룬 조향 한계는 아직 한계에 걸려
+    // 있을 때만 울린다(해제음 뒤 이미 꺼진 조향에 TAKE CONTROL을 덧붙이지 않는다). 같은 커브에서 다시 걸리면 그때 울린다.
     if (decision.sound == HudSound::None) {
-        const bool soft = hud->soft_disabling, saturated = hud->steer_saturated;
-        const bool rising = (soft && !previous_soft_disabling_) || (saturated && !previous_steer_saturated_);
+        const bool soft = hud->soft_disabling;
+        const bool rising = soft && !previous_soft_disabling_;
         previous_soft_disabling_ = soft;
-        previous_steer_saturated_ = saturated;
-        if (rising) decision.sound = HudSound::TakeControl;
+        if (rising || (saturated_alert_due_ && hud->steer_saturated)) {
+            decision.sound = HudSound::TakeControl;
+            saturated_alert_due_ = false;
+        }
     }
 
     const bool panda_unavailable =

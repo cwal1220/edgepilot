@@ -278,7 +278,7 @@ At most one sound plays per loop, chosen in this order:
 ```mermaid
 flowchart TB
     event{"new control<br>event?"} -- yes --> pick["refused, engage,<br>disengage or departure"]
-    event -- no --> rise{"disengaging or saturated<br>just began?"}
+    event -- no --> rise{"disengaging began, or<br>saturated in a new curve?"}
     rise -- yes --> take["take_control"]
     rise -- no --> avail{"just became<br>unavailable?"}
     avail -- yes --> unav["unavailable"]
@@ -295,7 +295,7 @@ flowchart TB
 | `engage` | a fifth up | engaged |
 | `disengage` | a fifth down | disengaged |
 | `signal_changed` | three notes up | a departure alert |
-| `take_control` | as `unable` | disengaging in 3 s, or the steering limit is reached |
+| `take_control` | as `unable` | disengaging in 3 s, or the steering limit is reached (once per curve) |
 | `unavailable` | a tritone, twice | control goes stale, the Panda drops out or faults, or the steering faults |
 | `lane_change` | two light notes a third up, 3 dB quieter | a lane change starts: the driver's push or the web console's command was accepted |
 
@@ -308,6 +308,11 @@ flowchart TB
   skipped when any other alert sounded in that loop or the second before. The
   player has one waiting slot and a new sound cuts the one playing, so a
   deferred `lane_change` used to replace a warning.
+- The steering limit sounds once per curve. Its flag can drop for 0.01 to
+  0.3 s inside one curve (four sounds in 0.9 s on a ramp, 2026-12-08), so it
+  sounds again only when the flag comes back after more than 2 s off. A
+  deferred one plays only while the flag is still on, not after a
+  `disengage`.
 - `lane_change` plays on every lane change, so it is the short and quiet one:
   0.55 s to 30 dB down where the others take 0.8 to 1.0 s, on two notes (C6
   and E6) no other sound uses. It does not play while the blinker waits for

@@ -43,7 +43,8 @@ private:
 AlertSoundId hud_sound_id(HudSound sound);
 
 // 한 프레임에 알림음 하나를 고른다. 제어 이벤트가 먼저이고, 해제 예고·조향 한계가 켜지는 순간은
-// 그 프레임에 이벤트가 울렸으면 다음 프레임으로 미룬다. 가용 → 불가용 천이에도 울리는데(active
+// 그 프레임에 이벤트가 울렸으면 다음 프레임으로 미룬다. 조향 한계는 한 커브에 한 번이다(꺼진 지 2초 안에 다시
+// 켜지면 같은 커브로 보고 울리지 않는다. 미룬 것은 아직 한계에 걸려 있을 때 울린다). 가용 → 불가용 천이에도 울리는데(active
 // 천이는 정차 부근 path 깜빡임마다 울리므로 소리내지 않는다), 같은 프레임에 다른 알림이 울렸으면
 // 넘긴다. 첫 프레임의 가용 상태는 기준값이다. 결합 거부는 HUD 토스트(engage_reject_label)도
 // 3초 띄운다. 차선 변경 시작은 맨 뒤다: 다른 알림이 그 프레임이나 1초 안에 울렸으면 내지 않는다(알림음은 대기 칸이
@@ -59,7 +60,9 @@ private:
     HudAlertEvents events_;
     uint64_t reject_label_until_ns_ = 0;
     bool previous_soft_disabling_ = false;
-    bool previous_steer_saturated_ = false;
+    bool saturated_seen_ = false;       // 조향 한계가 켜진 적이 있다
+    uint64_t last_saturated_ns_ = 0;    // 조향 한계가 마지막으로 켜져 있던 프레임
+    bool saturated_alert_due_ = false;  // 새 커브의 조향 한계 경고가 아직 울리지 않았다
     bool availability_initialized_ = false;
     bool previous_unavailable_ = false;
     bool previous_lane_changing_ = false;
