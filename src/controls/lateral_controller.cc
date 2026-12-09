@@ -429,7 +429,8 @@ void LateralController::steer(const VehicleCanState &vehicle_state, const Torque
     in.steering_pressed = steering_pressed;
     in.steer_limited_by_safety = steer_limited_by_safety_ || above_fault_angle;
     const int raw_torque = torque_controller_.update(in, control_params, nn);
-    result->desired_torque = cut ? 0 : std::clamp(raw_torque, -kHyundaiSteerMax, kHyundaiSteerMax);
+    const int torque_max = std::clamp(control_params.steer_torque_max, 0, kHyundaiSteerMax);
+    result->desired_torque = cut ? 0 : std::clamp(raw_torque, -torque_max, torque_max);
     copy_torque_state(result);
     result->apply_torque =
         cut ? 0 : apply_hyundai_steer_torque_limits(result->desired_torque, last_torque_, vehicle_state.driver_torque);
@@ -443,7 +444,10 @@ void LateralController::steer(const VehicleCanState &vehicle_state, const Torque
 // 않았으면 경고한다.
 void LateralController::update_saturation(float plan_curvature, float speed_mps, double now_s, bool steering_pressed,
                                           bool curvature_limited, LateralControlOutput *result) {
-    const bool saturated_now = std::fabs(result->normalized_output) > 1.0f - 1e-3f || curvature_limited;
+    // 출력 한계는 steer_torque_max(MDPS가 따르는 최대)다
+    const bool saturated_now =
+        std::fabs(result->normalized_output) > torque_output_limit(config_.steering_params) - 1e-3f ||
+        curvature_limited;
     if (saturated_now && speed_mps > kSatCheckMinSpeedMps && !steer_limited_by_safety_ && !steering_pressed)
         sat_time_ += kDtCtrlF;
     else

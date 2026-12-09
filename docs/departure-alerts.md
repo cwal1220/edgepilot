@@ -211,7 +211,8 @@ It matches openpilot's alerts:
   `steerSaturated`). All of these hold:
   - the speed is 36 km/h or more;
   - for more than 0.4 s, the target curvature is cut by the lateral
-    acceleration limit (3.0 m/s²), or the output stays at its limit;
+    acceleration limit (3.0 m/s²), or the output stays at its limit
+    (`steer_torque_max`, 290 on this car; see `params/README.md`);
   - the plan's target lateral acceleration (before the cut) is above
     1 m/s² and at least 1.2 times the actual one;
   - the driver has not held the wheel in the last 2 s.

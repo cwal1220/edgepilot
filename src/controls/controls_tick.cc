@@ -1,5 +1,6 @@
 #include "controls/controls_tick.h"
 
+#include "car/hyundai_can.h"
 #include "common/model_output.h"
 #include "common/utils_time.h"
 #include "learners/localizer_inputs.h"
@@ -169,6 +170,7 @@ ControlState ControlsTick::make_control_state(const DepartureAlertOutput &depart
     state.normalized_output = result.normalized_output;
     state.desired_torque = result.desired_torque;
     state.apply_torque = result.apply_torque;
+    state.steer_torque_limit = std::clamp(steering().steer_torque_max, 0, kHyundaiSteerMax);
     state.driver_torque = vehicle.driver_torque;
     state.desire = static_cast<uint32_t>(target.desire);
     // 새 스냅샷(0으로 채워짐)이라 끝의 NUL은 그대로다. 매 틱 snprintf보다 싸다.

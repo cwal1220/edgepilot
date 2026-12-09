@@ -97,6 +97,9 @@ void hud_apply_control_state(const ControlState &control, bool fresh, HudState *
     const float steer_max = static_cast<float>(kHyundaiSteerMax);
     hud->steer_torque_fraction = std::clamp(static_cast<float>(c.apply_torque) / steer_max, -1.0f, 1.0f);
     hud->driver_torque_fraction = std::clamp(static_cast<float>(c.driver_torque) / steer_max, -1.0f, 1.0f);
+    // 컨트롤러는 steer_max보다 낮은 steer_torque_max에서 멈춘다. 0은 그 값을 싣기 전 녹화라 한계가 steer_max였다.
+    hud->steer_torque_limit_fraction =
+        c.steer_torque_limit > 0 ? std::clamp(static_cast<float>(c.steer_torque_limit) / steer_max, 0.1f, 1.0f) : 1.0f;
     std::snprintf(hud->active_block, sizeof(hud->active_block), "%s", fresh ? c.active_block : "control_stale");
 }
 

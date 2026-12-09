@@ -113,6 +113,7 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
                                                          also=NN_LOADED),)),
         "torque_straight_kp_scale": number("torque_controller", "x", 0.05, 0.3, 1, unused=(STEERING_OFF,)),
         "torque_compare_delay": number("torque_controller", "s", 0.01, 0, 1, unused=(STEERING_OFF,)),
+        "steer_torque_max": number("torque_controller", "MDPS raw", 2, 100, 384, unused=(STEERING_OFF,)),
         "model_path_read_lead_s": number("model_path", "s", 0.01, 0, 0.5, unused=(STEERING_OFF,)),
         "laneless_min_lookahead_m": number("model_path", "m", 0.5, 0, 10, unused=(STEERING_OFF, LANE_MODE)),
         "laneless_lookahead_keep_accel": number("model_path", "m/s²", 0.01, 0.01, 0.5, unused=(

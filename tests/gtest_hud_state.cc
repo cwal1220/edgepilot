@@ -82,6 +82,29 @@ TEST(HudState, AlertCardPriority) {
     EXPECT_EQ(hud_select_alert(idle, true).detail, "Resumes on the plan or below 15\xb0");
 }
 
+// 컨트롤러 출력 한계(ControlState steer_torque_limit): 토크 바와 경로의 주황은 이 한계에 대어 본다. 0은 그 값을
+// 싣기 전 녹화라 한계가 kHyundaiSteerMax다.
+TEST(HudState, SteerTorqueLimitFraction) {
+    ControlState c;
+    c.enabled = 1;
+    c.engaged = 1;
+    c.apply_torque = -290;
+    c.normalized_output = -290.0f / static_cast<float>(kHyundaiSteerMax);
+    c.steer_torque_limit = 290;
+    HudState hud;
+    hud_apply_control_state(c, true, &hud);
+    EXPECT_FLOAT_EQ(hud.steer_torque_limit_fraction, 290.0f / 384.0f);
+    EXPECT_FLOAT_EQ(std::fabs(hud.steer_torque_fraction) / hud.steer_torque_limit_fraction, 1.0f)
+        << "한계까지 낸 토크는 한계의 100 %(다 주황)";
+    EXPECT_FLOAT_EQ(std::fabs(hud.normalized_output) / hud.steer_torque_limit_fraction, 1.0f);
+    c.steer_torque_limit = 0;
+    hud_apply_control_state(c, true, &hud);
+    EXPECT_EQ(hud.steer_torque_limit_fraction, 1.0f) << "그 전 녹화";
+    c.steer_torque_limit = 290;
+    hud_apply_control_state(c, false, &hud);
+    EXPECT_EQ(hud.steer_torque_limit_fraction, 1.0f) << "낡은 스냅샷";
+}
+
 TEST(HudState, ControlStateMapping) {
     ControlState c;
     c.enabled = 1;

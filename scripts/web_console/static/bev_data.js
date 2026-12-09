@@ -38,6 +38,7 @@ const DRAW = {min: 10, max: 100};
 const PLAN_NOW_INDEX = 2;               // 계획의 현재 속도: 첫 점의 잡음을 지난 0.04 s 지점
 export const GAS_PRESS_HORIZON = 1;     // controls_tick.cc가 출발 알림에 넣는 gas_press_probs[1], 2 s 후
 const DRIVE_GEAR = 5;                   // can_frame.h kGearDrive: 출발 알림은 D에서만 본다
+const STEER_MAX = 384;                  // hyundai_can.h kHyundaiSteerMax: normalized_output·steer_torque_limit의 눈금
 export const HISTORY_S = 10;            // 출발 알림 카드가 입력을 얼마나 남겨 두는지
 export const DEPARTURE_ALERT = {none: 0, leadDeparted: 1, greenLight: 2};  // departure_alert.h DepartureAlertType
 // 앞차 카드: 최근 LEAD_HISTORY_S 동안 앞차의 거리와 자차 대비 상대 속도를 모델, 광류(속도만), modeld의
@@ -59,7 +60,8 @@ const NEEDS = {
           "lead", "gas_press_probs", "lead_flow", "lead_track"],
   control: ["size", "timestamp_ns", "enabled", "engaged", "active", "steering_fault", "left_blinker", "right_blinker", "gear",
             "desired_curvature", "actual_curvature",
-            "normalized_output", "departure_alert_type", "green_light_alert_armed", "hud_flags", "ego_speed_kph"],
+            "normalized_output", "departure_alert_type", "green_light_alert_armed", "hud_flags", "ego_speed_kph",
+            "steer_torque_limit"],
   hud_flags: ["Laneless", "SoftDisabling", "SteerPaused", "BrakeLights"],
 };
 
@@ -167,6 +169,8 @@ function laneWidth(lanes, left, right) {
     ? right[LANE_WIDTH_INDEX] - left[LANE_WIDTH_INDEX] : NaN;
 }
 
+const limitFraction = raw => raw > 0 ? Math.min(Math.max(raw / STEER_MAX, 0.1), 1) : 1;
+
 // ControlState 페이로드 하나.
 function readControl(at, flags, bytes) {
   const {view, f32, u32} = reader(bytes);
@@ -178,6 +182,8 @@ function readControl(at, flags, bytes) {
     alarm: u32(at.steering_fault) !== 0 || flag("SoftDisabling"),
     laneless: flag("Laneless"), paused: flag("SteerPaused"), braking: flag("BrakeLights"),
     output: f32(at.normalized_output), speedKph: f32(at.ego_speed_kph),
+    // 컨트롤러 출력 한계 / STEER_MAX(hud_state.cc와 같다). 0은 그 값을 싣기 전 녹화라 한계가 STEER_MAX였다
+    limit: limitFraction(view.getInt32(at.steer_torque_limit, true)),
     desired: f32(at.desired_curvature), actual: f32(at.actual_curvature),
     alert: u32(at.departure_alert_type), armed: u32(at.green_light_alert_armed) !== 0,
     drive: view.getInt32(at.gear, true) === DRIVE_GEAR,
@@ -199,7 +205,7 @@ const ageOf = (now, stamp) => stamp ? Number(now - stamp) / 1e9 : Infinity;
 // controlsd가 없거나 낡았을 때 scene()이 쓰는 제어 상태(readControl의 꼴)
 const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false, laneless: false, paused: false,
                     braking: false, output: 0, speedKph: NaN, desired: NaN, actual: NaN, alert: 0,
-                    armed: false, drive: false};
+                    armed: false, drive: false, limit: 1};
 
 // 보드 시각 now에서 최신 모델·제어 상태(둘 다 null일 수 있다)의 장면:
 //   path [[x, y, 계획 속도 m/s]], planNow (m/s), lanes [{probability, points, raw}] ×4 (왼쪽 바깥, 왼쪽,
@@ -243,7 +249,7 @@ function scene(model, control, now, history = []) {
                   ttc: relative !== null && relative < -0.1 ? Math.max(0, x) / -relative : Infinity,
                   tracked: !!track, raw, flow: flow ? {relative: -flow.x * flow.rate} : null} : null,
     state: {enabled: c.enabled, engaged: c.engaged, active: c.active, alarm: c.alarm, steering: c.active && !c.paused,
-            laneless: c.laneless, output: c.output},
+            laneless: c.laneless, output: c.output, limit: c.limit},
     speedKph: c.speedKph,
     curvature: Number.isFinite(c.desired) && Number.isFinite(c.actual) ? {desired: c.desired, actual: c.actual} : null,
     blinkers: live ? {left: live.left, right: live.right} : null,

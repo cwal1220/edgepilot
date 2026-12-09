@@ -30,7 +30,7 @@ flowchart TB
 ```
 
 The script configures `build-host`, builds the `host_tests` target and runs
-everything with `ctest`: 421 C++ cases and 5 Python checks. googletest v1.18.0
+everything with `ctest`: 426 C++ cases and 5 Python checks. googletest v1.18.0
 is downloaded on the first configure (its SHA256 is pinned).
 
 `./scripts/run_host_tests.sh --linux` does the same in `build-linux-test/`

@@ -1675,6 +1675,8 @@ class BevTest(unittest.TestCase):
                          (cpp_value(scene, "kMinDrawDistance"), cpp_value(scene, "kMaxDrawDistance")))
         self.assertEqual(js_value(data, "DRIVE_GEAR"),
                          cpp_value(cpp(ROOT / "src" / "car" / "can_frame.h"), "kGearDrive"))
+        self.assertEqual(js_value(data, "STEER_MAX"),
+                         cpp_value(cpp(ROOT / "src" / "car" / "hyundai_can.h"), "kHyundaiSteerMax"))
         # 출발 알림 종류의 번호(DepartureAlertType)와, controlsd가 출발 알림에 넣는 가속 확률의 칸(2초 뒤)
         alert_enum = re.search(r"enum class DepartureAlertType : uint32_t \{([^}]*)\};",
                                cpp(ROOT / "src" / "controls" / "departure_alert.h")).group(1)

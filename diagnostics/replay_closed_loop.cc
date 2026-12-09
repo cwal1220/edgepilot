@@ -31,6 +31,11 @@
 //   --split-blinker 0|1        깜빡이 쪽 갈라짐 따르기(LaneSplitConfig::follow_blinker). 주지 않으면 --steering의
 //                              lane_split_follow_blinker(기본 켬)를 따른다.
 //   --lane-split s,f,l,r       붙이기의 수치(LaneSplitConfig: excess_start_m, excess_full_m, lookahead_s, ref_rc_s).
+//   --mdps-cap T               플랜트(MDPS)가 따르는 최대 토크(MDPS raw, 0이면 없음). K7 MDPS는 LKAS 명령 약 270~290
+//                              위로 힘을 더 내지 않는다(2026-12-08). 플랜트에 들어가는 토크만 묶는다.
+//   --steer-torque-max N       컨트롤러의 steer_torque_max(100~384)를 이 값으로 바꾼다(--steering 값 대신). 384면 예전
+//                              컨트롤러다. 2026-12-09 전 녹화의 steering.json에는 이 키가 없어 코드 기본값 290이 되지만
+//                              그 주행은 384로 달렸다.
 // CSV 열은 diagnostics/README.md의 replay_closed_loop에 있다.
 #include "car/car_specs.h"
 #include "car/hyundai_can.h"
@@ -101,6 +106,8 @@ struct Options {
     float path_lag = kDefaultPathLagS;
     std::array<float, 2> camera_lever = {kDefaultCameraLeverM, kDefaultCameraLeverPerV2};
     int delay = 0, driver_high = 150, driver_low = 60, driver_release = 50;
+    int mdps_cap = 0;  // 0이면 플랜트 토크를 묶지 않는다
+    std::optional<int> steer_torque_max;
     std::vector<const char *> positional;
 };
 
@@ -111,7 +118,7 @@ struct Options {
                  "       [--driver-low T] [--driver-release N] [--steering steering.json] [--camera-shift D]\n"
                  "       [--torque factor,offset,friction] [--lane-filter W] [--lateral-nn m.json]\n"
                  "       [--camera-lever a,b] [--split-anchor 0|1] [--split-blinker 0|1]\n"
-                 "       [--lane-split start,full,lookahead,ref_rc]\n"
+                 "       [--lane-split start,full,lookahead,ref_rc] [--mdps-cap T] [--steer-torque-max N]\n"
                  "       <out.csv|-> <events.bin...>\n",
                  argv0);
     std::exit(2);
@@ -181,6 +188,12 @@ Options parse_options(int argc, char **argv) {
             args.read(&o.split_anchor, 0, 1);
         } else if (args.is("--split-blinker")) {
             args.read(&o.split_blinker, 0, 1);
+        } else if (args.is("--mdps-cap")) {
+            args.read(&o.mdps_cap, 0, kHyundaiSteerMax);
+        } else if (args.is("--steer-torque-max")) {
+            int n = 0;
+            args.read(&n, 100, kHyundaiSteerMax);  // steering.json과 같은 범위
+            o.steer_torque_max = n;
         } else if (args.is_option()) {
             args.fail();
         } else {
@@ -330,6 +343,7 @@ int main(int argc, char **argv) {
     steering.torque_kp = opt.kp.value_or(steering.torque_kp);
     steering.torque_ki = opt.ki.value_or(steering.torque_ki);
     steering.torque_lat_accel_factor = opt.laf.value_or(steering.torque_lat_accel_factor);
+    steering.steer_torque_max = opt.steer_torque_max.value_or(steering.steer_torque_max);
 
     // 2026-10-17 다시 식별(docs/closed-loop-replay.md). 녹화 토크 → 조향각 횡가속의 개루프 맞춤은 지연 0~60 ms,
     // wn 6~16의 여러 모양이 R² 0.83으로 같아 시간을 정하지 못한다. 그래서 자세를 고정한 재생에서 녹화 당시
@@ -482,7 +496,10 @@ int main(int argc, char **argv) {
         steering_pressed_prev = r.steering_pressed;
 
         // 토크 -> 요청 횡가속도. 부호는 kTorqueOutputSign의 역이다(±1이라 같은 값을 곱한다).
-        const float a_cmd = static_cast<float>(kTorqueOutputSign * r.apply_torque) /
+        // --mdps-cap: MDPS는 이 토크 위의 명령에 힘을 더 내지 않는다
+        const int plant_torque =
+            opt.mdps_cap > 0 ? std::clamp(r.apply_torque, -opt.mdps_cap, opt.mdps_cap) : r.apply_torque;
+        const float a_cmd = static_cast<float>(kTorqueOutputSign * plant_torque) /
                             ((1.0f / plant_lat_accel_factor) * static_cast<float>(kHyundaiSteerMax));
         const float a_act = plant.step(a_cmd, v_mps);
         k_sim = a_act / (v_clamped * v_clamped);

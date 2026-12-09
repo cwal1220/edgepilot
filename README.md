@@ -73,7 +73,7 @@ More recorded drives, drawn the same way:
   board speaker.
 - **Replay and tune.** Replay a recorded drive open- or closed-loop on the host,
   and change parameters live from a web editor.
-- **Tested off the board.** 421 googletest cases run on macOS or Linux without
+- **Tested off the board.** 426 googletest cases run on macOS or Linux without
   the board or its SDK.
 
 ## How it works

@@ -55,6 +55,9 @@ struct VehicleModel {
     AngleMap angle_map(float speed_mps) const;
 };
 
+// 토크 컨트롤러의 출력 한계(정규화, 0..1): steer_torque_max / kHyundaiSteerMax. 출력·적분기 묶음과 포화 판정이 쓴다.
+float torque_output_limit(const SteeringParams &params);
+
 class TorqueController {
 public:
     // update의 측정과 요청(틱마다). 기본값은 학습값·편경사가 없고 운전자가 핸들을 잡지 않은 상태다.

@@ -146,7 +146,7 @@ The mode chip reads `LANE` or `LANELESS` while control is active, `READY` or
 - Lanes and path fade with distance, out to the end of the plan (10-100 m).
 - The path is translucent white when not engaged, grey when engaged but not
   steering, and green (Lane) or blue (Laneless) while steering, turning amber
-  as the steering output nears its limit.
+  as the steering output nears the controller's limit (`steer_torque_max`).
 - The vision lead is a chevron that turns from white to amber, then red, the
   closer it is within 40 m and the faster it closes in. Its label is the
   distance, and the closing speed when it closes in by 3 km/h or more.
@@ -171,8 +171,10 @@ cards above them:
 
 The torque bar along the bottom edge shows while engaged. It is openpilot's
 mici UI torque bar: the sent torque / 384 fills from the centre toward the
-turn, white, turning amber above 75%. The driver's torque is on the same scale
-as a light-blue tick.
+turn, white, turning amber above 75% of the controller's limit
+(`steer_torque_max`, 290 on this car, `params/README.md`). So here a
+full-force turn fills just past 75% of the bar, all amber. The driver's
+torque is on the same scale as a light-blue tick.
 
 ### Alert card
 

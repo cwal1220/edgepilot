@@ -480,7 +480,9 @@ struct ControlState {
     uint32_t engage_reject_event_id = 0;
     char engage_reject_block[32] = {};
     float ego_speed_kph = 0.0f;
-    uint32_t reserved = 0;  // 정렬 꼬리를 0으로 채워 발행·기록 바이트가 매번 같다
+    // 컨트롤러 출력 한계(MDPS raw, steering.json steer_torque_max). HUD는 "한계에 가까움"(주황)을 이 값에 대어 본다.
+    // 0이면 2026-12-09 전 녹화·controlsd이고 그때 한계는 kHyundaiSteerMax였다(그 전에는 0으로 채운 정렬 꼬리였다).
+    int32_t steer_torque_limit = 0;
 };
 
 // paramsd·torqued 출력(상류 vehicleParameters·lateralTorqueParameters). controlsd가
@@ -699,6 +701,7 @@ EDGEPILOT_CONTROL_STATE_AT(disengage_event_id, 192);
 EDGEPILOT_CONTROL_STATE_AT(engage_reject_event_id, 196);
 EDGEPILOT_CONTROL_STATE_AT(engage_reject_block, 200);
 EDGEPILOT_CONTROL_STATE_AT(ego_speed_kph, 232);
+EDGEPILOT_CONTROL_STATE_AT(steer_torque_limit, 236);
 #undef EDGEPILOT_CONTROL_STATE_AT
 static_assert(sizeof(ControlState) == 240, "ControlState layout is shared by controlsd, overlayd and the recording");
 // recordd가 RecordType::PandaState로 그대로 저장한다.

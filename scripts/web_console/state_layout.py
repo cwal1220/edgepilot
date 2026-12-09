@@ -35,10 +35,12 @@ CONTROL_STATE_AT = {
     "left_blinker": 40, "right_blinker": 44, "gear": 52, "cluster_speed_kph": 56,
     "desired_curvature": 72, "actual_curvature": 76, "normalized_output": 80,
     "departure_alert_type": 144, "green_light_alert_armed": 152, "hud_flags": 184, "ego_speed_kph": 232,
+    "steer_torque_limit": 236,
 }
 # CONTROL_STATE_AT 필드의 형식: 여기 없는 것은 uint32다
 CONTROL_FORMATS = {"timestamp_ns": "<Q", "gear": "<i", "cluster_speed_kph": "<f", "desired_curvature": "<f",
-                   "actual_curvature": "<f", "normalized_output": "<f", "ego_speed_kph": "<f"}
+                   "actual_curvature": "<f", "normalized_output": "<f", "ego_speed_kph": "<f",
+                   "steer_torque_limit": "<i"}
 # ipc_messages.h kHudFlag<이름>의 비트
 HUD_FLAG_BITS = {"Laneless": 0, "SoftDisabling": 2, "LaneChangePending": 4, "LaneChanging": 5, "LaneChangeRight": 6,
                  "SteerPaused": 7, "BrakeLights": 9, "BlinkerRequestLeft": 18, "BlinkerRequestRight": 19}

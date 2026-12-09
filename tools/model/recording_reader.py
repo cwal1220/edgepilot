@@ -76,6 +76,7 @@ CONTROL_STATE = np.dtype([
     ("engage_reject_event_id", "<u4"),
     ("engage_reject_block", "S32"),
     ("ego_speed_kph", "<f4"),
+    ("steer_torque_limit", "<i4"),  # 컨트롤러 출력 한계(MDPS raw). 0 = 2026-12-09 전 녹화(한계 384)
 ])
 CONTROL_STATE_SIZE = (CONTROL_STATE.itemsize + 7) // 8 * 8  # C++ 구조체는 8바이트 정렬이라 꼬리 패딩이 붙는다
 

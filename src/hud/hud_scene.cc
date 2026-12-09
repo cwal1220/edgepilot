@@ -85,8 +85,8 @@ void draw_ribbon(HudCanvas &canvas, const std::array<ModelPoint, kTrajectorySize
 uint32_t path_color(const HudState &hud) {
     if (!hud.controller_engaged) return hud_argb(120, 255, 255, 255);
     if (!steering_now(hud)) return hud_fade(kGray, 0.65f);
-    // 출력이 한계에 가까워지면 주황으로 기운다.
-    const float strain = (std::fabs(hud.normalized_output) - 0.7f) / 0.3f;
+    // 출력이 한계(steer_torque_max)에 가까워지면 주황으로 기운다.
+    const float strain = (std::fabs(hud.normalized_output) / hud.steer_torque_limit_fraction - 0.7f) / 0.3f;
     return hud_fade(mix(hud.laneless_mode ? kBlue : kGreen, kAmber, strain), 0.75f);
 }
 

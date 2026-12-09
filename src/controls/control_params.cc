@@ -21,6 +21,8 @@ constexpr JsonBoolField<SteeringParams> kSteeringBools[] = {
 };
 constexpr JsonIntField<SteeringParams> kSteeringInts[] = {
     {"steering_pressed_threshold", 0, 500, &SteeringParams::steering_pressed_threshold},
+    // 위 끝은 Panda 안전 한계(kHyundaiSteerMax)다
+    {"steer_torque_max", 100, 384, &SteeringParams::steer_torque_max},
 };
 constexpr JsonFloatField<SteeringParams> kSteeringFloats[] = {
     {"torque_lat_accel_factor", 0.5f, 5.0f, &SteeringParams::torque_lat_accel_factor},

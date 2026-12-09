@@ -70,6 +70,9 @@ struct HudState {
     int apply_torque = 0;
     // 보낸 토크 / 최대 토크(-1..1, + = 왼쪽). 토크 바가 그린다.
     float steer_torque_fraction = 0.0f;
+    // 컨트롤러 출력 한계 / 최대 토크(0..1, ControlState steer_torque_limit, 그 전 녹화는 1). 토크 바와 경로가 이 한계에
+    // 대어 주황으로 바뀐다.
+    float steer_torque_limit_fraction = 1.0f;
     int driver_torque = 0;
     float driver_torque_fraction = 0.0f;  // 운전자 토크를 같은 눈금으로(토크 바의 눈금)
     float cpu_percent = 0.0f;

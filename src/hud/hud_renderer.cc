@@ -317,8 +317,10 @@ void draw_torque_bar(HudCanvas &canvas, const HudState &hud) {
     const float fraction = steering ? hud.steer_torque_fraction : 0.0f;
     const float length = std::fabs(fraction) * half;
     if (length >= 1.0f) {
-        // openpilot mici 토크 바처럼 75%를 넘으면 흰색에서 주황으로. + = 왼쪽 조향은 왼쪽으로 찬다.
-        const uint32_t color = mix(kText, kAmber, (std::fabs(fraction) - 0.75f) * 4.0f);
+        // openpilot mici 토크 바처럼 출력 한계의 75%를 넘으면 흰색에서 주황으로. 길이는 최대 토크 눈금 그대로라
+        // 한계(steer_torque_max)가 낮으면 바가 끝까지 차지 않는다. + = 왼쪽 조향은 왼쪽으로 찬다.
+        const float strain = std::fabs(fraction) / hud.steer_torque_limit_fraction;
+        const uint32_t color = mix(kText, kAmber, (strain - 0.75f) * 4.0f);
         canvas.fill_round_rect(fraction > 0.0f ? cx - length : cx, y, length, kTorqueBarH, kTorqueBarH / 2.0f, color);
     }
     const float driver = hud.driver_torque_fraction;

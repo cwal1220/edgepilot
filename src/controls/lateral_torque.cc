@@ -63,6 +63,11 @@ float apply_deadzone(float error, float deadzone) {
 
 }  // namespace
 
+float torque_output_limit(const SteeringParams &params) {
+    return static_cast<float>(std::clamp(params.steer_torque_max, 0, kHyundaiSteerMax)) /
+           static_cast<float>(kHyundaiSteerMax);
+}
+
 // openpilot LatControlTorque와 같은 형태로 조향 토크를 계산한다.
 int TorqueController::update(const Input &in, const SteeringParams &params, const NnFeedforward &nn) {
     const float speed_mps = in.speed_mps;
@@ -177,12 +182,16 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
         friction_torque_ = 0.0f;
         return 0;
     }
-    const float output_lat_accel =
-        pid_update(control_error, feedforward, freeze_integrator, kp, params.torque_ki, tuning.lat_accel_factor);
+    // 출력과 적분기는 MDPS가 실제로 따르는 토크(steer_torque_max)에서 묶는다. 정규화는 384 기준 그대로라 한계는
+    // 1 이하다(torque_output_limit).
+    const float output_limit = torque_output_limit(params);
+    const float output_lat_accel = pid_update(control_error, feedforward, freeze_integrator, kp, params.torque_ki,
+                                              tuning.lat_accel_factor * output_limit);
     // opendbc torque_from_lateral_accel_linear
     const float output_torque = output_lat_accel / tuning.lat_accel_factor;
 
-    normalized_output_ = clamp_float(static_cast<float>(kTorqueOutputSign) * output_torque, -1.0f, 1.0f);
+    normalized_output_ =
+        clamp_float(static_cast<float>(kTorqueOutputSign) * output_torque, -output_limit, output_limit);
     feedforward_ = feedforward;
     // 상류 carcontroller int(round(torque * STEER_MAX)): 파이썬 round는 반올림 짝수다
     return static_cast<int>(std::nearbyint(normalized_output_ * static_cast<float>(kHyundaiSteerMax)));
@@ -270,6 +279,10 @@ float TorqueController::pid_update(float error, float feedforward, bool freeze_i
                                    float limit) {
     p_ = kp * error;
     f_ = feedforward;
+    // 한계가 줄었으면(steer_torque_max를 낮춤, 학습한 토크 배율이 줄어듦) 적분기도 그 안으로 넣는다. 아래 windup
+    // 방지는 한계에 걸린 동안 적분기를 그대로 두므로, 넣지 않으면 옛 한계 근처의 적분기가 출력을 새 한계에 더 오래
+    // 붙잡는다. 한계가 그대로면 적분기는 이미 그 안이라 바뀌지 않는다.
+    i_ = std::clamp(i_, -limit, limit);
     if (!freeze_integrator) {
         const float i = i_ + ki * kDtCtrlF * error;
         // 이미 한계에 걸려 있으면 그 방향으로는 더 감지 않는다(상류 "Don't allow windup if already clipping")

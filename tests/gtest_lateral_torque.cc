@@ -2,12 +2,14 @@
 // 버퍼, 속도별 비례 이득(KP_INTERP), 라이브 뱅크·latAccelOffset feedforward, 그리고 학습값 소비.
 // 실제 곡률은 opendbc calc_curvature의 독립 전사본과, 출력 구조는 상류의 횡가속 공간 PID와 대조한다.
 #include "car/car_specs.h"
+#include "car/hyundai_can.h"
 #include "controls/control_params.h"
 #include "controls/lateral_torque.h"
 
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -330,18 +332,21 @@ TEST(LateralTorque, IntegratorDoesNotMoveWhileClipping) {
     params.angle_offset_deg = 0.0f;
     params.torque_friction = 0.0f;
     params.torque_lat_accel_offset = 0.0f;
+    // 한계는 steer_torque_max(290)다: 정규화 290/384
+    const float limit = torque_output_limit(params);
+    ASSERT_NEAR(limit, 290.0f / 384.0f, 1e-6f);
     TorqueController torque;
     for (int i = 0; i < 1500; ++i)
         torque.update(torque_in(true, 20.0f, -0.0008f, 0.0f, params.steer_actuator_delay), params);
     const float negative = torque.integral();
     ASSERT_LT(negative, -0.1f);
-    ASSERT_GT(negative, -params.torque_lat_accel_factor);
+    ASSERT_GT(negative, -params.torque_lat_accel_factor * limit);
     // 요청을 크게 바꾸면 FF가 바로 출력을 양의 한계에 붙인다. 오차는 조향 지연만큼 뒤에 양수가 된다.
     float held = 0.0f;
     int positive_frames = 0;
     for (int i = 0; i < 300; ++i) {
         torque.update(torque_in(true, 20.0f, 0.03f, 0.0f, params.steer_actuator_delay), params);
-        ASSERT_GE(std::fabs(torque.normalized_output()), 1.0f - 1e-6f);
+        ASSERT_GE(std::fabs(torque.normalized_output()), limit - 1e-6f);
         if (torque.error() <= 0.0f) continue;
         if (positive_frames++ == 0) held = torque.integral();
         ASSERT_EQ(torque.integral(), held) << "출력이 양의 한계에 붙어 있으면 양의 오차로 적분을 풀지 않는다 " << i;
@@ -356,8 +361,71 @@ TEST(LateralTorque, IntegratorDoesNotMoveWhileClipping) {
         bounded.update(torque_in(true, 35.0f, 0.0004f, 0.0f, strong.steer_actuator_delay), strong);
     // 출력이 한계를 넘기 직전 값에서 적분이 멈춘다: 적분 + FF <= 한계
     const float feedforward = 0.0004f * 35.0f * 35.0f;
-    EXPECT_LE(bounded.integral() + feedforward, strong.torque_lat_accel_factor + 1e-5f);
-    EXPECT_GT(std::fabs(bounded.normalized_output()), 0.99f);
+    EXPECT_LE(bounded.integral() + feedforward, strong.torque_lat_accel_factor * limit + 1e-5f);
+    EXPECT_GT(std::fabs(bounded.normalized_output()), limit - 0.01f);
+}
+
+// 출력은 steer_torque_max에서 멈춘다(K7 MDPS는 LKAS 명령 약 290 위로 힘을 더 내지 않는다). 정규화는 384 기준
+// 그대로라 같은 횡가속 요청의 토크는 한계 아래에서 같다. 384면 예전과 같다.
+TEST(LateralTorque, OutputStopsAtSteerTorqueMax) {
+    SteeringParams params;
+    params.angle_offset_deg = 0.0f;
+    params.torque_lat_accel_offset = 0.0f;
+    ASSERT_EQ(params.steer_torque_max, 290);
+    SteeringParams old = params;
+    old.steer_torque_max = 384;
+    const auto run = [](const SteeringParams &p, float curvature, int ticks) {
+        TorqueController torque;
+        int peak = 0, last = 0;
+        for (int i = 0; i < ticks; ++i) {
+            last = torque.update(torque_in(true, 20.0f, curvature, 0.0f, p.steer_actuator_delay), p);
+            peak = std::max(peak, std::abs(last));
+        }
+        return std::make_pair(peak, last);
+    };
+    // 20 m/s에서 3 m/s²를 요구하고 차는 따르지 않는다(조향각 0): 출력이 한계에 붙는다
+    EXPECT_EQ(run(params, 0.0075f, 300), std::make_pair(290, -290)) << "290에서 멈춘다(제어 부호 오른쪽 = MDPS 음수)";
+    EXPECT_EQ(run(old, 0.0075f, 300), std::make_pair(384, -384)) << "384면 예전 한계";
+    EXPECT_EQ(run(params, -0.0075f, 300).first, 290) << "양쪽 같다";
+    // 한계 아래에서는 P·I·FF가 다 같은 토크를 낸다: 0.4 m/s²를 3초 요구하고 차는 따르지 않아 적분기도 자란다
+    const auto trace = [](const SteeringParams &p) {
+        TorqueController torque;
+        std::vector<int> out;
+        for (int i = 0; i < 300; ++i)
+            out.push_back(torque.update(torque_in(true, 20.0f, 0.001f, 0.0f, p.steer_actuator_delay), p));
+        return out;
+    };
+    const std::vector<int> below = trace(params);
+    EXPECT_EQ(below, trace(old));
+    const auto peak =
+        std::abs(*std::max_element(below.begin(), below.end(), [](int a, int b) { return std::abs(a) < std::abs(b); }));
+    EXPECT_LT(peak, 290) << "한계에 닿지 않은 구간이다";
+    EXPECT_GT(std::abs(below.back()), std::abs(below[50]) + 10) << "P·I가 FF 위로 토크를 더했다";
+}
+
+// 달리는 중에 한계를 낮추면(웹 콘솔 384 → 290) 적분기도 다음 틱에 새 한계 안으로 들어간다. windup 방지는 한계에 걸린
+// 동안 적분기를 그대로 두므로, 그러지 않으면 옛 한계 근처의 적분기가 출력을 새 한계에 더 오래 붙잡는다.
+TEST(LateralTorque, LoweringTheLimitPullsTheIntegratorIn) {
+    SteeringParams params;
+    params.angle_offset_deg = 0.0f;
+    params.torque_lat_accel_offset = 0.0f;
+    params.torque_kp = 0.0f;  // P는 작게(속도별 곡선의 바닥만 남는다), 적분기가 일한다
+    params.torque_ki = 3.0f;
+    params.torque_friction = 0.0f;
+    params.steer_torque_max = kHyundaiSteerMax;
+    const float laf = params.torque_lat_accel_factor;
+    SteeringParams lowered = params;
+    lowered.steer_torque_max = 290;
+    const float limit = laf * torque_output_limit(lowered);
+    // 요구는 직진인데 차가 조금 돌고 있다(조향각 -2도): 작은 오차가 쌓여 적분기가 새 한계 너머까지 찬다
+    const auto in = torque_in(true, 20.0f, 0.0f, -2.0f, params.steer_actuator_delay);
+    TorqueController torque;
+    for (int i = 0; i < 2000; ++i) torque.update(in, params);
+    ASSERT_GT(std::fabs(torque.integral()), limit + 0.3f) << "적분기가 새 한계 너머에 있다";
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_LE(std::abs(torque.update(in, lowered)), 290) << "tick " << i;
+        EXPECT_LE(std::fabs(torque.integral()), limit + 1e-5f) << "tick " << i;
+    }
 }
 
 // 마찰 보상 deadzone(상류 steeringAngleDeadzoneDeg): 조향각 deadzone이 만드는 횡가속 안의 오차에는 마찰 보상이 없다.

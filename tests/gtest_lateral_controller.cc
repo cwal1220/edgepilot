@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -628,6 +629,68 @@ TEST(LateralController, SteerSaturatedWarnsWhenTurnExceedsLimit) {
     // 조향각 60도면 plan 목표 가까이 돈다: 목표/실제 < 1.2 → 경고 없음
     EXPECT_FALSE(run(60.0f)) << "plan 목표를 따라가고 있으면 경고하지 않는다";
     EXPECT_FALSE(run(-60.0f)) << "크기로 비교한다(상류와 같음)";
+}
+
+// 컨트롤러 토크는 steer_torque_max(290, K7 MDPS가 LKAS 힘을 더 내지 않는 명령)에서 멈추고 포화도 거기서 본다.
+// 384면 예전처럼 384까지 올라 포화가 그만큼(토크 레이트 3/틱) 늦다.
+TEST(LateralController, TorqueAndSaturationStopAtSteerTorqueMax) {
+    LateralTarget target = replay_target();
+    for (int i = 0; i < kLateralControlN; ++i) {  // 20 m/s에서 횡가속 2.5 m/s²(3.0 한계 안)
+        target.curvatures[i] = 0.00625f;
+        target.psis[i] = 0.00625f * 17.0f * model_t_idx(i);
+    }
+    struct Run {
+        int peak_desired = 0, peak_apply = 0, first_saturated_tick = -1;
+    };
+    const auto run = [&](int steer_torque_max) {
+        LateralControllerConfig config;
+        config.force_engaged = true;
+        config.steering_params.steer_torque_max = steer_torque_max;
+        LateralController controller(config);
+        Run out;
+        for (int tick = 0; tick < 300; ++tick) {
+            const double t = 1.0 + 0.01 * tick;
+            VehicleCanState vehicle = ready_vehicle(t);
+            vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = 72.0f;
+            vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = 72.0f;
+            vehicle.cluster_speed_raw = 75.0f;
+            vehicle.yaw_rate_valid = true;
+            const LateralControlOutput r = controller.update(replay_path(), target, vehicle, t, tick);
+            out.peak_desired = std::max(out.peak_desired, std::abs(r.desired_torque));
+            out.peak_apply = std::max(out.peak_apply, std::abs(r.apply_torque));
+            if (r.lat_saturated && out.first_saturated_tick < 0) out.first_saturated_tick = tick;
+        }
+        return out;
+    };
+    const Run capped = run(290);
+    const Run old = run(384);
+    EXPECT_EQ(capped.peak_desired, 290);
+    EXPECT_EQ(capped.peak_apply, 290);
+    EXPECT_EQ(old.peak_desired, 384);
+    EXPECT_EQ(old.peak_apply, 384);
+    ASSERT_GE(capped.first_saturated_tick, 0) << "290에 붙으면 포화다";
+    ASSERT_GE(old.first_saturated_tick, 0);
+    // 토크 레이트 3/틱이라 384까지 약 31틱 더 걸린다
+    EXPECT_LE(capped.first_saturated_tick + 25, old.first_saturated_tick);
+    EXPECT_EQ(LateralControllerConfig().steering_params.steer_torque_max, 290);
+}
+
+// steer_torque_max는 steering.json에서 읽고(웹 콘솔), 100~384로 자른다. 위 끝은 Panda 안전 한계다.
+TEST(LateralController, SteerTorqueMaxIsReadAndClamped) {
+    const std::string path = testing::TempDir() + "steer_torque_max.json";
+    const std::pair<int, int> cases[] = {{384, 384}, {300, 300}, {500, 384}, {20, 100}};  // 쓴 값, 읽은 값
+    for (const auto &[written, expected] : cases) {
+        std::FILE *file = std::fopen(path.c_str(), "w");
+        ASSERT_NE(file, nullptr);
+        std::fprintf(file, "{\"steer_torque_max\": %d}\n", written);
+        std::fclose(file);
+        SteeringParams params;
+        std::string error;
+        ASSERT_TRUE(load_steering_params(path, &params, &error)) << error;
+        EXPECT_EQ(params.steer_torque_max, expected) << written;
+    }
+    std::remove(path.c_str());
+    ASSERT_EQ(kHyundaiSteerMax, 384) << "steering.json 범위의 위 끝(control_params.cc)을 Panda 한계와 같이 바꾼다";
 }
 
 // openpilot처럼 운전자가 핸들을 잡아도 요청 토크를 줄이지 않는다. 2026-09-27 고속도로 램프:
