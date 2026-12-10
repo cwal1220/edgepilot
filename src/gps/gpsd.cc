@@ -1,9 +1,12 @@
-// UART의 GPS 모듈(ATGM336H, 9600 8N1)이 내는 NMEA를 1초 묶음마다 GpsLocation 하나로 모아(gps/nmea.h) 공유 메모리
+// UART의 GPS 모듈(ATGM336H, 115200 8N1)이 내는 NMEA를 0.1초 묶음마다 GpsLocation 하나로 모아(gps/nmea.h) 공유 메모리
 // (/edgepilot_gps_location)에 발행하고, 위치를 잡은 묶음으로 시스템 시계와 RTC를 맞추고(gps_clock_step) 그 시각을
 // systemd-timesyncd의 저장 시각으로 남긴다(save_clock). recordd가
 // 녹화에 남기고 overlayd가 HUD에 보이며, 제어에는 쓰지 않는다. 이 토픽을 쓰는 프로세스는 gpsd 하나다(LatestChannel은
 // 쓰는 쪽이 하나라고 본다). 첫 위치, 시계를 옮긴 일, 모듈이 조용해진 일을 그때 로그에 남기고, 집계(묶음, 위치를 잡은
 // 묶음, 체크섬이 틀린 줄, 수평 오차)는 60초마다 남긴다.
+//
+// 모듈 출력(GGA·RMC·GST, 115200 bps, 10 Hz)은 모듈 플래시에 저장해 두었고 보드 → 모듈 RX선은 끊었다. 그래서 tty를 읽기만
+// 한다(설정을 바꾸려면 docs/gps.md).
 //
 // 환경: EDGEPILOT_GPS_PORT(모듈이 붙은 tty, 기본 /dev/ttyS2: 앞 2×6 헤더의 UART2).
 
@@ -34,16 +37,18 @@ namespace {
 
 volatile sig_atomic_t g_stop = 0;
 
-constexpr int kBurstGapMs = 100;       // 줄이 이만큼 끊기면 묶음이 끝났다(묶음 안은 이어서 오고 묶음 사이는 약 0.8초)
-constexpr size_t kMaxLineBytes = 128;  // NMEA 문장은 82바이트까지다. 줄바꿈 없이 더 길면 잡음이라 버린다
+// 줄이 이만큼 끊기면 묶음이 끝났다. 보드 UART는 묶음(약 220바이트, 115200 bps로 19 ms)을 줄이 조용해진 뒤 한 번에
+// 넘기고 묶음은 100 ms마다 온다(2026-12-10 측정: 99.4~100.3 ms).
+constexpr int kBurstGapMs = 20;
+constexpr size_t kMaxLineBytes = 128;             // NMEA 문장은 82바이트까지다. 줄바꿈 없이 더 길면 잡음이라 버린다
 constexpr uint64_t kSilentNs = 5'000'000'000ULL;  // 이만큼 아무 바이트도 없으면 모듈이 조용하다고 알린다
 constexpr uint64_t kStatsNs = 60'000'000'000ULL;
 constexpr uint64_t kSaveClockNs = 60'000'000'000ULL;  // 저장 시각을 남기는 간격(systemd 250+ SaveIntervalSec 기본값)
 constexpr char kSavedClockPath[] = "/var/lib/systemd/timesync/clock";
 
-// tty를 9600 8N1 원시 모드로 연다. poll로 기다리므로 read는 있는 만큼만 읽고 돌아온다(VMIN = VTIME = 0).
+// tty를 115200 8N1 원시 모드로, 읽기만 하게 연다. 10 Hz × 약 220바이트는 9600 bps(초당 960바이트)에 실리지 않는다. poll로 기다리므로 read는 있는 만큼만 읽고 돌아온다(VMIN = VTIME = 0).
 int open_uart(const std::string &path) {
-    const int fd = open(path.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    const int fd = open(path.c_str(), O_RDONLY | O_NOCTTY | O_CLOEXEC);
     if (fd < 0) return -1;
     termios tio{};
     if (tcgetattr(fd, &tio) != 0) {
@@ -55,13 +60,13 @@ int open_uart(const std::string &path) {
     tio.c_cflag &= ~(CSTOPB | CRTSCTS);
     tio.c_cc[VMIN] = 0;
     tio.c_cc[VTIME] = 0;
-    cfsetispeed(&tio, B9600);
-    cfsetospeed(&tio, B9600);
+    cfsetispeed(&tio, B115200);
+    cfsetospeed(&tio, B115200);
     if (tcsetattr(fd, TCSANOW, &tio) != 0) {
         close(fd);
         return -1;
     }
-    tcflush(fd, TCIOFLUSH);
+    tcflush(fd, TCIFLUSH);
     return fd;
 }
 
@@ -127,9 +132,6 @@ int main() {
         std::fprintf(stderr, "gpsd: cannot open %s: %s\n", port.c_str(), std::strerror(errno));
         return 1;
     }
-    const std::string command = nmea_sentence(kNmeaOutputCommand);
-    if (write(fd, command.data(), command.size()) != static_cast<ssize_t>(command.size()))
-        std::fprintf(stderr, "gpsd: cannot send the output setting to %s\n", port.c_str());
     std::fprintf(stderr, "gpsd: reading NMEA from %s\n", port.c_str());
 
     const uint64_t start_ns = monotonic_now_ns();
@@ -170,6 +172,12 @@ int main() {
         GpsLocation fix;
         if (ready > 0) {
             const ssize_t count = read(fd, buffer, sizeof(buffer));
+            if (count <= 0) {
+                // poll이 깨웠는데 읽을 바이트가 없으면 tty가 끊겼다(hangup). 이 fd로는 다시 못 읽고 poll이 곧바로 돌아와
+                // 헛돈다(2026-12-10: 세션 리더로 돈 stty가 이 tty를 잡았다 놓자 CPU 76 %). 끝내면 매니저가 다시 띄워 연다.
+                std::fprintf(stderr, "gpsd: %s hung up\n", port.c_str());
+                break;
+            }
             for (ssize_t i = 0; i < count; ++i) {
                 if (line.empty()) line_ns = now;
                 line.push_back(buffer[i]);
@@ -180,11 +188,9 @@ int main() {
                     line.clear();
                 }
             }
-            if (count > 0) {
-                if (silent) std::fprintf(stderr, "gpsd: NMEA from %s again\n", port.c_str());
-                silent = false;
-                last_byte_ns = now;
-            }
+            if (silent) std::fprintf(stderr, "gpsd: NMEA from %s again\n", port.c_str());
+            silent = false;
+            last_byte_ns = now;
         } else if (ready == 0 && assembler.flush(&fix)) {
             publish(fix);
         }
@@ -204,5 +210,5 @@ int main() {
     }
     close(fd);
     std::fprintf(stderr, "gpsd: done\n");
-    return 0;
+    return g_stop ? 0 : 1;  // tty가 끊겨 끝났으면 1
 }

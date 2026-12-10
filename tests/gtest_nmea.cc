@@ -1,4 +1,4 @@
-// GPS 모듈의 NMEA(gps/nmea.h): 체크섬, 1초 묶음을 GpsLocation으로 모으기(위치를 잡은 묶음과 못 잡은 묶음, 묶음
+// GPS 모듈의 NMEA(gps/nmea.h): 체크섬, 0.1초 묶음을 GpsLocation으로 모으기(위치를 잡은 묶음과 못 잡은 묶음, 묶음
 // 가르기), GPS 시각으로 시스템 시계를 옮길지. 문장은 ATGM336H가 실제로 낸 모양을 따른다.
 
 #include "gps/nmea.h"
@@ -6,13 +6,20 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
 namespace {
 
-// 본문에 체크섬을 붙인 한 줄(모듈이 보내는 그대로 CR LF로 끝난다)
-std::string line(const std::string &body) { return nmea_sentence(body); }
+// 본문에 '$', 체크섬, CR LF를 붙인 한 줄(모듈이 보내는 그대로)
+std::string line(const std::string &body) {
+    unsigned sum = 0;
+    for (const char c : body) sum ^= static_cast<unsigned char>(c);
+    char tail[8];
+    std::snprintf(tail, sizeof(tail), "*%02X\r\n", sum);
+    return "$" + body + tail;
+}
 
 // 2026-12-10 03:12:45 UTC에 서울시청 근처에서 위치를 잡은 묶음(GGA, RMC, GST 순서)
 const std::string kGga = line("GNGGA,031245.000,3733.98760,N,12658.67860,E,1,09,1.1,35.2,M,18.3,M,,");
@@ -23,9 +30,8 @@ constexpr int64_t kFixUnixMs = 1796872365000;  // 2026-12-10 03:12:45 UTC
 }  // namespace
 
 TEST(Nmea, ChecksumMatchesTheModule) {
-    // 모듈과 주고받은 문장 그대로
-    EXPECT_EQ(nmea_sentence("PCAS06,0"), "$PCAS06,0*1B\r\n");
-    EXPECT_EQ(nmea_sentence(kNmeaOutputCommand), "$PCAS03,1,0,0,0,1,0,0,0,0,0,,,0,1*03\r\n");
+    // 모듈이 보낸 문장 그대로(위의 line()도 같은 체크섬을 붙인다)
+    EXPECT_EQ(line("GNRMC,,V,,,,,,,,,,N,V"), "$GNRMC,,V,,,,,,,,,,N,V*37\r\n");
     std::vector<std::string> fields;
     ASSERT_TRUE(nmea_fields("$GNRMC,,V,,,,,,,,,,N,V*37\r\n", &fields));
     ASSERT_EQ(fields.size(), 14u);

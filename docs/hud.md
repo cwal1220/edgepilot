@@ -130,7 +130,8 @@ The mode chip reads `LANE` or `LANELESS` while control is active, `READY` or
   [GPS](gps.md#hud)) and a Wi-Fi fan lit by signal. Each of the three turns
   grey with a slash through it when its link is down: no ELM327 Bluetooth tty
   `/dev/rfcomm0` (checked every second), no GPS data for 3 s, or no `wlan` link
-  associated with an AP (the USB link does not count).
+  associated with an AP (the USB link does not count). The satellite stays
+  white with a slash while the module sends data but has no fix.
 - **Chips** below the pill only when they apply: `PANDA` (not connected or not
   healthy), `STORAGE FULL` (SD reserve exhausted), `SD CARD SLOW` (recording
   stopped because the tmpfs staging filled), and a lead that only the car's

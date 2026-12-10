@@ -612,7 +612,7 @@ struct LocalizationState {
 };
 static_assert(sizeof(LocalizationState) == 128, "LocalizationState layout is shared with the recording reader");
 
-// GPS 측정 하나. gpsd가 GPS 모듈의 1초 묶음마다(gps/nmea.h) 발행하고 recordd가 RecordType::GpsLocation으로 그대로
+// GPS 측정 하나. gpsd가 GPS 모듈의 0.1초 묶음마다(gps/nmea.h) 발행하고 recordd가 RecordType::GpsLocation으로 그대로
 // 남긴다. overlayd가 HUD에 보이고 제어에는 쓰지 않는다. 위치는 WGS84다. 위치를 못 잡은 묶음도 kGpsNoFix로 낸다(업스트림
 // gpsLocationExternal이 hasFix=false로 내듯이).
 constexpr uint32_t kGpsSpeedValid = 1U << 0;     // speed_mps를 쓸 수 있다(정확도는 옛 폰 레코드에만 있다)

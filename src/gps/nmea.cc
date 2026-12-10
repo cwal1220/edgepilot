@@ -67,14 +67,6 @@ bool parse_unix_ms(const std::string &time, const std::string &date, int64_t *ou
 
 }  // namespace
 
-std::string nmea_sentence(const std::string &body) {
-    unsigned sum = 0;
-    for (const char c : body) sum ^= static_cast<unsigned char>(c);
-    char tail[8];
-    std::snprintf(tail, sizeof(tail), "*%02X\r\n", sum);
-    return "$" + body + tail;
-}
-
 bool nmea_fields(const std::string &line, std::vector<std::string> *fields) {
     size_t end = line.size();
     while (end > 0 && (line[end - 1] == '\r' || line[end - 1] == '\n')) --end;

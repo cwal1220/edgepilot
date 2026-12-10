@@ -44,7 +44,7 @@ struct HudState {
     bool services_healthy = false;
     bool network_connected = false;  // 와이파이가 AP에 붙고 주소가 있다
     bool obd_connected = false;      // OBD-II 포트의 ELM327이 블루투스로 붙어 있다(obdd가 쓰는 /dev/rfcomm0)
-    // GPS(gpsd의 GpsLocation, 1초마다): 모듈이 묶음을 보내는 동안 gps_receiving, 위치를 잡았으면 gps_fix와 그 위치
+    // GPS(gpsd의 GpsLocation, 0.1초마다): 모듈이 묶음을 보내는 동안 gps_receiving, 위치를 잡았으면 gps_fix와 그 위치
     bool gps_receiving = false;
     bool gps_fix = false;
     double gps_latitude_deg = 0.0;

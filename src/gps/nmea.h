@@ -1,7 +1,7 @@
 #pragma once
 
-// UART GPS 모듈(ATGM336H-5N31, CASIC 펌웨어 URANUS5)이 내는 NMEA 0183 문장을 GpsLocation으로 모은다. gpsd는 시작할 때
-// 모듈 출력을 GGA·RMC·GST로 줄이고(kNmeaOutputCommand), 모듈은 1초마다 그 셋을 한 묶음으로 낸다. 묶음 하나가
+// UART GPS 모듈(ATGM336H-5N31, CASIC 펌웨어 URANUS5)이 내는 NMEA 0183 문장을 GpsLocation으로 모은다. 모듈은 플래시에
+// 저장한 설정대로 0.1초마다 GGA·RMC·GST를 한 묶음으로 낸다(보드 → 모듈 선은 끊어 보드는 명령을 보내지 않는다). 묶음 하나가
 // GpsLocation 하나다: 위치를 잡았는지·위치·속도·방향·날짜는 RMC, 고도는 GGA, 위치 오차(1σ)는 GST에서. 묶음은 시각
 // 필드가 아니라 도착으로 가른다(위치를 못 잡으면 시각 필드도 빈다): 이미 받은 종류의 문장이 다시 오거나, gpsd가 줄이
 // 끊긴 것을 보면(flush) 한 묶음이 끝난다.
@@ -12,17 +12,9 @@
 #include <string>
 #include <vector>
 
-// 모듈 출력을 GGA·RMC·GST로 줄이는 CASIC 명령의 본문. PCAS03 필드는 GGA, GLL, GSA, GSV, RMC, VTG, ZDA, ANT, DHV, LPS,
-// (예비), (예비), UTC, GST의 출력 간격(묶음 수, 0은 끔)이다. 기본 출력(8가지, 위성이 많으면 9600 bps의 1초를 넘는다)을
-// 줄인다. 모듈 RAM에만 남아 전원을 끄면 기본 출력으로 돌아간다.
-constexpr char kNmeaOutputCommand[] = "PCAS03,1,0,0,0,1,0,0,0,0,0,,,0,1";
-
 // 시스템 시계를 GPS 시각으로 옮기는 차이. 업스트림 timed.py는 10초다(NTP가 주 소스라 크게 틀릴 때만 고친다). 차에서는
 // GPS가 주 소스이고, NMEA 도착 시각의 흔들림(수십 ms)은 넘되 사람이 알아챌 만큼 틀리기 전에 맞춘다.
 constexpr int64_t kGpsClockStepNs = 1'000'000'000;
-
-// 본문(PCAS03,...)에 '$', 체크섬, CR LF를 붙인 문장.
-std::string nmea_sentence(const std::string &body);
 
 // 체크섬이 맞는 문장(줄 끝 CR LF는 있어도 된다)을 ','로 가른 필드. 첫 필드는 "GNRMC" 같은 머리다. 틀리면 false.
 bool nmea_fields(const std::string &line, std::vector<std::string> *fields);

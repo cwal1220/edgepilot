@@ -399,9 +399,9 @@ def record_index(path: Path, data: bytes) -> np.ndarray:
     return np.array(rows, RECORD_INDEX)
 
 
-# GpsLocation: GPS 측정 하나(gpsd). 위치는 WGS84 도, timestamp_ns는 보드가 받은 시각(BOOTTIME, 모듈은 1초 묶음의 첫
+# GpsLocation: GPS 측정 하나(gpsd). 위치는 WGS84 도, timestamp_ns는 보드가 받은 시각(BOOTTIME, 모듈은 0.1초 묶음의 첫
 # 바이트), fix_unix_ms는 소스의 측정 시각(UTC, 모르면 0)이다. flags는 GPS_*_VALID, GPS_SIMULATED, GPS_NO_FIX(위치를 못
-# 잡은 묶음: 모듈은 이것도 1초마다 남긴다), source는 GPS_SOURCE_*.
+# 잡은 묶음: 모듈은 이것도 0.1초마다 남긴다), source는 GPS_SOURCE_*.
 GPS_LOCATION = np.dtype([
     ("timestamp_ns", "<u8"), ("fix_unix_ms", "<i8"), ("latitude_deg", "<f8"), ("longitude_deg", "<f8"),
     ("altitude_m", "<f4"), ("horizontal_accuracy_m", "<f4"), ("vertical_accuracy_m", "<f4"),

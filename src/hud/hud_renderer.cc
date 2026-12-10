@@ -221,7 +221,7 @@ int draw_cruise(HudCanvas &canvas, const HudState &hud) {
 }
 
 constexpr float kWifiRadius = 20.5f;   // 와이파이 부채의 바깥 반지름(아이콘 폭 = 2·r·sin45°)
-constexpr int kObdW = 24, kObdH = 14;  // OBD 단자 아이콘
+constexpr int kObdW = 24, kObdH = 15;  // OBD 단자 아이콘
 
 constexpr int kGpsW = 26;          // GPS 인공위성 아이콘 폭(45° 기울인 전지판 끝에서 신호 호 끝까지)
 constexpr float kGpsShift = 0.7f;  // 신호 호가 왼쪽 위로 더 나가 몸체를 오른쪽 아래로 옮겨 아이콘을 가운데에
@@ -239,7 +239,8 @@ public:
             return;
         }
         for (const float side : {-1.0f, 1.0f}) {
-            HudPoint piece[kHudMaxPolygonPoints];  // 잘린 조각은 점이 많아야 원래의 두 배(아이콘 조각은 24점까지)
+            // 잘린 조각은 빗금 선과 만나는 변의 수만큼 점이 는다(가장 큰 OBD 단자 고리가 42점에서 50점 안쪽)
+            HudPoint piece[kHudMaxPolygonPoints];
             const int n = clip(points, count, side, piece);
             if (n >= 3) canvas_.fill_polygon(piece, n, color);
         }
@@ -299,31 +300,71 @@ private:
     bool slashed_;
 };
 
-// OBD-II 단자: 위가 넓은 사다리꼴에 핀 두 줄(4개, 3개). ELM327이 붙어 있으면 흰색, 떨어졌으면 회색에 빗금.
-// (x, top)은 왼쪽 위.
+// 위가 넓은 사다리꼴((x, top)부터 폭 w, 높이 h, 아래 변은 양쪽에서 inset 들어간다)의 각 변을 grow만큼 바깥으로(음수면
+// 안으로) 옮기고 모서리를 반지름 r로 둥글린 둘레를 화면에서 시계 방향으로 out에 둔다(모서리마다 kArc + 1점).
+constexpr int kTrapezoidArc = 4;
+constexpr int kTrapezoidPoints = 4 * (kTrapezoidArc + 1);
+void rounded_trapezoid(float x, float top, float w, float h, float inset, float r, float grow, HudPoint *out) {
+    const HudPoint corners[4] = {{x, top}, {x + w, top}, {x + w - inset, top + h}, {x + inset, top + h}};
+    float normal[4];  // 변 i(꼭짓점 i → i+1)의 바깥 법선 방향
+    HudPoint shifted[4];
+    for (int i = 0; i < 4; ++i) {
+        const HudPoint a = corners[i], b = corners[(i + 1) % 4];
+        normal[i] = std::atan2(b.y - a.y, b.x - a.x) - kPiF / 2.0f;
+        shifted[i] = {a.x + (grow - r) * std::cos(normal[i]), a.y + (grow - r) * std::sin(normal[i])};
+    }
+    for (int i = 0; i < 4; ++i) {
+        // 앞 변과 이 변을 옮긴 두 직선이 만나는 곳이 모서리 호의 중심
+        const int prev = (i + 3) % 4;
+        const HudPoint a = shifted[prev], b = shifted[i];
+        const HudPoint da = {corners[i].x - corners[prev].x, corners[i].y - corners[prev].y};
+        const HudPoint db = {corners[(i + 1) % 4].x - corners[i].x, corners[(i + 1) % 4].y - corners[i].y};
+        const float t = ((b.x - a.x) * db.y - (b.y - a.y) * db.x) / (da.x * db.y - da.y * db.x);
+        const HudPoint center = {a.x + da.x * t, a.y + da.y * t};
+        float start = normal[prev], end = normal[i];
+        if (end < start) end += 2.0f * kPiF;
+        for (int k = 0; k <= kTrapezoidArc; ++k) {
+            const float angle = start + (end - start) * static_cast<float>(k) / kTrapezoidArc;
+            out[i * (kTrapezoidArc + 1) + k] = {center.x + r * std::cos(angle), center.y + r * std::sin(angle)};
+        }
+    }
+}
+
+// OBD-II 단자: 모서리가 둥근 사다리꼴 테두리 안에 핀 두 줄(3개, 2개). ELM327이 붙어 있으면 흰색, 떨어졌으면 회색에
+// 빗금. 테두리는 바깥 둘레와 거꾸로 돈 안쪽 둘레를 이은 다각형 하나다(잇는 변은 오가며 지워진다). (x, top)은 왼쪽 위.
 void draw_obd_icon(HudCanvas &canvas, float x, float top, bool connected) {
-    constexpr float kInset = 3.0f, kPin = 2.5f, kPitch = 5.0f;
+    constexpr float kInset = 3.5f, kStroke = 2.25f, kPinR = 1.6f, kPitch = 5.5f;
     const PillIcon icon(canvas, {x + kObdW / 2.0f, top + kObdH / 2.0f}, !connected);
-    const HudPoint body[4] = {{x, top}, {x + kObdW, top}, {x + kObdW - kInset, top + kObdH}, {x + kInset, top + kObdH}};
-    icon.fill(body, 4, connected ? kText : kGray);
+    const uint32_t color = connected ? kText : kGray;
+    HudPoint outer[kTrapezoidPoints], inner[kTrapezoidPoints];
+    rounded_trapezoid(x, top, kObdW, kObdH, kInset, 3.0f, 0.0f, outer);
+    rounded_trapezoid(x, top, kObdW, kObdH, kInset, 0.75f, -kStroke, inner);
+    HudPoint ring[2 * kTrapezoidPoints + 2];
+    for (int i = 0; i < kTrapezoidPoints; ++i) {
+        ring[i] = outer[i];
+        ring[kTrapezoidPoints + 1 + i] = inner[(kTrapezoidPoints - i) % kTrapezoidPoints];
+    }
+    ring[kTrapezoidPoints] = outer[0];
+    ring[2 * kTrapezoidPoints + 1] = inner[0];
+    icon.fill(ring, 2 * kTrapezoidPoints + 2, color);
     for (int row = 0; row < 2; ++row) {
-        const int pins = 4 - row;
+        const int pins = 3 - row;
         const float left = x + (kObdW - kPitch * static_cast<float>(pins - 1)) / 2.0f;  // 첫 핀 가운데
-        const float cy = top + 3.0f + kPin / 2.0f + 5.0f * static_cast<float>(row);
-        for (int i = 0; i < pins; ++i) icon.disc({left + kPitch * static_cast<float>(i), cy}, kPin / 2.0f, kCardStrong);
+        const float cy = top + 5.4f + 4.4f * static_cast<float>(row);
+        for (int i = 0; i < pins; ++i) icon.disc({left + kPitch * static_cast<float>(i), cy}, kPinR, color);
     }
     if (!connected) icon.slash(8.5f, kGray);
 }
 
 // GPS 인공위성: 가운데 몸체, 양쪽 태양 전지판, 몸체 위 안테나를 45° 기울여(전지판은 왼쪽 아래에서
-// 오른쪽 위로, 안테나는 왼쪽 위로) 그린다. 모듈이 보내는 동안 흰색에 안테나 신호 호 둘(위치를 잡았으면 흰색, 찾는
-// 중이면 흐리게), 끊겼으면 회색에 빗금. 색은 모두 불투명이라 조각이 겹쳐도 된다. (cx, cy)는 몸체 가운데.
+// 오른쪽 위로, 안테나는 왼쪽 위로) 그린다. 위치를 잡았으면 흰색에 안테나 신호 호 둘, 모듈이 보내지만 위치를 찾는
+// 중이면 흰색에 빗금, 끊겼으면 회색에 빗금. 색은 모두 불투명이라 조각이 겹쳐도 된다. (cx, cy)는 몸체 가운데.
 void draw_gps_icon(HudCanvas &canvas, float cx, float cy, bool receiving, bool fix) {
     constexpr float kHalf = 0.70710678f;  // cos 45°
     constexpr float kTipY = -7.5f;        // 안테나 끝(위성 좌표)
     // 위성 좌표(x = 전지판 쪽, y = 아래가 +, 안테나는 -y) → 화면: +x는 오른쪽 위, -y는 왼쪽 위
     auto at = [&](float x, float y) { return HudPoint{cx + (x + y) * kHalf, cy + (y - x) * kHalf}; };
-    const PillIcon icon(canvas, {cx, cy}, !receiving);
+    const PillIcon icon(canvas, {cx, cy}, !fix);
     const uint32_t color = receiving ? kText : kGray;
     auto rect = [&](float x0, float y0, float x1, float y1) {
         const HudPoint points[4] = {at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)};
@@ -334,8 +375,8 @@ void draw_gps_icon(HudCanvas &canvas, float cx, float cy, bool receiving, bool f
     rect(-1.25f, kTipY, 1.25f, -3.75f);  // 안테나 기둥
     for (const float side : {-1.0f, 1.0f}) rect(side * 6.25f, -4.75f, side * 12.5f, 4.75f);  // 전지판
     icon.disc(at(0.0f, kTipY), 2.0f, color);
-    if (!receiving) {
-        icon.slash(9.0f, kGray);
+    if (!fix) {
+        icon.slash(9.0f, color);
         return;
     }
     constexpr int kSegments = 6;
@@ -348,7 +389,7 @@ void draw_gps_icon(HudCanvas &canvas, float cx, float cy, bool receiving, bool f
             points[i] = at(band[1] * sx, kTipY + band[1] * sy);
             points[2 * kSegments + 1 - i] = at(band[0] * sx, kTipY + band[0] * sy);
         }
-        icon.fill(points, 2 * (kSegments + 1), fix ? kText : kTrack);
+        icon.fill(points, 2 * (kSegments + 1), kText);
     }
 }
 
@@ -374,8 +415,8 @@ void draw_wifi_icon(HudCanvas &canvas, float cx, float apex, bool online, int db
     if (!online) icon.slash(9.5f, kGray);
 }
 
-// 오른쪽 위 상태 알약: 녹화 중이면 빨간 점과 REC, ELM327의 OBD 단자, GPS 인공위성(위치를 잡으면 신호 호가
-// 켜진다), 와이파이 부채. OBD·GPS·와이파이는 끊기면 회색에 빗금이다. 누르면 네트워크·GPS 카드가 열린다
+// 오른쪽 위 상태 알약: 녹화 중이면 빨간 점과 REC, ELM327의 OBD 단자, GPS 인공위성(위치를 잡으면 신호 호, 찾는
+// 중이면 흰색에 빗금), 와이파이 부채. OBD·GPS·와이파이는 끊기면 회색에 빗금이다. 누르면 네트워크·GPS 카드가 열린다
 // (hud_status_touch). 다음 줄 y를 돌려준다.
 int draw_status_pill(HudCanvas &canvas, const HudState &hud) {
     constexpr int kWifiW = 30, kItemGap = 12;  // kWifiW ≈ 2·kWifiRadius·sin45°

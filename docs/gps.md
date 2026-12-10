@@ -4,13 +4,13 @@
 
 The board has no GPS of its own, and neither the Panda nor the K7's CAN carries
 a position. A small GPS module on the board's front header sends NMEA over
-UART2; `gpsd` reads it, publishes one fix a second, and sets the board's clock
+UART2; `gpsd` reads it, publishes ten fixes a second, and sets the board's clock
 from it. `recordd` logs the fixes with the rest of the drive and the HUD shows
 them. No control reads them.
 
 ```mermaid
 flowchart TB
-    module(["ATGM336H<br>GPS module"]) -- "UART2 /dev/ttyS2<br>9600 8N1 NMEA, 1 Hz" --> gpsd
+    module(["ATGM336H<br>GPS module"]) -- "UART2 /dev/ttyS2<br>115200 8N1 NMEA, 10 Hz" --> gpsd
     gpsd --> shm["/dev/shm/edgepilot_gps_location<br>GpsLocation"]
     gpsd --> clock["system clock<br>and RTC"]
     shm --> recordd["recordd<br>GpsLocation record"]
@@ -34,28 +34,45 @@ The module is an ATGM336H-5N31 (GPS and BeiDou, CASIC firmware
 | --- | --- |
 | VCC | `3V3` |
 | GND | `GND` |
-| RX | `U2T` (pad B0, UART2 TX) |
 | TX | `U2R` (pad B1, UART2 RX) |
+| RX | cut (was `U2T`, pad B0, UART2 TX) |
 | PPS | not wired |
 
 The pads have fixed functions, so TX and RX cannot be swapped in software. The
-module's defaults are kept: 9600 8N1, one fix a second. It powers up with the
-board and needs a clear view of the sky; indoors it finds nothing.
+module powers up with the board and needs a clear view of the sky; indoors it
+finds nothing.
+
+The board only listens. The module's settings are saved in its flash:
+
+| Setting | Default | Saved | Sentence |
+| --- | --- | --- | --- |
+| baud rate | 9600 | 115200 | `$PCAS01,5*19` |
+| fixes | 1 Hz | 10 Hz, the module's maximum | `$PCAS02,100*1E` |
+| output | eight sentences | GGA, RMC and GST | `$PCAS03,1,0,0,0,1,0,0,0,0,0,,,0,1*03` |
+
+Ten bursts of about 220 bytes a second need more than the 960 bytes a second
+of 9600 bps, and the default sentences, with a satellite list per
+constellation, can need more than that even at one fix a second. The PCAS03
+fields are output intervals for GGA, GLL, GSA, GSV, RMC, VTG, ZDA, ANT, DHV,
+LPS, two spares, UTC and GST; 0 is off. The settings were saved on 2026-12-10
+before the module's RX line was cut, and checked by loading them back from
+flash (CASIC `CFG-CFG`, acknowledged).
+
+To change a setting, wire the module's RX back to `U2T`, stop `gpsd`, and
+write the sentences to `/dev/ttyS2` at 115200 bps: the setting first, then
+`$PCAS00*01` to save it to flash. A baud change applies at once, so the tty
+has to follow it before the next sentence.
 
 ## gpsd
 
 `gpsd` (`src/gps`) is started by the manager except in rehearsal mode. It:
 
-- opens `/dev/ttyS2` raw at 9600 8N1 (`EDGEPILOT_GPS_PORT` names another tty);
-- sends `$PCAS03` once at start to cut the module's output to GGA, RMC and GST.
-  The default output (eight sentences, with a satellite list per
-  constellation) can need more than the second that 9600 bps carries once many
-  satellites are in view. The setting lives in the module's RAM and is gone
-  after a power cut, so `gpsd` sends it every time it starts;
-- groups each second's burst of sentences into one fix (`NmeaAssembler`,
-  `gps/nmea.h`): RMC gives the fix state, position, speed, course and date;
-  GGA the altitude; GST the position error. A pause of 100 ms ends a burst, and
-  so does a sentence that comes twice;
+- opens `/dev/ttyS2` raw at 115200 8N1, read only (`EDGEPILOT_GPS_PORT` names
+  another tty);
+- groups each burst of sentences (one every 0.1 s) into one fix
+  (`NmeaAssembler`, `gps/nmea.h`): RMC gives the fix state, position, speed,
+  course and date; GGA the altitude; GST the position error. A pause of 20 ms
+  ends a burst, and so does a sentence that comes twice;
 - publishes every burst to `/dev/shm/edgepilot_gps_location` as a
   `GpsLocation`, stamped with the time the burst's first byte arrived
   (`CLOCK_BOOTTIME`). A burst without a fix is published too, with
@@ -63,7 +80,12 @@ board and needs a clear view of the sky; indoors it finds nothing.
   false;
 - logs the first fix, each clock step, 5 s without any byte from the module,
   and every 60 s the bursts, the fixes, the lines with a bad checksum and the
-  last horizontal error.
+  last horizontal error;
+- exits when the tty hangs up, and the manager starts it again. A hung-up tty
+  never reads again, and `poll` returns at once, so staying would spin a core.
+  It happened on 2026-12-10 when `stty -F /dev/ttyS2` ran as the last command
+  over `ssh`: as the session leader without a terminal, `stty` took the tty as
+  its controlling terminal, and the kernel hung it up when `stty` exited.
 
 ## The board clock
 
@@ -82,7 +104,7 @@ Here the GPS is the source in the car, and 1 s is above the jitter of the NMEA
 arrival time, so the GPS and `systemd-timesyncd` (NTP, when the network has
 internet) never chase each other.
 
-Without the PPS wire, the burst's first byte stands for the fix second, so the
+Without the PPS wire, the burst's first byte stands for the fix time, so the
 board clock trails GPS time by the module's output delay, which cannot be
 measured without PPS.
 
@@ -108,10 +130,15 @@ usually before the clock is set, and renames the route when the clock moves
 
 ## HUD
 
-The status pill at the top right shows a satellite. It is white while the
-module sends data, with signal arcs from its antenna lit when it has a fix and
-dimmed while it searches. When no burst has arrived for 3 s it turns grey with
-a slash through it, like the OBD connector and the Wi-Fi fan beside it when
+The status pill at the top right shows a satellite:
+
+| State | Satellite |
+| --- | --- |
+| fix | white, with signal arcs from its antenna |
+| searching (bursts without a fix) | white, with a slash through it |
+| no burst for 3 s | grey, with a slash through it |
+
+The grey slash matches the OBD connector and the Wi-Fi fan beside it when
 their links are down. A tap on the pill opens the Wi-Fi card with a GPS card
 under it:
 
@@ -125,7 +152,8 @@ See [HUD](hud.md#top-of-the-screen).
 ## The GPS record
 
 `recordd` logs each published burst as record type 9, `GpsLocation` (72 B),
-from recording version 15 ([Recording](recording.md#record-types)):
+from recording version 15 ([Recording](recording.md#record-types)). Ten a
+second with their 16-byte headers come to about 3 MB an hour:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -163,10 +191,10 @@ using a position.
   ones.
 - `check_recording_reader.py`: the Python `GPS_LOCATION` layout, flags and
   source values against `ipc_messages.h`.
-- Desk check on 2026-12-10, indoors with no satellite in view: after
-  `$PCAS03` the module sent only GGA, RMC and GST, with empty fields, every
-  second; `gpsd` published 60 bursts a minute as `kGpsNoFix` (one bad line,
-  the partial first line at start), and the HUD showed the dimmed icon.
+- Desk check on 2026-12-10, indoors with no satellite in view: the module
+  sent only GGA, RMC and GST, with empty fields, every second; `gpsd`
+  published 60 bursts a minute as `kGpsNoFix` (one bad line, the partial
+  first line at start), and the HUD showed the satellite white with a slash.
   A fix and the clock step still need a test outdoors.
 
 ## Related
