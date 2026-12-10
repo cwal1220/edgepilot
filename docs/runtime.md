@@ -267,7 +267,8 @@ The processes are described in the order data passes through them.
   records each as a `GpsLocation` record and `overlayd` shows it. No control
   reads it ([GPS](gps.md))
 - sets the system clock and the RTC from a fix when the clock is more than
-  1 s off, as upstream's `timed.py` does
+  1 s off, as upstream's `timed.py` does, and once a minute saves the time
+  `systemd-timesyncd` restores at the next boot
   ([The board clock](gps.md#the-board-clock))
 - logs the first fix, clock steps and a silent module at once, and the bursts,
   fixes and bad lines every 60 s
@@ -365,6 +366,8 @@ The processes are described in the order data passes through them.
   CAN batches and state topics beside it, as a route staged in tmpfs and moved
   to `recordings/` on the SD card; `params/recording.json` `enabled` starts
   and stops it
+- names a route after the clock when recording starts and renames it when the
+  clock moves during the route (NTP or `gpsd` setting it after boot)
 - publishes `recordState` twice a second for the HUD's `REC`, `STORAGE FULL`
   and `SD CARD SLOW`
 - see [Recording](recording.md)

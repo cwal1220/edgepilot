@@ -70,8 +70,7 @@ board and needs a clear view of the sky; indoors it finds nothing.
 `gpsd` sets the system clock from the GPS the way upstream's `timed.py` does:
 only from a fix, only when the fix time is between 2025-02-21 and 2035-01-01
 (upstream's `MIN_DATE` and `MAX_DATE`), and only when the clock is off by more
-than a threshold. It then writes the same time to the RTC (`rtc0`, a PCF8563),
-so the next boot starts from it.
+than a threshold. It also writes the new time to the RTC (`rtc0`, a PCF8563).
 
 | | Upstream `timed.py` | `gpsd` |
 | --- | --- | --- |
@@ -85,12 +84,27 @@ internet) never chase each other.
 
 Without the PPS wire, the burst's first byte stands for the fix second, so the
 board clock trails GPS time by the module's output delay, which cannot be
-measured without PPS. Route names come from the wall clock (in KST), so they
-are right even when the board has no internet.
+measured without PPS.
 
-The vendor script `/opt/scripts/rtc-time-sync.sh` copies the RTC to the system
-clock when the network is down and the RTC is more than 5 s ahead. Writing the
-RTC with the system clock keeps the two in step.
+### At boot
+
+The RTC keeps no time across a power cut: after one, the vendor script
+`/opt/scripts/rtc-time-sync.sh` logs `RTC time could not be validated` and
+leaves the clock alone. So at boot `systemd-timesyncd` sets the clock back to
+the time it last saved, the modification time of
+`/var/lib/systemd/timesync/clock`, and the clock stays behind until NTP (35 to
+96 s after boot over the hotspot) or the first GPS fix sets it. On 2026-12-09
+it started 9.6 hours behind, at the previous night's time.
+
+The board's `timesyncd` (systemd 249) saves that time only when NTP sets the
+clock, so without the hotspot every boot would start from the same old time.
+`gpsd` saves it as well, once a minute while a fix agrees with the clock (the
+interval systemd 250 and later use on their own), so the next boot starts
+within a minute of the last power-off.
+
+`recordd` names a route after the clock when recording starts, which is
+usually before the clock is set, and renames the route when the clock moves
+([Route layout](recording.md#route-layout)).
 
 ## HUD
 

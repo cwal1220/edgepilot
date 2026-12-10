@@ -33,6 +33,11 @@ public:
     // 새로 쓰인 내용까지 지우지 않게 한다.
     void enqueue_copy(std::string from, std::string to);
     void enqueue_tree(std::string from, std::string to);
+    // 쓰는 중인 route의 디렉토리 이름을 스테이징과 SD에서 바꾸고, 기다리는 일과 하는 중인 일의 경로를 새 이름으로
+    // 고친다(시계가 뛰어 route 이름을 고칠 때). SD 쪽 디렉토리는 아직 없어도 된다. 옮기는 중인 파일은 연 채로 이어
+    // 복사한다. 바꾸지 못하면(새 이름이 이미 있으면) false이고 그대로 둔다.
+    bool rename_route(const std::string &old_staging, const std::string &new_staging, const std::string &old_final,
+                      const std::string &new_final);
     // 큐를 다 비운 뒤 스레드를 끝낸다. 여러 번 불러도 된다.
     void stop();
     uint64_t pending() const { return pending_.load(); }
@@ -46,9 +51,15 @@ private:
     };
     void enqueue(Job &&job);
     void loop();
-    void move_file(const std::string &from, const std::string &to, bool keep = false);
-    void move_tree(const std::string &from, const std::string &to);
+    // 하는 중인 일(active_)의 from·to 아래 relative를 옮긴다(파일 일은 relative가 빈 문자열).
+    void move_file(const std::string &relative, bool keep);
+    void move_tree(const std::string &relative);
 
+    // 경로를 쓰는 동안 쥔다: 일을 꺼내 active_에 둘 때, 경로를 풀어 디렉토리를 만들고 열 때, 원본을 지울 때,
+    // rename_route. 복사하는 동안은 쥐지 않는다. 함께 쥘 때는 path_mutex_ 먼저(enqueue는 mutex_만 쥐어 SD가 느려도
+    // 기록 경로를 막지 않는다).
+    std::mutex path_mutex_;
+    Job active_;
     std::mutex mutex_;
     std::condition_variable cv_;
     std::deque<Job> queue_;
@@ -71,6 +82,9 @@ public:
     // SD 여유 공간 확인을 바꾼다(테스트가 공간 부족을 흉내 낸다). extra_bytes는 예비분 위에 더 있어야 할 크기다.
     // 녹화를 켜기 전에 부른다. 기본은 statvfs로 root의 여유 공간을 본다. 스테이징 크기는 언제나 실제로 잰다.
     void set_storage_check(std::function<bool(uint64_t extra_bytes)> check) { storage_check_ = std::move(check); }
+    // 시스템 시계와 monotonic_now_ns의 차이(Unix ns - 부팅 뒤 ns)를 바꾼다(테스트가 시계가 뛰는 것을 흉내 낸다).
+    // route 이름은 시작 시각에 이 차이를 더한 시스템 시각이다. 녹화를 켜기 전에 부른다.
+    void set_clock_offset(std::function<int64_t()> offset) { clock_offset_ = std::move(offset); }
     void set_codec_config(const uint8_t *data, size_t size);
     void write_encoded_frame(const RoadAiFrame &frame, const uint8_t *data, size_t size, bool keyframe);
     void write_can(RecordType type, const CanBatch &batch);
@@ -113,6 +127,9 @@ private:
     // 이벤트 레코드 하나(헤더 + 페이로드). CAN 배치와 상태 스냅샷이 같이 쓴다.
     void write_record_impl(RecordType type, uint64_t timestamp_ns, const void *data, size_t size);
     bool start_route(uint64_t now_ns);
+    // 시계가 kRouteRenameNs 넘게 뛰었으면(부팅 직후의 틀린 시계를 NTP나 gpsd가 맞췄으면) route 이름을 새 시계로 본
+    // 시작 시각으로 바꾼다. 키프레임(1초)마다 부른다.
+    void follow_clock();
     bool open_segment(const RoadAiFrame &frame);
     void close_segment();
     bool open_event_chunk(uint64_t now_ns);
@@ -143,6 +160,8 @@ private:
     bool config_enabled_ = false;         // 설정(recording.json)이 바라는 상태. 메인 스레드만 쓴다
     uint64_t next_storage_retry_ns_ = 0;  // poll_storage가 다음에 공간을 볼 시각
     std::function<bool(uint64_t)> storage_check_;
+    std::function<int64_t()> clock_offset_;
+    int64_t route_clock_offset_ns_ = 0;  // 지금 route 이름을 지은 시계 차이
     std::atomic<uint64_t> total_video_frames_{0};
     std::mutex queue_mutex_;
     std::condition_variable queue_cv_;

@@ -130,10 +130,13 @@ TEST(Nmea, ClockStepsOnlyOnAFixFarFromTheSystemClock) {
     EXPECT_FALSE(gps_clock_step(fix, boot_now, gps_now + kGpsClockStepNs, &target));
     EXPECT_TRUE(gps_clock_step(fix, boot_now, gps_now - kGpsClockStepNs - 1, &target));
     // 위치를 못 잡았거나 시각이 업스트림 유효 범위 밖이면 옮기지 않는다
+    EXPECT_TRUE(gps_time_valid(fix));
     GpsLocation no_fix = fix;
     no_fix.flags = kGpsNoFix;
+    EXPECT_FALSE(gps_time_valid(no_fix));
     EXPECT_FALSE(gps_clock_step(no_fix, boot_now, 0, &target));
     GpsLocation old = fix;
     old.fix_unix_ms = 1'136'073'600'000;  // 2006-01-01(GPS 주 번호가 넘어간 수신기)
+    EXPECT_FALSE(gps_time_valid(old));
     EXPECT_FALSE(gps_clock_step(old, boot_now, 0, &target));
 }

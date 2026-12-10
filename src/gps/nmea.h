@@ -45,8 +45,11 @@ private:
     uint64_t bad_lines_ = 0;
 };
 
-// 업스트림 timed.py처럼 GPS 시각으로 시스템 시계를 옮길지 정한다: 위치를 잡은 묶음만, 그 시각이 업스트림의 유효 범위
-// (2025-02-21 ~ 2035-01-01) 안이고 지금 시계(realtime_now_ns, Unix ns)와 kGpsClockStepNs 넘게 다를 때. 옮길 시각(Unix
-// ns)을 target_ns에 둔다. 묶음 첫 바이트를 받은 때(fix.timestamp_ns)를 측정 시각으로 보므로 시계는 모듈의 출력 지연만큼
+// 시계를 맞추는 데 쓸 수 있는 묶음: 위치를 잡았고 그 시각이 업스트림 timed.py의 유효 범위(2025-02-21 ~ 2035-01-01)
+// 안이다.
+bool gps_time_valid(const GpsLocation &fix);
+
+// 업스트림 timed.py처럼 GPS 시각으로 시스템 시계를 옮길지 정한다: gps_time_valid인 묶음이 지금 시계(realtime_ns,
+// Unix ns)와 kGpsClockStepNs 넘게 다를 때. 옮길 시각(Unix ns)을 target_ns에 둔다. 묶음 첫 바이트를 받은 때(fix.timestamp_ns)를 측정 시각으로 보므로 시계는 모듈의 출력 지연만큼
 // 늦다(PPS 선이 없어 잴 수 없다).
-bool gps_clock_step(const GpsLocation &fix, uint64_t boot_now_ns, int64_t realtime_now_ns, int64_t *target_ns);
+bool gps_clock_step(const GpsLocation &fix, uint64_t boot_now_ns, int64_t realtime_ns, int64_t *target_ns);

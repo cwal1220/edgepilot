@@ -16,6 +16,14 @@ inline uint64_t monotonic_now_ns() {
     return static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000ULL + ts.tv_nsec;
 }
 
+// 시스템 시계(CLOCK_REALTIME, Unix ns). 보드 RTC는 전원이 끊기면 시간을 잃어 부팅 직후에는 틀릴 수 있고, NTP나
+// gpsd가 맞추면 뛴다. 시간 간격을 재는 데는 쓰지 않고 사람이 읽는 시각(route 이름)과 시계 맞추기에만 쓴다.
+inline int64_t realtime_now_ns() {
+    timespec ts{};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+}
+
 // 데몬 1초 통계 줄의 창. 루프가 셀 일마다 count()하고, close_if_due()가 창이 끝났으면 그 창의 길이(seconds)와
 // 초당 개수(rate)를 남기고 새 창을 연다. monotonic_now_ns 시계라 NTP가 시각을 옮겨도 창 길이가 흔들리지 않는다.
 class StatsWindow {

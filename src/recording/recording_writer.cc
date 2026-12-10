@@ -2,6 +2,7 @@
 
 #include "common/lateral_nn_path.h"
 #include "common/utils_process.h"
+#include "common/utils_time.h"
 #include "recording/recorded_can.h"
 
 #include <dirent.h>
@@ -15,6 +16,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -27,6 +29,8 @@
 namespace {
 
 constexpr uint64_t kSegmentDurationNs = 60ULL * 1'000'000'000ULL;
+// 시계가 이보다 크게 뛰면 route 이름을 고친다. NTP가 조금씩 미는 것(slew, 한 번에 0.4초 밑)은 넘지 않는다.
+constexpr int64_t kRouteRenameNs = 1'000'000'000;
 constexpr uint64_t kStorageCheckIntervalNs = 5ULL * 1'000'000'000ULL;
 constexpr uint64_t kMinimumFreeBytes = 5ULL * 1024 * 1024 * 1024;
 constexpr unsigned kMinimumFreePercent = 10;
@@ -77,19 +81,17 @@ bool make_directories(const std::string &path) {
     return true;
 }
 
-// 보드에는 tz 데이터가 없어 localtime이 UTC로 떨어진다. route 이름은 주행을
-// 되짚는 사람이 읽는 값이므로 KST(DST 없음)로 고정한다.
-constexpr std::chrono::hours kKoreaStandardTimeOffset{9};
-
-std::string route_name() {
-    const auto now = std::chrono::system_clock::now();
-    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
-    const std::time_t wall = std::chrono::system_clock::to_time_t(now + kKoreaStandardTimeOffset);
+// route 이름: 시스템 시각(Unix ns)의 KST "YYYY-MM-DD--HH-MM-SS-mmm". 보드의 시간대와 상관없이 주행을 되짚는 사람이
+// 읽는 KST(DST 없음)로 고정한다.
+std::string route_name(int64_t unix_ns) {
+    constexpr int64_t kKoreaStandardTimeOffsetS = 9 * 3600;
+    const int64_t milliseconds = unix_ns / 1'000'000;
+    const std::time_t wall = static_cast<std::time_t>(milliseconds / 1000 + kKoreaStandardTimeOffsetS);
     std::tm korea{};
     gmtime_r(&wall, &korea);
     std::ostringstream name;
     name << std::put_time(&korea, "%Y-%m-%d--%H-%M-%S") << '-' << std::setw(3) << std::setfill('0')
-         << milliseconds.count();
+         << milliseconds % 1000;
     return name.str();
 }
 
@@ -101,39 +103,34 @@ std::string route_name() {
 constexpr size_t kMoveChunkBytes = 1 << 20;
 constexpr double kMoveBytesPerSecond = 3.0 * (1 << 20);
 
-bool copy_file(const std::string &source, const std::string &destination,
-               const std::atomic<bool> *unthrottled = nullptr) {
-    const int in = ::open(source.c_str(), O_RDONLY);
-    if (in < 0) return false;
-    const int out = ::open(destination.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (out < 0) {
-        ::close(in);
-        return false;
-    }
+bool copy_fd(int in, int out, const std::atomic<bool> *unthrottled) {
     std::vector<char> buffer(kMoveChunkBytes);
-    bool ok = true;
     const auto start = std::chrono::steady_clock::now();
     size_t copied = 0;
-    while (ok) {
+    while (true) {
         const ssize_t n = ::read(in, buffer.data(), buffer.size());
-        if (n <= 0) {
-            ok = n == 0;
-            break;
-        }
-        for (ssize_t done = 0; ok && done < n;) {
+        if (n <= 0) return n == 0;
+        for (ssize_t done = 0; done < n;) {
             const ssize_t w = ::write(out, buffer.data() + done, static_cast<size_t>(n - done));
-            ok = w > 0;
-            if (ok) done += w;
+            if (w <= 0) return false;
+            done += w;
         }
 #if defined(__linux__)
-        if (ok) ::fdatasync(out);
+        ::fdatasync(out);
 #endif
         copied += static_cast<size_t>(n);
         if (unthrottled && *unthrottled) continue;
-        const auto due = start + std::chrono::duration<double>(copied / kMoveBytesPerSecond);
-        std::this_thread::sleep_until(due);
+        std::this_thread::sleep_until(start + std::chrono::duration<double>(copied / kMoveBytesPerSecond));
     }
-    ok = ::close(out) == 0 && ok;
+}
+
+// 작은 파일(params 사본) 복사. 속도 제한 없이 한다.
+bool copy_file(const std::string &source, const std::string &destination) {
+    const int in = ::open(source.c_str(), O_RDONLY);
+    if (in < 0) return false;
+    const int out = ::open(destination.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    bool ok = out >= 0 && copy_fd(in, out, nullptr);
+    if (out >= 0) ok = ::close(out) == 0 && ok;
     ::close(in);
     return ok;
 }
@@ -195,53 +192,106 @@ void StagingMover::loop() {
             kIoprioClassIdle << kIoprioClassShift);
 #endif
     while (true) {
-        Job job;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
-            if (queue_.empty()) {
-                if (stop_) return;
-                continue;
-            }
-            job = std::move(queue_.front());
+            if (queue_.empty()) return;  // stop_
+        }
+        // 일을 꺼내 active_에 두는 사이에 rename_route가 끼지 못하게 path_mutex_를 함께 쥔다. 꺼낼 수 있는 쪽은
+        // 이 스레드뿐이라 큐는 비지 않았다.
+        bool tree = false, keep = false;
+        {
+            std::lock_guard<std::mutex> paths(path_mutex_);
+            std::lock_guard<std::mutex> lock(mutex_);
+            active_ = std::move(queue_.front());
             queue_.pop_front();
             pending_.store(queue_.size());
+            tree = active_.tree;
+            keep = active_.keep;
         }
-        if (job.tree) {
-            move_tree(job.from, job.to);
+        if (tree) {
+            move_tree("");
         } else {
-            move_file(job.from, job.to, job.keep);
+            move_file("", keep);
         }
     }
 }
 
-void StagingMover::move_file(const std::string &from, const std::string &to, bool keep) {
-    const size_t slash = to.rfind('/');
-    if (slash != std::string::npos) make_directories(to.substr(0, slash));
-    if (!copy_file(from, to, &unthrottled_)) {
+void StagingMover::move_file(const std::string &relative, bool keep) {
+    std::string from, to;
+    int in = -1, out = -1;
+    {
+        std::lock_guard<std::mutex> paths(path_mutex_);
+        from = active_.from + relative;
+        to = active_.to + relative;
+        const size_t slash = to.rfind('/');
+        if (slash != std::string::npos) make_directories(to.substr(0, slash));
+        in = ::open(from.c_str(), O_RDONLY);
+        if (in >= 0) out = ::open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    }
+    // 연 파일로 복사하므로 그사이 rename_route가 디렉토리 이름을 바꿔도 이어 쓴다
+    bool ok = in >= 0 && out >= 0 && copy_fd(in, out, &unthrottled_);
+    if (out >= 0) ok = ::close(out) == 0 && ok;
+    if (in >= 0) ::close(in);
+    if (!ok) {
         std::fprintf(stderr, "recordd: move failed %s -> %s: %s\n", from.c_str(), to.c_str(), std::strerror(errno));
         return;
     }
-    if (!keep) unlink(from.c_str());
+    if (keep) return;
+    std::lock_guard<std::mutex> paths(path_mutex_);
+    unlink((active_.from + relative).c_str());
 }
 
-void StagingMover::move_tree(const std::string &from, const std::string &to) {
-    DIR *directory = opendir(from.c_str());
+void StagingMover::move_tree(const std::string &relative) {
+    DIR *directory = nullptr;
+    {
+        std::lock_guard<std::mutex> paths(path_mutex_);
+        directory = opendir((active_.from + relative).c_str());
+    }
     if (!directory) return;
+    // 연 디렉토리는 이름이 바뀌어도 그대로 읽힌다
     while (dirent *entry = readdir(directory)) {
         const std::string name = entry->d_name;
         if (name == "." || name == "..") continue;
-        const std::string source = from + "/" + name;
         struct stat info = {};
-        if (stat(source.c_str(), &info) != 0) continue;
+        if (fstatat(dirfd(directory), name.c_str(), &info, 0) != 0) continue;
         if (S_ISDIR(info.st_mode)) {
-            move_tree(source, to + "/" + name);
+            move_tree(relative + "/" + name);
         } else {
-            move_file(source, to + "/" + name);
+            move_file(relative + "/" + name, false);
         }
     }
     closedir(directory);
-    rmdir(from.c_str());
+    std::lock_guard<std::mutex> paths(path_mutex_);
+    rmdir((active_.from + relative).c_str());
+}
+
+bool StagingMover::rename_route(const std::string &old_staging, const std::string &new_staging,
+                                const std::string &old_final, const std::string &new_final) {
+    std::lock_guard<std::mutex> paths(path_mutex_);
+    // rename은 비지 않은 디렉토리를 덮어쓰지 않는다(다른 route와 섞이지 않는다)
+    if (rename(old_staging.c_str(), new_staging.c_str()) != 0) return false;
+    if (rename(old_final.c_str(), new_final.c_str()) != 0 && errno != ENOENT) {
+        rename(new_staging.c_str(), old_staging.c_str());
+        return false;
+    }
+    auto follow = [&](std::string &path) {
+        for (const auto &[from, to] : {std::pair{&old_staging, &new_staging}, std::pair{&old_final, &new_final}}) {
+            if (path.compare(0, from->size(), *from) == 0 &&
+                (path.size() == from->size() || path[from->size()] == '/')) {
+                path.replace(0, from->size(), *to);
+                return;
+            }
+        }
+    };
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (Job &job : queue_) {
+        follow(job.from);
+        follow(job.to);
+    }
+    follow(active_.from);
+    follow(active_.to);
+    return true;
 }
 
 // ---- RecordingWriter ----
@@ -253,7 +303,8 @@ RecordingWriter::RecordingWriter(std::string root, std::string params_directory,
       width_(width),
       height_(height),
       fps_(fps),
-      bitrate_(bitrate) {
+      bitrate_(bitrate),
+      clock_offset_([] { return realtime_now_ns() - static_cast<int64_t>(monotonic_now_ns()); }) {
     staging_root_ = env_string("EDGEPILOT_RECORD_STAGING", "/tmp/record_staging");
     // 이전 세션이 route 도중 죽었으면 스테이징 잔여가 tmpfs(램)를 계속
     // 점유한다. 시작할 때 남아 있는 route를 SD로 회수한다.
@@ -388,8 +439,9 @@ bool RecordingWriter::start_route(uint64_t now_ns) {
         active_.store(false);
         return false;
     }
-    // 활성 route는 tmpfs에 쓰고 mover가 닫힌 파일을 SD로 옮긴다.
-    const std::string name = route_name();
+    // 활성 route는 tmpfs에 쓰고 mover가 닫힌 파일을 SD로 옮긴다. 이름은 켠 때의 시스템 시각이다(follow_clock이 고친다).
+    route_clock_offset_ns_ = clock_offset_();
+    const std::string name = route_name(static_cast<int64_t>(now_ns) + route_clock_offset_ns_);
     route_path_ = staging_root_ + "/" + name;
     final_route_path_ = root_ + "/" + name;
     if (!make_directories(route_path_ + "/segments")) {
@@ -424,6 +476,25 @@ bool RecordingWriter::start_route(uint64_t now_ns) {
     std::fprintf(stderr, "recordd: recording started route=%s staging=%s\n", final_route_path_.c_str(),
                  route_path_.c_str());
     return true;
+}
+
+// 보드 RTC는 전원이 끊기면 시간을 잃어, 부팅하면 systemd-timesyncd가 시계를 마지막으로 남긴 시각으로 되돌린다. NTP(핫스팟)는
+// 부팅 35~96초 뒤, gpsd는 첫 위치 뒤에 맞추는데 route는 부팅 10초쯤 뒤에 시작해 이름이 그 옛 시각이었다(2026-12-08
+// route가 19.5분 일렀다). 이름만 바꾸고 레코드 시각(부팅 뒤 ns)과 세그먼트는 그대로다.
+void RecordingWriter::follow_clock() {
+    const int64_t offset = clock_offset_();
+    if (std::llabs(offset - route_clock_offset_ns_) <= kRouteRenameNs) return;
+    route_clock_offset_ns_ = offset;  // 바꾸지 못해도 같은 걸음으로 되풀이하지 않는다
+    const std::string name = route_name(static_cast<int64_t>(route_start_ns_) + offset);
+    const std::string staging = staging_root_ + "/" + name, final_path = root_ + "/" + name;
+    if (!mover_.rename_route(route_path_, staging, final_route_path_, final_path)) {
+        std::fprintf(stderr, "recordd: cannot rename route %s to %s: %s\n", final_route_path_.c_str(), name.c_str(),
+                     std::strerror(errno));
+        return;
+    }
+    std::fprintf(stderr, "recordd: clock moved, route %s renamed to %s\n", final_route_path_.c_str(), name.c_str());
+    route_path_ = staging;
+    final_route_path_ = final_path;
 }
 
 void RecordingWriter::set_codec_config(const uint8_t *data, size_t size) {
@@ -489,6 +560,7 @@ void RecordingWriter::write_encoded_frame_impl(const RoadAiFrame &frame, const u
             return;
         }
     }
+    if (keyframe) follow_clock();
     if (!video_file_) {
         if (!keyframe || codec_config_.empty() || !open_segment(frame)) return;
     } else if (keyframe && frame.timestamp_ns - segment_start_ns_ >= kSegmentDurationNs) {

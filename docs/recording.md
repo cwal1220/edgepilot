@@ -87,7 +87,18 @@ when the staging cap stopped it while the card still has room
 ## Route layout
 
 A route is a directory named after its start time in Korea Standard Time
-(the board has no time-zone data), such as `2026-10-12--22-37-07-989`:
+(the board has no time-zone data), such as `2026-10-12--22-37-07-989`. The
+start time is the system clock when recording is turned on, and right after
+boot that clock is wrong until NTP or the GPS sets it
+([At boot](gps.md#at-boot)); a route usually starts about 10 s after boot.
+When the clock then moves by more than 1 s, `recordd` renames the route on
+tmpfs and on the SD card to its start time by the new clock, and the moves
+still queued or in progress follow the new name. Only the name changes: record
+times are `CLOCK_BOOTTIME` and segments are cut by frame time, so a clock step
+never splits or shifts a route. Routes recorded before 2026-12-10 kept the
+name from the old clock (one on 2026-12-08 is named 19.5 min early).
+
+The layout:
 
 ```mermaid
 flowchart LR

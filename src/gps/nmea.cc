@@ -161,11 +161,14 @@ void NmeaAssembler::build(GpsLocation *out) const {
     *out = fix;
 }
 
-bool gps_clock_step(const GpsLocation &fix, uint64_t boot_now_ns, int64_t realtime_now_ns, int64_t *target_ns) {
-    if ((fix.flags & kGpsNoFix) != 0 || fix.fix_unix_ms < kMinGpsUnixMs || fix.fix_unix_ms >= kMaxGpsUnixMs)
-        return false;
+bool gps_time_valid(const GpsLocation &fix) {
+    return (fix.flags & kGpsNoFix) == 0 && fix.fix_unix_ms >= kMinGpsUnixMs && fix.fix_unix_ms < kMaxGpsUnixMs;
+}
+
+bool gps_clock_step(const GpsLocation &fix, uint64_t boot_now_ns, int64_t realtime_ns, int64_t *target_ns) {
+    if (!gps_time_valid(fix)) return false;
     const int64_t gps_now_ns = fix.fix_unix_ms * 1'000'000 + static_cast<int64_t>(boot_now_ns - fix.timestamp_ns);
-    if (std::llabs(realtime_now_ns - gps_now_ns) <= kGpsClockStepNs) return false;
+    if (std::llabs(realtime_ns - gps_now_ns) <= kGpsClockStepNs) return false;
     *target_ns = gps_now_ns;
     return true;
 }

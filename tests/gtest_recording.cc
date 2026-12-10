@@ -139,6 +139,86 @@ TEST(StagingMover, StopMovesWithoutTheRateLimit) {
     std::filesystem::remove_all(root);
 }
 
+// rename_route는 기다리는 이동과 복사 중인 이동을 새 이름으로 돌린다. 복사 중인 파일은 연 채로 끝까지 옮기고 새
+// 이름 아래의 원본을 지운다.
+TEST(StagingMover, RenameFollowsQueuedAndActiveMoves) {
+    char root_template[] = "/tmp/gtest_recording_rename_XXXXXX";
+    const std::string root = mkdtemp(root_template);
+    const std::string staging = root + "/staging", final_root = root + "/final";
+    mkdir(staging.c_str(), 0775);
+    mkdir((staging + "/old").c_str(), 0775);
+    std::ofstream(staging + "/old/big.bin") << std::string(3 << 20, 'x');  // 3 MiB/s로 1초
+    std::ofstream(staging + "/old/small.bin") << "tail";
+    {
+        StagingMover mover;
+        mover.enqueue_file(staging + "/old/big.bin", final_root + "/old/big.bin");
+        mover.enqueue_file(staging + "/old/small.bin", final_root + "/old/small.bin");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));  // big.bin을 복사하는 중
+        ASSERT_TRUE(mover.rename_route(staging + "/old", staging + "/new", final_root + "/old", final_root + "/new"));
+        mover.stop();
+    }
+    EXPECT_EQ(read_file(final_root + "/new/big.bin").size(), static_cast<size_t>(3 << 20));
+    EXPECT_EQ(read_file(final_root + "/new/small.bin").size(), 4u);
+    EXPECT_EQ(list_dir(final_root), std::vector<std::string>{"new"});
+    EXPECT_EQ(list_dir(staging), std::vector<std::string>{"new"});
+    EXPECT_TRUE(list_dir(staging + "/new").empty()) << "옮긴 원본은 새 이름 아래에서 지운다";
+    std::filesystem::remove_all(root);
+}
+
+// 부팅 직후의 틀린 시계로 이름을 지은 route는 시계가 뛰면(NTP·gpsd) 새 시계로 본 시작 시각으로 이름을 바꾼다. 이미
+// SD로 옮긴 세그먼트, 그 뒤의 세그먼트와 이벤트 청크, manifest가 모두 새 이름 아래에 하나로 모인다.
+TEST(RecordingWriter, ClockStepRenamesTheRoute) {
+    char root_template[] = "/tmp/gtest_recording_clock_XXXXXX";
+    const std::string root = mkdtemp(root_template);
+    const std::string staging = root + "/staging", recordings = root + "/recordings";
+    setenv("EDGEPILOT_RECORD_STAGING", staging.c_str(), 1);
+    setenv("EDGEPILOT_LATERAL_NN_STATUS", (root + "/no_status.json").c_str(), 1);
+    const uint64_t t0 = 5'000'000'000ULL;
+    // 2026-12-10 03:12:45.123 UTC(KST 12:12:45)에 켠 route. 시계는 처음에 9시간 36분 늦다(전날 밤에 남긴 시각).
+    const int64_t true_offset = 1'796'872'365'123'000'000LL - static_cast<int64_t>(t0);
+    std::atomic<int64_t> offset{true_offset - (9 * 60 + 36) * 60'000'000'000LL};
+    const std::string stale_name = "2026-12-10--02-36-45-123", true_name = "2026-12-10--12-12-45-123";
+    {
+        RecordingWriter writer(recordings, root + "/params", 1280, 720, 20, 8000000);
+        writer.set_storage_check([](uint64_t) { return true; });
+        writer.set_clock_offset([&] { return offset.load(); });
+        writer.set_enabled(true, t0);
+        const uint8_t codec_config[] = {'C', 'F', 'G', 0x01};
+        writer.set_codec_config(codec_config, sizeof(codec_config));
+        auto second = [&](uint64_t s) {  // 1초마다 키프레임 하나와 상태 하나
+            RoadAiFrame frame;
+            frame.frame_id = static_cast<uint32_t>(s);
+            frame.timestamp_ns = t0 + s * 1'000'000'000ULL;
+            const std::vector<uint8_t> packet(64, 0xA0);
+            writer.write_encoded_frame(frame, packet.data(), packet.size(), true);
+            const std::vector<uint8_t> panda(96, 0x5A);
+            writer.write_state(RecordType::PandaState, frame.timestamp_ns, panda.data(), panda.size());
+        };
+        for (uint64_t s = 0; s <= 61; ++s) second(s);  // 61초 키프레임이 세그먼트 000을 닫는다
+        const std::string moved = recordings + "/" + stale_name + "/segments/000/road.h264";
+        for (int i = 0; i < 500 && access(moved.c_str(), F_OK) != 0; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        ASSERT_EQ(access(moved.c_str(), F_OK), 0) << "시계가 뛰기 전에 세그먼트 000이 옛 이름으로 SD에 있다";
+        offset = true_offset;  // gpsd가 시계를 맞췄다
+        for (uint64_t s = 62; s <= 130; ++s) second(s);
+        writer.set_enabled(false, t0 + 131'000'000'000ULL);
+        writer.close();
+        ASSERT_EQ(writer.queue_drops(), 0u);
+    }
+    EXPECT_EQ(list_dir(recordings), std::vector<std::string>{true_name});
+    EXPECT_TRUE(list_dir(staging).empty());
+    const std::string route = recordings + "/" + true_name;
+    for (const char *segment : {"000", "001", "002"}) {
+        EXPECT_FALSE(read_file(route + "/segments/" + segment + "/road.h264").empty()) << segment;
+        EXPECT_FALSE(read_file(route + "/segments/" + segment + "/frames.bin").empty()) << segment;
+    }
+    for (const char *chunk : {"000", "001", "002"})
+        EXPECT_FALSE(read_file(route + "/events/" + chunk + ".bin").empty()) << chunk;
+    const std::vector<uint8_t> manifest = read_file(route + "/manifest.json");
+    EXPECT_NE(std::string(manifest.begin(), manifest.end()).find("\"complete\": true"), std::string::npos);
+    std::filesystem::remove_all(root);
+}
+
 // 키프레임마다 영상과 프레임 인덱스를 스테이징에 내보낸다. recordd가 비정상으로 끝나면(닫지 못함) 회수한 마지막
 // 세그먼트가 그 키프레임까지 읽힌다. 예전에는 frames.bin이 세그먼트 내내 stdio 버퍼에 있어 0바이트로 남았다.
 TEST(RecordingWriter, KeyframesFlushTheFrameIndex) {
