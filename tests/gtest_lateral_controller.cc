@@ -1055,32 +1055,37 @@ TEST(LateralController, NewPlanIsBlendedInOverFiveTicks) {
     }
 }
 
-// 모델 경로 읽기 앞섬은 모델 경로 목표(uses_model_path)에만 더한다: 차선 MPC 목표의 목표 곡률은 앞섬과 상관없이 같고,
-// 모델 경로 목표는 경로 지연 + 앞섬에서 읽은 값(lag_adjusted_curvature)이 된다.
-TEST(LateralController, ModelPathReadLeadOnlyForModelPath) {
-    LateralTarget target = replay_target();
+// 읽기 앞섬: 모델 경로에는 어느 속도에서나 다 더하고, 차선 경로에는 50 km/h에서 더하기 시작해 80 km/h에서 다 더한다.
+// 컨트롤러는 계획마다 제 경로의 앞섬으로 읽는다: 차선 경로가 모델 경로로 바뀌면 목표 곡률은 두 값 사이를 5틱에 옮긴다.
+TEST(LateralController, PathReadLeadGrowsWithSpeedOnTheLanePath) {
+    EXPECT_NEAR(path_read_lead(true, 30.0f / 3.6f, 0.2f), 0.2f, 1e-6f);
+    EXPECT_NEAR(path_read_lead(false, 50.0f / 3.6f, 0.2f), 0.0f, 1e-6f);
+    EXPECT_NEAR(path_read_lead(false, 65.0f / 3.6f, 0.2f), 0.1f, 1e-6f);
+    EXPECT_NEAR(path_read_lead(false, 80.0f / 3.6f, 0.2f), 0.2f, 1e-6f);
+
+    LateralTarget lane = replay_target();
     for (int i = 0; i < kLateralControlN; ++i) {  // 곡률이 커지는 plan: ψ = 0.002·t²
-        target.psis[i] = 0.002f * model_t_idx(i) * model_t_idx(i);
-        target.curvatures[i] = 0.0f;
+        lane.psis[i] = 0.002f * model_t_idx(i) * model_t_idx(i);
+        lane.curvatures[i] = 0.0f;
     }
-    const auto run = [&](bool model_path, float lead) {
-        LateralTarget t = target;
-        t.uses_model_path = model_path;
-        LateralControllerConfig config;
-        config.force_engaged = true;
-        config.steering_params.model_path_read_lead_s = lead;
-        LateralController controller(config);
-        float desired = 0.0f;
-        double now = 1.0;
-        for (int frame = 0; frame < 300; ++frame, now += 0.01)
-            desired = controller.update(replay_path(), t, ready_vehicle(now), now, frame).desired_curvature;
-        return desired;
-    };
-    EXPECT_FLOAT_EQ(run(false, 0.2f), run(false, 0.0f)) << "차선 MPC 목표는 그대로";
-    const float plain = run(true, 0.0f), lead = run(true, 0.2f);
-    EXPECT_GT(lead, plain + 1e-5f) << "커지는 곡선을 더 앞에서 읽는다";
-    const float delay = LateralController(LateralControllerConfig{}).plan_delay_s();
-    EXPECT_NEAR(lead, lag_adjusted_curvature(target, 60.0f / 3.6f, 0.0f, delay + 0.2f), 2e-4f);
+    LateralTarget model = lane;
+    model.uses_model_path = true;
+    model.capture_timestamp_ns += 1;  // 새 계획
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    config.steering_params.path_read_lead_s = 0.2f;
+    LateralController controller(config);
+    const float v = 60.0f / 3.6f, delay = controller.plan_delay_s();
+    const float from = lag_adjusted_curvature(lane, v, 0.0f, delay + 0.2f / 3.0f);  // 60 km/h에서는 앞섬의 1/3
+    const float to = lag_adjusted_curvature(model, v, 0.0f, delay + 0.2f);
+    double t = 1.0;
+    for (int frame = 0; frame < 110; ++frame, t += 0.01) {
+        const LateralTarget &plan = frame < 100 ? lane : model;
+        const float desired = controller.update(replay_path(), plan, ready_vehicle(t), t, frame).desired_curvature;
+        if (frame < 99) continue;
+        const float weight = std::min(1.0f, static_cast<float>(frame - 99) / 5.0f);
+        EXPECT_NEAR(desired, from + weight * (to - from), 1e-6f) << "frame " << frame;
+    }
 }
 
 // Laneless 모드 계획: 모델 plan 방향각 psi(t)를 격자 전체로 담고 지금 곡률은 0이다(직진에서 방향을 고치는 plan).
@@ -1554,7 +1559,7 @@ TEST(LateralController, LiveDelaySwitch) {
     EXPECT_TRUE(on.live_delay_in_use());
     EXPECT_FLOAT_EQ(on.plan_delay_s(), 0.44f);
     on.set_live_delay(0.44f, false);
-    EXPECT_FLOAT_EQ(on.plan_delay_s(), 0.34f) << "확정 전·오래된 값은 쓰지 않는다";
+    EXPECT_FLOAT_EQ(on.plan_delay_s(), 0.34f) << "확정 전이거나 무효인 값은 쓰지 않는다";
 }
 
 // 토크 비교 지연: 0이면 경로 지연(lagd 포함)을 따르고, 양수면 경로 지연과 따로 그 값이다.

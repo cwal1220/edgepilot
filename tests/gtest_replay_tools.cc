@@ -3,6 +3,7 @@
 // 옵션 값은 종료 코드 2다(cli_args.h). 도구는 이 시험과 같은 빌드의 bin 폴더에 있다(REPLAY_TOOL_DIR).
 #include "cli_args.h"
 #include "common/ipc_messages.h"
+#include "controls/control_params.h"
 #include "recording/recording_format.h"
 #include "recording/recording_writer.h"
 
@@ -62,6 +63,7 @@ std::string write_route(const std::string &root) {
                 model.calibration.status = 1;
                 for (int i = 0; i < kTrajectorySize; ++i) {
                     model.plan[i].x = 2.0f * static_cast<float>(i + 1);
+                    model.plan_yaw[i] = 0.001f * model_t_idx(i) * model_t_idx(i);  // 곡률이 커지는 경로
                     model.lanes[1][i] = {-1.75f, 0.0f};
                     model.lanes[2][i] = {1.75f, 0.0f};
                 }
@@ -151,6 +153,11 @@ TEST(ReplayTools, RunOnASyntheticRoute) {
     EXPECT_EQ(run_tool("replay_planner " + root + "/planner.csv " + events, &out), 0) << out;
     EXPECT_GT(line_count(root + "/planner.csv"), 50u) << "모델 프레임마다 한 줄";
     EXPECT_EQ(run_tool("replay_planner " + root + "/planner.csv " + missing), 1);
+    // ψ = 0.001·t²이면 모델 경로의 요청 곡률은 0.002·t/v다: t = 경로 지연 + plan 나이(60 + 40 ms) + 읽기 앞섬
+    EXPECT_EQ(run_tool("replay_planner --laneless " + root + "/planner.csv " + events), 0);
+    const SteeringParams params;
+    const double read_s = params.steer_actuator_delay + 0.1 + params.path_read_lead_s;
+    EXPECT_NEAR(read_csv(root + "/planner.csv")["des_replay"].back(), 0.002 * read_s / (60.0 / 3.6), 5e-6);
 
     const std::string closed = root + "/closed.csv";
     EXPECT_EQ(run_tool("replay_closed_loop " + closed + " " + events, &out), 0) << out;

@@ -5,8 +5,8 @@
 //   --exact     LateralTarget의 모든 필드와 지연 보정 곡률을 %a(비트 그대로)로 쓴다. 리팩토링 전후
 //               출력이 비트 단위로 같은지 비교할 때 쓴다.
 // 지연 보정 곡률(des_replay)은 controlsd처럼 plan 나이를 촬영 시각부터 재고(modeld 지연 포함), 녹화된
-// LearnerState의 경로 지연(lagd를 쓰고 있었으면 그 추정)과 롤을 쓴다. 경로 지연이 없는 예전 녹화는
-// steer_actuator_delay를 쓴다.
+// LearnerState의 경로 지연(lagd를 쓰고 있었으면 그 추정)에 읽기 앞섬(path_read_lead_s)을 더한 값과 롤을 쓴다.
+// 경로 지연이 없는 예전 녹화는 steer_actuator_delay를 쓴다.
 //   --vehicle   녹화한 CAN(깜빡이·운전자 토크·사각지대)과 ControlState의 active를 플래너에 준다.
 //               없으면 깜빡이·개입 없음, active로 돌려 차선 변경이 돌지 않는다.
 //   --steering  조향 파라미터 파일(예: route의 params 스냅샷). 없으면 기본값.
@@ -163,7 +163,8 @@ int main(int argc, char **argv) {
                 ms.model_timestamp_ns > ms.capture_timestamp_ns && ms.capture_timestamp_ns != 0
                     ? static_cast<float>(static_cast<double>(ms.model_timestamp_ns - ms.capture_timestamp_ns) * 1e-9)
                     : 0.0f;
-            const float delay_s = plan_delay_s > 0.0f ? plan_delay_s : steering.steer_actuator_delay;
+            const float delay_s = (plan_delay_s > 0.0f ? plan_delay_s : steering.steer_actuator_delay) +
+                                  path_read_lead(t.uses_model_path, v, steering.path_read_lead_s);
             float des = prev_des;
             for (int tick = 0; tick < 5; ++tick) {
                 des = lag_adjusted_desired_curvature(t, v, capture_age_s + 0.01f * tick, delay_s, prev_des, roll_rad);

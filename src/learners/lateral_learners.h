@@ -95,7 +95,7 @@ public:
     // 그 시각의 표본이 없거나 자세가 무효(상류 posenetOK)인 틱은 paramsd만 ESP12 입력으로 배우고 torqued는 건너뛴다.
     static constexpr double kLocalizerDelayS = 0.25;
     void set_localizer(bool use, const LocalizerSample &sample);
-    // 조향 지연(컨트롤러가 경로를 읽는 지연과 같은 값). 상류 torqued처럼 점의 토크·활성 이력을 이만큼
+    // 조향 지연(컨트롤러의 경로 지연과 같은 값, 읽기 앞섬 제외). 상류 torqued처럼 점의 토크·활성 이력을 이만큼
     // 밀어 요레이트와 맞춘다.
     void set_lateral_delay(double delay_s) { torque_.set_lag(delay_s); }
     bool localizer_inputs() const { return use_localizer_; }

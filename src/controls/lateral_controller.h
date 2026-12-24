@@ -114,11 +114,10 @@ public:
     // modeld 온라인 보정 상태. 완료가 아니면 openpilot처럼 결합을 막고 결합 중이면 경고 후 해제한다.
     // 기본값은 완료라 단위 테스트와 재생 도구는 영향이 없다.
     void set_calibration_status(CalibrationStatus status) { calibration_status_ = status; }
-    // lagd 추정 지연. valid는 확정(5블록)이고 신선할 때. use_live_delay가 켜져 있으면 경로
-    // 지연에 쓴다.
+    // lagd 추정 지연. valid는 확정(5블록)일 때 참이다. use_live_delay가 켜져 있으면 경로 지연에 쓴다.
     void set_live_delay(float delay_s, bool valid);
     bool live_delay_in_use() const;
-    // 목표 곡률을 읽는 경로 지연: lagd 사용 중이면 추정값(0.15~0.65 s), 아니면 steer_actuator_delay
+    // 목표 곡률을 읽는 경로 지연(읽기 앞섬 제외): lagd 사용 중이면 추정값(0.15~0.65 s), 아니면 steer_actuator_delay
     float plan_delay_s() const;
     // 토크 컨트롤러가 측정과 비교하는 요청의 지연: torque_compare_delay가 0보다 크면 그 값, 아니면 경로 지연
     float torque_compare_delay_s() const;

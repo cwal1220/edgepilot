@@ -196,7 +196,7 @@ On that drive (`k7_hev_v2`) the steering angle also followed the request
 0.11–0.12 s later than with the linear feed-forward (0.56 s against
 0.42–0.46 s), and the car's yaw 0.10–0.11 s after the angle in both cases.
 The model reads the plan from its own response time (0.3 s), while the linear
-feed-forward reads it at the lagd delay (0.55 s); but that is not the cause.
+feed-forward reads it at the lagd delay (0.55 s then); that is not the cause.
 On the same recorded plans, the model's feed-forward is in phase with the
 linear one. Reading the plan 0.11–0.4 s further ahead moves the model's output
 little, because each new plan starts from the car's current state, and it makes
@@ -224,7 +224,7 @@ neither model's training. On them alone (21 minutes) `v3` + gain gives
 the linear feed-forward 0.90/0.92/0.97 and 34.6 cm. `v4`'s better lane
 position comes from the three drives it was trained on. The models steer
 13–15 % more smoothly than the linear feed-forward. Earlier runs of the same
-replay rejected `k7_hev_v2` (entry 0.85), reading the plan 0.11–0.4 s further
+replay rejected `k7_hev_v2` (entry 0.85), model inputs read 0.11–0.4 s further
 ahead (worse in every phase) and an output gain of 1.2 everywhere (lane
 worse). The road decides.
 
@@ -436,7 +436,7 @@ Before these, the nets alone took 82 µs a tick.
   1.5 m/s². The mirror keeps the curves monotonic and symmetric there, but
   their accuracy is unchecked.
 - **Lag:** the model's response time is 0.3 s, while lagd puts the controller's
-  path delay near 0.55 s. The two are separate here: the PID compares against
+  path delay at 0.39–0.47 s. The two are separate here: the PID compares against
   the delayed request as before, and the model reads the plan at its own
   offsets.
 - **Future speed:** training's future lateral acceleration used the speed at

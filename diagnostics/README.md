@@ -56,12 +56,20 @@ they exit with code 1 when a path is not an event file.
 | --- | --- | --- |
 | `replay_closed_loop` | `[options] <out.csv\|-> <events.bin...>` | Replays the lateral control loop in closed loop, with the car's response simulated. The recorded ESP12 (corrected by the simulated car's drift) and lagd delay go in as controlsd gets them. `--lane-filter W` is the lane-line time filter's weight for the new measurement (1 turns it off, [Lane-line filter](../docs/lane-line-filter.md)). `--lateral-nn m.json` loads the learned torque model for a `--steering` file with `nn_feedforward` on. |
 | `replay_planner` | `[--laneless\|--lane] [--exact] [--vehicle] [--steering s.json] [--lane-filter W] <out.csv> <events.bin...>` | Re-runs `LateralPlanner` on the recorded `ModelState`/`ControlState` and writes the plan and the lag-adjusted desired curvature for each frame ([Lateral planner replay](../docs/diagnostics.md#lateral-planner-replay)). `--laneless`/`--lane` force a path mode, `--steering` loads a parameter file (the code defaults without it), `--vehicle` feeds the recorded blinkers, driver torque and active flag (lane changes need it), `--exact` writes every `LateralTarget` field bit for bit (`%a`), and `--lane-filter` is the lane-line filter's weight (1 turns it off) |
-| `replay_controls` | `[--steering s.json] [--cruise c.json] [--vehicle-json j] [--torque-cache c.bin] [--force-engaged] [--lane-filter W] [--lateral-nn m.json] [--nn-inputs out.csv [--nn-inputs-every N]] [--dump out.txt] <events.bin...>` | Feeds a recording through the logic of one controlsd tick (`ControlsTick`) at 10 ms ticks, writes a digest of what it would send and compares it with the recorded `ControlState` ([Control tick replay](../docs/diagnostics.md#control-tick-replay)). `--vehicle-json` and `--torque-cache` restore the learners' saved state from the route's `params/`, `--force-engaged` engages without the button, `--lateral-nn` loads the learned torque model (with `nn_feedforward` on in the `--steering` file), `--nn-inputs` writes the model's inputs for edgepilot-nnlc ([Lateral NN](../docs/lateral-nn.md)), and `--dump` writes a line per tick. A route's `steering.json` from before 2026-12-09 has no `steer_torque_max`, so the code default 290 applies where the drive ran at 384; add `"steer_torque_max": 384` to a copy to compare such a drive |
+| `replay_controls` | `[--steering s.json] [--cruise c.json] [--vehicle-json j] [--torque-cache c.bin] [--force-engaged] [--lane-filter W] [--lateral-nn m.json] [--nn-inputs out.csv [--nn-inputs-every N]] [--dump out.txt] <events.bin...>` | Feeds a recording through the logic of one controlsd tick (`ControlsTick`) at 10 ms ticks, writes a digest of what it would send and compares it with the recorded `ControlState` ([Control tick replay](../docs/diagnostics.md#control-tick-replay)). `--vehicle-json` and `--torque-cache` restore the learners' saved state from the route's `params/`, `--force-engaged` engages without the button, `--lateral-nn` loads the learned torque model (with `nn_feedforward` on in the `--steering` file), `--nn-inputs` writes the model's inputs for edgepilot-nnlc ([Lateral NN](../docs/lateral-nn.md)), and `--dump` writes a line per tick |
 | `replay_lateral_learners` | `[options] <events.bin...>` | Runs the paramsd and torqued learners on a recording and prints the learned values |
 | `replay_localization` | `[--steering s.json] [--lag-cache live_delay.json] <out.csv> <events.bin...>` | Feeds a recording, in time order, through the same code as the board's `locationd` (the pose Kalman filter and lagd), writes one CSV row per IMU batch, and at the end prints a yaw-rate comparison against the CAN, the lagd result and the board's recorded lagd state. Give the route's `params/steering.json` and `params/live_delay.json` to start lagd as `locationd` did; without them lagd starts from scratch. It needs a recording with IMU records |
 | `extract_lateral_dataset` | `<out.csv> <events.bin...>` | One CSV row per `ControlState`, records read in time order. The CAN is decoded by the same `vehicle_can` as the runtime |
 | `hud_snapshot` | `[--model m.bin] [--control c.bin] [--iterations N] [--out PREFIX] [--portrait]` | Draws 27 HUD scenarios at the same 640x480 as `overlayd` into `EDGEARGB` frames (`PREFIX_<scenario>.argb`), and prints the drawing time over N iterations (50 by default). `--model` and `--control` draw a recorded `ModelState`/`ControlState` pair (from `tools/ui/hud_tools.py inputs`) instead. `--portrait` draws into the portrait 480x640 buffer with a transpose, as the board does. Time it on the board |
 | `alert_sound_preview` | `[--out PREFIX]` | Writes the `overlayd` alert sounds with the same synthesis code to `PREFIX_<name>.wav` (48 kHz mono, 100% volume) |
+
+A key that a route's `params/steering.json` lacks takes the code default, which
+may not be how the drive ran. To replay it as driven, add the key with its old
+value to a copy of the file, for example:
+
+- `"steer_torque_max": 384` (drives before 2026-12-09).
+- `"path_read_lead_s": 0` for the lane path above 50 km/h. It also takes away
+  the 0.2 s the model path has had since 2026-11-15.
 
 ## `replay_closed_loop`
 
@@ -90,6 +98,7 @@ stretch starts from the real pose.
   recording (including the path mode). The recording's LearnerState learned
   values (paramsd, torqued) go into the controller as in controlsd, and the
   inverse steering-angle model uses the same learned values.
+  For older recordings, [add the keys they lack](#tools).
 - `--camera-shift D`: shifts the model output as if the camera mount offset
   differed from the recording by D m.
 - `--camera-lever a,b`: the camera lever `a − b·v²` m that tyre slip adds to
@@ -105,9 +114,7 @@ stretch starts from the real pose.
   and the reference width's widening time constant, s). See
   [Lane splits](../docs/lateral-control.md#lane-splits).
 - `--steer-torque-max N`: the controller's torque limit (100 to 384) in place
-  of `steer_torque_max` from `--steering`. Recordings before 2026-12-09 have
-  no such key, so the code default 290 applies, but those drives ran at 384:
-  give 384 to replay them as driven.
+  of `steer_torque_max` from `--steering`: 384 for drives before 2026-12-09.
 - `--mdps-cap T`: the simulated MDPS gives no more force above a command of T
   (raw torque, 0 = no cap). The K7's MDPS stops at about 290 (2026-12-08,
   `params/README.md`); with it the simulated car follows the recorded curves

@@ -253,13 +253,19 @@ comparison.
   lane-line filter weight) are not directly comparable with newer runs.
 - The optimum `SAD` could not be found with the earlier plant: the sweep
   improved monotonically towards `SAD = 0`, which the road does not support.
-  The angle-to-path lag makes lookahead matter again; this has not been
-  re-checked.
+  With the current plant the lane-centre RMS in curves is lowest at a path
+  delay of about 0.33 s, near lagd's own with the linear feed-forward, and
+  rises on both sides. The sway keeps falling with a later read
+  ([Read lead](lateral-control.md#read-lead)).
 
 **Structural.**
 
 - Driver torque up to 150 counts is left in free segments as an unmodelled
   disturbance (`--torque-diff` keeps what it did in the recording).
+- The learned values (paramsd, torqued, lagd) are the recorded ones and do not
+  react to the simulated car. lagd's delay is that of the controller that drove
+  ([Read lead](lateral-control.md#read-lead)). A lasting side push keeps the
+  simulated car off centre; in the real one paramsd learns it within about 10 s.
 - The pose correction moves the plan's positions but not its yaw, which is
   all the Laneless law reads, so Laneless mode cannot be checked
   ([Lane-line filter](lane-line-filter.md#how)).

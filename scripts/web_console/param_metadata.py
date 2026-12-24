@@ -114,7 +114,6 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
         "torque_straight_kp_scale": number("torque_controller", "x", 0.05, 0.3, 1, unused=(STEERING_OFF,)),
         "torque_compare_delay": number("torque_controller", "s", 0.01, 0, 1, unused=(STEERING_OFF,)),
         "steer_torque_max": number("torque_controller", "MDPS raw", 2, 100, 384, unused=(STEERING_OFF,)),
-        "model_path_read_lead_s": number("model_path", "s", 0.01, 0, 0.5, unused=(STEERING_OFF,)),
         "laneless_min_lookahead_m": number("model_path", "m", 0.5, 0, 10, unused=(STEERING_OFF, LANE_MODE)),
         "laneless_lookahead_keep_accel": number("model_path", "m/s²", 0.01, 0.01, 0.5, unused=(
             STEERING_OFF, LANE_MODE, when("laneless_min_lookahead_m", 0, "lookahead_off"))),
@@ -138,6 +137,7 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
         "lane_split_anchor": toggle("lane_position", unused=(STEERING_OFF, LANELESS)),
         "lane_split_follow_blinker": toggle("lane_position", unused=(STEERING_OFF, LANELESS, SPLIT_OFF)),
         "min_steer_speed_mps": number("basics", "m/s", 0.1, 0, 5, unused=(STEERING_OFF,)),
+        "path_read_lead_s": number("basics", "s", 0.01, 0, 0.5, unused=(STEERING_OFF,)),
         "laneless_mode": toggle("path_mode"),
         "lane_change_min_speed_kph": number("driver", "km/h", 1, 0, 80, unused=(STEERING_OFF,)),
     },

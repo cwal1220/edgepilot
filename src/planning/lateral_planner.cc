@@ -650,7 +650,7 @@ struct LateralPlanner::Impl {
 
     // laneless 모드 = openpilot 메인의 get_curvature_from_plan. 차선·MPC·경로 오프셋 없이
     // 모델 plan의 yaw와 yaw rate를 그대로 목표로 넘긴다. 컨트롤러의 lag_adjusted_curvature가
-    // 같은 식 2·ψ(t_d)/(v·t_d) − ψ̇(0)/v를 t_d = 조향 지연 + 실측 plan 나이에서 적용한다
+    // 같은 식 2·ψ(t_d)/(v·t_d) − ψ̇(0)/v를 t_d = 조향 지연 + 실측 plan 나이 + 읽기 앞섬에서 적용한다
     // (메인은 t_d = lateralDelay + 프레임 지연 50 ms + 25 ms). 경로 오프셋은 laneless에서
     // 위치가 아니라 꾸준한 곡률 편향이 되므로 쓰지 않는다.
     LateralTarget upstream_target(const ModelState &model, float v_ego, float measured_curvature) {

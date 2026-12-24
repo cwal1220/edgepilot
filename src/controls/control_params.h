@@ -77,10 +77,10 @@ struct SteeringParams {
     // 일찍 돌린다(앞섬): 직선의 느린 흔들림이 줄고 잔 핸들 움직임이 는다. 경로 지연은 바꾸지 않는다. 측정은
     // params/README.md의 torque_compare_delay에 있다.
     float torque_compare_delay = 0.3f;
-    // 모델 경로(Laneless 모드, Lane 모드의 모델 경로 구간)를 읽는 시점에 더하는 앞섬(초). 목표 곡률은 경로 지연 + plan
-    // 나이 + 이 값에서 읽는다(lag_adjusted_curvature). 상류 0.9.x가 더하던 0.2 s와 같은 앞섬이고, 0이면 없다. 차선 MPC
-    // 경로에는 더하지 않는다(늦게 읽을수록 나빴다). 측정은 params/README.md의 model_path_read_lead_s에 있다.
-    float model_path_read_lead_s = 0.2f;
+    // 경로를 읽는 시점에 더하는 앞섬(초). 목표 곡률은 경로 지연 + plan 나이 + 이 값에서 읽는다. 차선 경로에는
+    // 50~80 km/h에서 서서히 더한다(drive_helpers.h의 path_read_lead). 짧으면 주기 2~3초의 옆 교란(바람, 노면 기울기)을
+    // 더 키우고, 길면 커브 안쪽으로 더 들어간다. 측정은 docs/lateral-control.md의 Read lead에 있다.
+    float path_read_lead_s = 0.2f;
     // Laneless 모드 저속의 최소 앞보기(m). 0이면 끈다(2026-12-06부터 4 m로 켠다). 목표 곡률을 읽는 시각을 이 거리를
     // 가는 시간(m / v)보다 짧게 두지 않는다. 경로 지연 + plan 나이 + 앞섬(실차 약 0.7 s)이 더 길면 그대로라 4 m면 약
     // 20 km/h, 6 m면 약 30 km/h 아래에서만 달라진다. 저속 직진의 작은 명령(차 지연과 되돌림이 만드는 떨림)만

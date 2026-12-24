@@ -68,9 +68,8 @@ Columns include the recorded and re-planned desired curvature, the MPC's own
 `controlsd` does it: the plan's age counts from the frame's capture time, which
 includes the model's latency, and the delay and roll are the ones the recorded
 `LearnerState` says were in use (`steer_actuator_delay` for routes that predate
-its `plan_delay_s`). On the 10-18 routes this reproduces the recorded desired
-curvature 2 to 2.5 times closer, tick by tick, than the age from the model's
-output with the fixed delay did. The options are listed in
+its `plan_delay_s`), plus the [read lead](lateral-control.md#read-lead). The
+options are listed in
 [Diagnostic tools](../diagnostics/README.md#tools). `--laneless` and `--lane`
 re-plan the same route both ways without editing `params/steering.json`, and
 lane changes run only with `--vehicle`.

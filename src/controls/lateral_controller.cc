@@ -267,9 +267,8 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
                                              float speed_mps, float plan_age_s, bool steering, bool yaw_rate_valid,
                                              const LiveLateralParams &live, float *plan_curvature) {
     const SteeringParams &control_params = config_.steering_params;
-    // 모델 경로(plan 방향각을 그대로 쓰는 목표)만 model_path_read_lead_s만큼 더 앞에서 읽는다. 차선 MPC 경로는 그대로다.
     const auto read_delay = [&](const LateralTarget &t) {
-        return plan_delay_s() + (t.uses_model_path ? control_params.model_path_read_lead_s : 0.0f);
+        return plan_delay_s() + path_read_lead(t.uses_model_path, speed_mps, control_params.path_read_lead_s);
     };
     float requested_curvature =
         steering ? lag_adjusted_curvature(target, speed_mps, plan_age_s, read_delay(target))

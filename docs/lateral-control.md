@@ -32,6 +32,7 @@ Each rule, where it lives, and where its evidence is:
 | The lane MPC starts from 25 % measured curvature | `kMeasuredCurvatureSeed` | [Lane MPC](#lane-mpc) |
 | The lane MPC's rotation radius is the camera lever, capped at 1.5 m | `car_specs.h` | [Pose correction](closed-loop-replay.md#pose-correction) |
 | The lane MPC's heading weight falls from 1 to 0.15 between 5 and 10 m/s | `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
+| The path is read 0.2 s beyond the learned delay, the lane path only at speed (none at 50 km/h, all from 80) | `path_read_lead`, `drive_helpers.h` | [Read lead](#read-lead) |
 | The request moves from one plan to the next over 50 ms | `LateralController::update_target_blend` | [Request between plans](#request-between-plans) |
 | The integrator is cleared while steering is inactive | `TorqueController::update` | [Integrator](#integrator) |
 | After a pause the error is ignored for the compare delay (0.3 s) | `TorqueController::update` | [Steering angle and LKAS fault protection](../params/README.md#steering-angle-and-lkas-fault-protection) |
@@ -219,6 +220,52 @@ offset of 0.375 m).
 
 **Path weight** is a setting; see `lane_path_weight` in
 [Vehicle model and delay](../params/README.md#vehicle-model-and-delay).
+
+### Read lead
+
+The request is read from the plan at lagd's delay plus the plan's age plus
+`path_read_lead_s` (0.2 s). The model path takes all of it at every speed, the
+lane path none up to 50 km/h and all of it from 80 km/h (`path_read_lead` in
+`drive_helpers.h`): with 0.2 s at every speed, 16 instead of 8 of 54 turns
+under a 200 m radius came within 20 cm of the inner line in replay. openpilot
+0.9 added 0.2 s to its fixed delay; today's, with lagd, adds nothing.
+
+Without the lead the path loop amplifies side disturbances (bank, wind, ruts)
+with a period of 2 to 3 s into a left-right sway: 2.4 times at 2.5 s, against
+1.8 times with it. The price is that the car cuts further inside in curves; on
+straights it moves as little within the lane as before (2 cm).
+
+The model path has had the lead since 2026-11-15; in simulation it cut the slow
+sway by 30 to 50 %. The lane path got it on 2026-12-24 (not driven yet), after
+the motorway drives of 2026-12-22 and 12-23, on which the driver felt the sway
+and too much turn-in at curves.
+
+Closed-loop replay (`--torque-diff`) of eight Lane-mode drives with the linear
+feed-forward: 336 windows of 20 s on straights and 90 curves above 60 km/h
+(last two columns: 119 curves above 45 km/h).
+
+| Lead | Sway on straights, 0.3 to 0.7 Hz | Peak lateral acceleration above the road's at curve entry | Wheel past its hold angle at curve entry | Lane-centre RMS in curves | Inside offset at curve entry |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0, before | 0.039 m/s² | 0.21 m/s² | 0.89° | 7.8 cm | 2.9 cm |
+| 0.1 s | 0.033 m/s² | 0.20 m/s² | 0.80° | 8.4 cm | 4.3 cm |
+| **0.2 s** | **0.029 m/s²** | **0.19 m/s²** | **0.72°** | **9.4 cm** | **6.0 cm** |
+| 0.3 s | 0.026 m/s² | 0.18 m/s² | 0.66° | 10.6 cm | 8.0 cm |
+
+- **Curves:** the worst one runs 54 cm inside the centre instead of 43, 12 cm
+  from the line. S-curves pay about twice the average.
+- **Overshoot at curve entry** falls only a little: it differs from curve to
+  curve four times as much as its average, so no fixed timing removes it.
+- **Lane changes** settle 0.4 s later, above 80 km/h 0.75 s.
+- **Side pushes** that change over 8 to 60 s move the car 26 to 30 % further.
+- **Learned feed-forward:** with the lead it still sways more than the linear
+  one without.
+- **lagd's delay** fell from 0.45 to 0.33 s over the two motorway drives, which
+  adds about a fifth to the sway. With the learned feed-forward it is 0.39 to
+  0.47 s.
+- **Also tried:** other torque gains changed nothing, other path weights made
+  the same trade, and more friction compensation added torque noise. The lead
+  and a `torque_compare_delay` of 0.2 s together cut the sway by 35 %, but lagd
+  then learns a shorter delay: 28 % is left, for more fine wheel motion.
 
 ### Request between plans
 

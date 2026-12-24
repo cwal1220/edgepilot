@@ -56,8 +56,18 @@ inline float interp_lateral(float x, const float *values) {
     return values[kLateralControlN - 1];
 }
 
-// lateral MPC plan을 actuator delay + plan 나이만큼 앞에서 읽은 곡률. 상류에선 modeld의
-// action.desiredCurvature 자리다.
+// 계획을 읽는 시각에 더하는 앞섬(초). 모델 경로에는 lead_s(SteeringParams::path_read_lead_s)를 그대로 더하고, 차선
+// 경로에는 kLaneLeadStartKph부터 더하기 시작해 kLaneLeadFullKph부터 다 더한다: 저속 급커브에서는 일찍 꺾은 만큼 안쪽
+// 선에 붙는다(docs/lateral-control.md의 Read lead).
+constexpr float kLaneLeadStartKph = 50.0f;
+constexpr float kLaneLeadFullKph = 80.0f;
+inline float path_read_lead(bool model_path, float speed_mps, float lead_s) {
+    if (model_path) return lead_s;
+    return lead_s * interp(speed_mps * 3.6f, {kLaneLeadStartKph, kLaneLeadFullKph}, {0.0f, 1.0f});
+}
+
+// 계획을 steer_actuator_delay_s + plan 나이만큼 앞에서 읽은 곡률. 목표 곡률을 낼 때는 경로 지연에 path_read_lead를 더해
+// 넘긴다. 상류에선 modeld의 action.desiredCurvature 자리다.
 inline float lag_adjusted_curvature(const LateralTarget &target, float speed_mps, float plan_age_s,
                                     float steer_actuator_delay_s) {
     // plan은 카메라 캡처 시점 기준이므로 소비 시점까지의 실측 나이를 actuator
