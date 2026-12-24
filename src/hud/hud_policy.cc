@@ -91,8 +91,7 @@ HudSoundDecision HudAlertPolicy::update(const ControlState &control, bool contro
 
     // 조향 한계: 처음 켜졌거나, 마지막으로 켜져 있던 때부터 2초 넘게 꺼져 있다가 켜지면(새 커브) 울릴 차례로 둔다.
     if (hud->steer_saturated) {
-        if (!saturated_seen_ || now_ns - last_saturated_ns_ >= kSteerSaturatedRearmNs) saturated_alert_due_ = true;
-        saturated_seen_ = true;
+        if (now_ns - last_saturated_ns_ >= kSteerSaturatedRearmNs) saturated_alert_due_ = true;
         last_saturated_ns_ = now_ns;
     }
     // 해제 예고·조향 한계: 다른 알림이 울린 프레임에는 미뤄 다음 프레임에 울린다. 미룬 조향 한계는 아직 한계에 걸려
@@ -123,8 +122,7 @@ HudSoundDecision HudAlertPolicy::update(const ControlState &control, bool contro
     previous_lane_changing_ = changing;
     if (decision.sound != HudSound::None) {
         last_alert_ns_ = now_ns;
-        alerted_ = true;
-    } else if (started && (!alerted_ || now_ns - last_alert_ns_ >= kLaneChangeQuietNs)) {
+    } else if (started && now_ns - last_alert_ns_ >= kLaneChangeQuietNs) {
         decision.sound = HudSound::LaneChange;
     }
     return decision;

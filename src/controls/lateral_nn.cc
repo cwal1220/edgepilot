@@ -208,7 +208,6 @@ bool LateralNnModel::load_text(const std::string &text, std::string *error) {
 }
 
 float LateralNnModel::evaluate(const float *inputs) const {
-    if (!loaded()) return NAN;
     const int n = static_cast<int>(mean_.size());
     float x[kLateralNnMaxWidth], a[kLateralNnMaxWidth], b[kLateralNnMaxWidth];
     for (int i = 0; i < n; ++i) {
@@ -249,7 +248,7 @@ void LateralNnInputs::push(float la_now, float angle_now) {
 
 float LateralNnInputs::history(const float *buffer, float delta_s) const {
     // delta_s < 0: |delta_s|초 전 틱의 값(load가 이력 안만 읽는 모델만 받는다). 막 시작해 모자라면 가장 오래된 값.
-    if (count_ == 0) return NAN;
+    // 호출자는 evaluate 전에 그 틱의 값을 push한다(count_ >= 1).
     const int back = std::min(static_cast<int>(std::lround(-delta_s / kDtCtrlF)), count_ - 1);
     return buffer[(head_ - back + kHistory) % kHistory];
 }

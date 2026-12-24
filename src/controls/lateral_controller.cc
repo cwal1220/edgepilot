@@ -425,8 +425,8 @@ void LateralController::steer(const VehicleCanState &vehicle_state, const Torque
     in.steering_pressed = steering_pressed;
     in.steer_limited_by_safety = steer_limited_by_safety_ || above_fault_angle;
     const int raw_torque = torque_controller_.update(in, control_params, nn);
-    const int torque_max = std::clamp(control_params.steer_torque_max, 0, kHyundaiSteerMax);
-    result->desired_torque = cut ? 0 : std::clamp(raw_torque, -torque_max, torque_max);
+    // 토크 제어기 출력이 이미 steer_torque_max(torque_output_limit)에서 묶인다
+    result->desired_torque = cut ? 0 : raw_torque;
     copy_torque_state(result);
     result->apply_torque =
         cut ? 0 : apply_hyundai_steer_torque_limits(result->desired_torque, last_torque_, vehicle_state.driver_torque);

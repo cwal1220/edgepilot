@@ -60,14 +60,13 @@ private:
     HudAlertEvents events_;
     uint64_t reject_label_until_ns_ = 0;
     bool previous_soft_disabling_ = false;
-    bool saturated_seen_ = false;       // 조향 한계가 켜진 적이 있다
+    // 두 시각은 0에서 시작한다: overlayd의 시각은 부팅 시계라 시작할 때 이미 몇 초가 지나 첫 알림을 막지 않는다
     uint64_t last_saturated_ns_ = 0;    // 조향 한계가 마지막으로 켜져 있던 프레임
     bool saturated_alert_due_ = false;  // 새 커브의 조향 한계 경고가 아직 울리지 않았다
     bool availability_initialized_ = false;
     bool previous_unavailable_ = false;
     bool previous_lane_changing_ = false;
-    bool alerted_ = false;        // 차선 변경 시작음이 아닌 알림이 울린 적이 있다
-    uint64_t last_alert_ns_ = 0;  // 그 마지막 시각
+    uint64_t last_alert_ns_ = 0;  // 차선 변경 시작음이 아닌 알림이 마지막으로 울린 시각
 };
 
 // 깜빡이 애니메이션 단계: 깜빡이 상태가 바뀐 시각부터 50 ms마다 한 단계, kTurnSignalSteps마다 처음으로.

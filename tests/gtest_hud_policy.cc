@@ -98,9 +98,11 @@ struct PolicyFrame {
         panda.timestamp_ns = 1;
         hud.panda_connected = hud.panda_healthy = true;
     }
+    // 시각은 부팅 뒤 10초에서 잰다: overlayd의 시각(부팅 시계)은 시작할 때 이미 몇 초가 지나 있다
     HudSoundDecision step(uint64_t now_ns) {
-        return policy.update(control, control_fresh, panda, panda_fresh, now_ns, &hud);
+        return policy.update(control, control_fresh, panda, panda_fresh, kBootNs + now_ns, &hud);
     }
+    static constexpr uint64_t kBootNs = 10'000'000'000ULL;
 };
 
 TEST(HudAlertPolicy, RejectShowsItsReasonForThreeSeconds) {

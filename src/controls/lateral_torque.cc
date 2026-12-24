@@ -64,8 +64,8 @@ float apply_deadzone(float error, float deadzone) {
 }  // namespace
 
 float torque_output_limit(const SteeringParams &params) {
-    return static_cast<float>(std::clamp(params.steer_torque_max, 0, kHyundaiSteerMax)) /
-           static_cast<float>(kHyundaiSteerMax);
+    // steer_torque_max는 로더가 100~384로 자른다
+    return static_cast<float>(params.steer_torque_max) / static_cast<float>(kHyundaiSteerMax);
 }
 
 // openpilot LatControlTorque와 같은 형태로 조향 토크를 계산한다.

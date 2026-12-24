@@ -15,8 +15,6 @@ constexpr float kDriverReleaseAngleDeg = 15.0f;
 // (2026-10-07~11-29 기록 331번, docs/lateral-control.md의 Large steering angles).
 constexpr int kHeldTurnResumeFrames = 100;
 constexpr float kHeldTurnResumeMaxAngleDeg = 120.0f;
-// 요청을 끈 프레임 수의 상한(넘치지 않게만 둔다)
-constexpr int kRequestOffFramesMax = 1 << 20;
 
 }  // namespace
 

@@ -476,7 +476,7 @@ class BevView {
   // 방향지시등과 비상등, 제동등.
   drawEgo(scene) {
     const [l, w] = EGO, state = scene && scene.state, hex = state && stateColor(state);
-    const strain = state && state.steering ? clamp((Math.abs(state.output) / (state.limit || 1) - 0.7) / 0.3, 0, 1) : 0;
+    const strain = state && state.steering ? clamp((Math.abs(state.output) / state.limit - 0.7) / 0.3, 0, 1) : 0;
     this.halo.begin(1);
     this.halo.add(-l / 2, 0, 0.008, 0, l + 2.4, w + 2.4, 1, ink(hex || THEME.halo).clone().lerp(ink(HUD.amber), strain),
                   [l + 0.4, w + 0.4, 1.2], hex ? [0.06, 0.7, 0, 0.3] : [0.04, 0.5, 0, 0.18]);

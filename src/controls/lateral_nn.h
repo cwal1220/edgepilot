@@ -108,11 +108,9 @@ float LateralNnInputs::evaluate(const LateralNnModel &model, float speed_mps, fl
     const auto la = [&](float delta) { return delta >= 0.0f ? la_at(delta) : history(la_, delta); };
     const auto angle = [&](float delta) { return delta >= 0.0f ? angle_at(delta) : history(angle_, delta); };
     const float t = static_cast<float>(s.lag_s);
+    // 넣는 순서는 s.names()와 같고, load가 그 수를 input_count()(kLateralNnMaxWidth 이하)로 맞췄다
     int n = 0;
-    const auto put = [&](float value) {
-        if (n < kLateralNnMaxWidth) inputs_[static_cast<size_t>(n)] = value;
-        ++n;
-    };
+    const auto put = [&](float value) { inputs_[static_cast<size_t>(n++)] = value; };
     put(speed_mps);
     put(la(t));
     put((la(t + 0.05f) - la(t - 0.05f)) / 0.1f);
@@ -121,7 +119,6 @@ float LateralNnInputs::evaluate(const LateralNnModel &model, float speed_mps, fl
     for (size_t i = 0; i < s.roll_offsets.size(); ++i) put(bank_over_g);
     for (LateralNnSpec::Extra e : s.extra) put(e == LateralNnSpec::Extra::Angle ? angle(t) : long_accel_mps2);
     for (double o : s.angle_offsets) put(angle(t + static_cast<float>(o)));
-    input_count_ = std::min(n, kLateralNnMaxWidth);
-    if (n != static_cast<int>(model.input_count())) return NAN;
+    input_count_ = n;
     return model.evaluate(inputs_.data());
 }

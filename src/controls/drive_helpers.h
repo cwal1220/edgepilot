@@ -41,11 +41,11 @@ inline float limit_curvature(float speed_mps, float curvature, float roll_rad) {
     return clamp_float(curvature, -kMaxCurvature, kMaxCurvature);
 }
 
-// LateralTarget 격자(model_t_idx(0..kLateralControlN-1)) 위의 값을 시각 x(s)에서 선형 보간한다. 0 이하는 첫 값,
-// 끝 너머는 마지막 값이다.
-inline float interp_lateral(float x, const float *values) {
+// 모델 시간 격자(model_t_idx(0..n-1)) 위의 값을 시각 x(s)에서 선형 보간한다. 0 이하는 첫 값, 끝 너머는 마지막
+// 값이다. 기본 n은 LateralTarget 격자(kLateralControlN)이고, 모델 plan 전체(10 s)는 kTrajectorySize다.
+inline float interp_lateral(float x, const float *values, int n = kLateralControlN) {
     if (x <= 0.0f) return values[0];
-    for (int i = 1; i < kLateralControlN; ++i) {
+    for (int i = 1; i < n; ++i) {
         const float high_x = model_t_idx(i);
         if (x <= high_x) {
             const float low_x = model_t_idx(i - 1);
@@ -53,7 +53,18 @@ inline float interp_lateral(float x, const float *values) {
             return values[i - 1] + p * (values[i] - values[i - 1]);
         }
     }
-    return values[kLateralControlN - 1];
+    return values[n - 1];
+}
+
+// 시각 read(s)의 방향각으로 낸 곡률(상류 get_lag_adjusted_curvature의 식). read가 kMinStableDelayS보다 짧으면 그
+// 시각의 방향각을 비례로 줄여 읽는다. psis는 interp_lateral 격자(n개)다.
+inline float psi_curvature(float current_curvature, const float *psis, int n, float speed_mps, float read_s) {
+    const float psi = read_s < kMinStableDelayS ? read_s / kMinStableDelayS * interp_lateral(kMinStableDelayS, psis, n)
+                                                : interp_lateral(read_s, psis, n);
+    // openpilot drive_helpers.MIN_SPEED. 하한이 낮으면 psi/(v*delay)가 정지
+    // 부근에서 발산해 작은 plan 오차가 곡률 상한까지 증폭된다.
+    const float speed = std::max(speed_mps, kMinCurvatureSpeedMps);
+    return current_curvature + 2.0f * (psi / (speed * read_s) - current_curvature);
 }
 
 // 계획을 읽는 시각에 더하는 앞섬(초). 모델 경로에는 lead_s(SteeringParams::path_read_lead_s)를 그대로 더하고, 차선
@@ -74,33 +85,10 @@ inline float lag_adjusted_curvature(const LateralTarget &target, float speed_mps
     // delay에 더해 보간한다. 부수 효과로 desired curvature가 20Hz 계단 대신
     // 매 tick plan 위를 따라 전진한다.
     const float delay = std::max(0.01f, steer_actuator_delay_s) + clamp_float(plan_age_s, 0.0f, kMaxPlanAgeCompS);
-    const float current_curvature = target.curvatures[0];
-    const float psi = delay < kMinStableDelayS
-                          ? delay / kMinStableDelayS * interp_lateral(kMinStableDelayS, target.psis)
-                          : interp_lateral(delay, target.psis);
-    // openpilot drive_helpers.MIN_SPEED. 하한이 낮으면 psi/(v*delay)가 정지
-    // 부근에서 발산해 작은 plan 오차가 곡률 상한까지 증폭된다.
-    const float speed = std::max(speed_mps, kMinCurvatureSpeedMps);
-    const float curvature_from_psi = psi / (speed * delay);
-    return current_curvature + 2.0f * (curvature_from_psi - current_curvature);
+    return psi_curvature(target.curvatures[0], target.psis, kLateralControlN, speed_mps, delay);
 }
 
 static_assert(kLateralModelPsiN == kTrajectorySize, "model_psis spans the whole model plan grid");
-
-// 모델 plan 격자 전체(model_t_idx(0..kTrajectorySize-1)) 위의 값을 시각 x(s)에서 선형 보간한다. 0 이하는 첫 값,
-// 끝(10 s) 너머는 마지막 값이다.
-inline float interp_model_grid(float x, const float *values) {
-    if (x <= 0.0f) return values[0];
-    for (int i = 1; i < kTrajectorySize; ++i) {
-        const float high_x = model_t_idx(i);
-        if (x <= high_x) {
-            const float low_x = model_t_idx(i - 1);
-            const float p = (x - low_x) / (high_x - low_x);
-            return values[i - 1] + p * (values[i] - values[i - 1]);
-        }
-    }
-    return values[kTrajectorySize - 1];
-}
 
 // Laneless 모드 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m): lag_adjusted_curvature와 같은 식을
 // 읽는 시각만 min_lookahead_m / v보다 짧지 않게 해서 계산한다. 그 시간이 지연 + plan 나이보다 짧거나, 계획에 모델
@@ -113,11 +101,7 @@ inline float min_lookahead_curvature(const LateralTarget &target, float speed_mp
     const float read = min_lookahead_m / speed;
     if (!target.has_model_psis || !(read > delay))
         return lag_adjusted_curvature(target, speed_mps, plan_age_s, steer_actuator_delay_s);
-    const float current_curvature = target.curvatures[0];
-    const float psi = read < kMinStableDelayS
-                          ? read / kMinStableDelayS * interp_model_grid(kMinStableDelayS, target.model_psis)
-                          : interp_model_grid(read, target.model_psis);
-    return current_curvature + 2.0f * (psi / (speed * read) - current_curvature);
+    return psi_curvature(target.curvatures[0], target.model_psis, kTrajectorySize, speed_mps, read);
 }
 
 // openpilot drive_helpers.clip_curvature: 직전 출력 기준 횡저크, 횡가속(롤만큼 이동), 최대 곡률.

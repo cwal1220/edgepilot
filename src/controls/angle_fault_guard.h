@@ -34,8 +34,10 @@ private:
     // 85도 위에서 요청을 끈 상태. avoid_lkas_fault_off_frames 동안 끈 뒤나 85도 아래로 오면 풀린다(운전자가
     // 넘겨받았으면 15도 아래에서 손을 떼거나, 120도 아래에서 계획이 지금 핸들과 같은 커브를 1초 가리켜야).
     bool large_angle_hold_ = false;
+    // 요청을 끈 프레임 수의 상한(넘치지 않게만 둔다)
+    static constexpr int kRequestOffFramesMax = 1 << 20;
     // 요청 비트를 보내지 않은 연속 프레임. 처음에는 MDPS 타이머가 비어 있으므로 다 끈 것으로 둔다.
-    int request_off_frames_ = 1 << 20;  // kRequestOffFramesMax
+    int request_off_frames_ = kRequestOffFramesMax;
     bool driver_took_wheel_ = false;
     // 운전자가 넘겨받은 정지에서 120도 아래이고 계획이 핸들과 맞은 연속 프레임
     int held_turn_frames_ = 0;
