@@ -12,6 +12,8 @@
 //   --open-loop                자세 보정을 고정해 플랜트 재현도만 본다
 //   --wn/--zeta/--delay N      플랜트 고유진동수·감쇠·지연 틱
 //   --gain G, --gain-pts a,b,c,d  플랜트 이득(속도 노드 전부 G, 또는 노드별)
+//   --torque-diff              플랜트에 녹화 토크와의 차이만 넣고 그 응답을 녹화 횡가속에 더한다. 토크가 녹화와 같으면
+//                              시뮬 차는 녹화 차 그대로라 녹화의 외란(노면, 바람)이 남는다. 제어 변경을 견줄 때 쓴다.
 //   --path-lag S               조향각 → 진행 지연(초, 기본 0.11, 0이면 조향각 곡률로 진행한다)
 //   --sad S, --kp, --ki, --laf  컨트롤러 steer_actuator_delay·토크 이득. lagd 지연을 쓰는 설정(use_live_delay)이면
 //                              녹화의 lagd 추정이 유효한 동안 그것이 경로 지연이다. --laf는 컨트롤러만 바꾸고
@@ -62,6 +64,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <string>
@@ -80,7 +83,7 @@ constexpr float kMaxDeviationPsi = 0.15f;
 // 0.10~0.11 s(IMU, ESP12는 0~8 ms 더 늦다)이고, 순수 지연·1차 지연·둘을 합친 모양의 재현도가 같다(R² 0.94~0.98).
 constexpr float kDefaultPathLagS = 0.11f;
 // 카메라 레버(m) = a − b·v²(0 밑이면 0): 차선 MPC와 같은 잰 값(car_specs kCameraLeverM)이다. 0이면 카메라 점이 차체
-// 축으로 나아가 2026-10-22 전의 재생과 같다.
+// 축으로 나아간다(2026-10-22 전의 재생처럼).
 constexpr float kDefaultCameraLeverM = static_cast<float>(kCameraLeverM);
 constexpr float kDefaultCameraLeverPerV2 = static_cast<float>(kCameraLeverPerV2);
 // 녹화 ESP12가 이보다 낡으면 시뮬 차의 ESP12 값을 무효로 둔다(50 Hz 메시지)
@@ -92,7 +95,7 @@ constexpr int kGainNodes = 4;
 
 // 비워 둔 값은 코드 기본값을 쓴다.
 struct Options {
-    bool open_loop = false;
+    bool open_loop = false, torque_diff = false;
     std::optional<float> sad, kp, ki, laf, gain, lane_filter;
     std::optional<std::array<float, kGainNodes>> gain_pts;
     std::optional<std::array<float, 3>> torque;  // factor, offset, friction
@@ -114,7 +117,7 @@ struct Options {
 [[noreturn]] void usage(const char *argv0) {
     std::fprintf(stderr,
                  "usage: %s [--open-loop] [--wn W] [--zeta Z] [--delay N] [--gain G | --gain-pts a,b,c,d]\n"
-                 "       [--path-lag S] [--sad S] [--kp KP] [--ki KI] [--laf LAF] [--driver-high T]\n"
+                 "       [--torque-diff] [--path-lag S] [--sad S] [--kp KP] [--ki KI] [--laf LAF] [--driver-high T]\n"
                  "       [--driver-low T] [--driver-release N] [--steering steering.json] [--camera-shift D]\n"
                  "       [--torque factor,offset,friction] [--lane-filter W] [--lateral-nn m.json]\n"
                  "       [--camera-lever a,b] [--split-anchor 0|1] [--split-blinker 0|1]\n"
@@ -136,6 +139,8 @@ Options parse_options(int argc, char **argv) {
     while (args.next()) {
         if (args.is("--open-loop")) {
             o.open_loop = true;
+        } else if (args.is("--torque-diff")) {
+            o.torque_diff = true;
         } else if (args.is("--wn")) {
             args.read(&o.wn, 0.1, 1000.0);
         } else if (args.is("--zeta")) {
@@ -322,6 +327,12 @@ struct Exogenous {
     uint32_t active_rec = 0;
 };
 
+// 시뮬 차가 녹화 차와 벌어진 만큼
+struct PoseDifference {
+    float dy = 0.0f;
+    float dpsi = 0.0f;
+};
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -425,6 +436,8 @@ int main(int argc, char **argv) {
     double route_t0 = -1.0;
     float dy = 0.0f;
     float dpsi = 0.0f;
+    // 최근 0.64초의 자세 차이(앞이 최신). 모델 출력은 촬영보다 40~65 ms 늦게 오고, 모델이 본 것은 촬영 시각의 자세다.
+    std::deque<PoseDifference> pose_history(64);
     LiveLateralParams live_now;
     float angle_sim = 0.0f;
     float k_sim = 0.0f;
@@ -453,7 +466,7 @@ int main(int argc, char **argv) {
     const auto tick = [&]() {
         const float v_mps = ex.v_kph / 3.6f;
         const float v_clamped = std::max(v_mps, 1.0f);
-        // 계획 나이는 controlsd처럼 근거 프레임의 촬영 시각부터 잰다(모델 출력 시각보다 modeld 지연 약 64 ms 이르다)
+        // 계획 나이는 controlsd처럼 근거 프레임의 촬영 시각부터 잰다(모델 출력 시각보다 modeld 지연 40~65 ms만큼 이르다)
         const double age_s =
             have_model ? std::max(0.0, sim_t - static_cast<double>(ms_sim.capture_timestamp_ns) * 1e-9) : 0.0;
 
@@ -497,11 +510,15 @@ int main(int argc, char **argv) {
 
         // 토크 -> 요청 횡가속도. 부호는 kTorqueOutputSign의 역이다(±1이라 같은 값을 곱한다).
         // --mdps-cap: MDPS는 이 토크 위의 명령에 힘을 더 내지 않는다
-        const int plant_torque =
-            opt.mdps_cap > 0 ? std::clamp(r.apply_torque, -opt.mdps_cap, opt.mdps_cap) : r.apply_torque;
-        const float a_cmd = static_cast<float>(kTorqueOutputSign * plant_torque) /
-                            ((1.0f / plant_lat_accel_factor) * static_cast<float>(kHyundaiSteerMax));
-        const float a_act = plant.step(a_cmd, v_mps);
+        const auto torque_accel = [&](int torque) {
+            const int plant_torque = opt.mdps_cap > 0 ? std::clamp(torque, -opt.mdps_cap, opt.mdps_cap) : torque;
+            return static_cast<float>(kTorqueOutputSign * plant_torque) /
+                   ((1.0f / plant_lat_accel_factor) * static_cast<float>(kHyundaiSteerMax));
+        };
+        const float a_cmd = torque_accel(r.apply_torque);
+        const float a_rec = ex.k_rec * v_clamped * v_clamped;
+        const float a_act =
+            opt.torque_diff ? a_rec + plant.step(a_cmd - torque_accel(ex.apply_rec), v_mps) : plant.step(a_cmd, v_mps);
         k_sim = a_act / (v_clamped * v_clamped);
 
         // 곡률 -> 조향각. 컨트롤러와 같은 차량 모델(학습값을 쓰면 그 SR·강성·영점·롤)을 역으로
@@ -532,7 +549,7 @@ int main(int argc, char **argv) {
         // 비교하게 된다(10-16 route의 채점 틱 35 %).
         const bool resync = !r.active || driver_engaged || ex.active_rec == 0;
         if (resync) {
-            plant.resync(ex.k_rec * v_clamped * v_clamped);
+            plant.resync(opt.torque_diff ? 0.0f : a_rec);
             k_sim = ex.k_rec;
             angle_sim = ex.angle_rec;
         }
@@ -543,6 +560,7 @@ int main(int argc, char **argv) {
         if (resync) {
             dy = 0.0f;
             dpsi = 0.0f;
+            pose_history.assign(pose_history.size(), {});
         } else {
             if (resynced_prev) {
                 ++segment;
@@ -550,7 +568,6 @@ int main(int argc, char **argv) {
             }
             if (++segment_frames > kSegmentWarmupFrames) {
                 const double a_sim = static_cast<double>(k_sim) * v_clamped * v_clamped;
-                const double a_rec = static_cast<double>(ex.k_rec) * v_clamped * v_clamped;
                 score.add(a_sim, a_rec);
                 for (int b = 0; b < kBands; ++b) {
                     if (ex.v_kph >= band_edges[b] && ex.v_kph < band_edges[b + 1]) {
@@ -574,6 +591,8 @@ int main(int argc, char **argv) {
             }
         }
         resynced_prev = resync;
+        pose_history.push_front({dy, dpsi});
+        pose_history.pop_back();
 
         if (out) {
             const bool lane_ok = have_model && ms_sim.lane_probabilities[1] >= kLaneSureProbability &&
@@ -660,8 +679,11 @@ int main(int argc, char **argv) {
             controller.set_calibration_status(
                 static_cast<CalibrationStatus>(ms.calibration.status));  // controlsd(ControlsTick)처럼
             ms_sim = ms;
+            const double seen_age_s = sim_t - static_cast<double>(ms.capture_timestamp_ns) * 1e-9;
+            const auto seen_ticks = static_cast<size_t>(std::lround(seen_age_s / kDtCtrl));
+            const PoseDifference &seen = pose_history[std::min(seen_ticks, pose_history.size() - 1)];
             // 카메라 오프셋 변경: 모델은 실제 점을 y - 오프셋으로 본다(set_camera_mount)
-            transform_model(ms_sim, dy + opt.camera_shift, dpsi);
+            transform_model(ms_sim, seen.dy + opt.camera_shift, seen.dpsi);
             have_model = true;
             // controlsd처럼 녹화한 CAN의 차량 상태(깜빡이·운전자 토크·사각지대)를 준다. 조향각은 시뮬 차의 것이다.
             // 예전에는 빈 상태를 줘서 차선 변경·회전 desire가 한 번도 돌지 않았다.

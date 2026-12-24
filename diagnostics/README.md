@@ -75,6 +75,10 @@ stretch starts from the real pose.
   `--gain-pts a,b,c,d`. `--path-lag S` is the steering-angle-to-path lag in
   seconds (0.11 by default; 0 makes the car travel along the steering angle's
   curvature, as before 2026-10-17).
+- `--torque-diff`: keeps the recorded disturbances (road, wind) in the replay.
+  Use it to compare controllers, with `--mdps-cap 290` for recordings from
+  before 2026-12-09. See
+  [Closed-loop replay](../docs/closed-loop-replay.md#plant).
 - Controller: `--sad` (steer_actuator_delay), `--kp`, `--ki`, `--laf`. With
   `use_live_delay` on, the recording's lagd estimate is the path delay
   while it is valid, as on the board.
@@ -90,7 +94,7 @@ stretch starts from the real pose.
   differed from the recording by D m.
 - `--camera-lever a,b`: the camera lever `a − b·v²` m that tyre slip adds to
   the camera's sideways travel (2.33, 0.0029 by default, measured 2026-10-22;
-  `0,0` reproduces the replay before then). See
+  `0,0` is no lever, as before then). See
   [Closed-loop replay](../docs/closed-loop-replay.md).
 - `--torque F,O,R`: substitutes torqued values (factor, offset, friction) to see
   the behaviour once they are valid.

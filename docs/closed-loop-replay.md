@@ -60,9 +60,9 @@ tyres slip, so the camera does not travel along the body axis. It was
 measured on 2026-10-22 from the lane direction at the camera against the
 curvature in steady curves on five drives (51 km/h 1.74 m, 64 km/h 1.16 m,
 78 km/h 0.78 m, 88 km/h 0.59 m). Before 2026-10-22 the replay used 0
-(`--camera-lever 0,0` reproduces it exactly); the numbers in this document
-from before then were made that way. The constants live in `car_specs.h`
-(`kCameraLeverM`, `kCameraLeverPerV2`).
+(`--camera-lever 0,0`); the numbers in this document from before then were
+made that way. The constants live in `car_specs.h` (`kCameraLeverM`,
+`kCameraLeverPerV2`).
 
 Since 2026-11-24 the lane MPC uses the same lever as its rotation radius
 (`lateral_planner`). The earlier value, `(L − a) − a/(L·cR)·v²`, was 0.75 m
@@ -102,7 +102,11 @@ uses the delay.
 
 Every model frame (the plan, the lane lines and the road edges) is rotated and
 translated by that pose difference into the simulated car's frame before the
-planner sees it. Real camera output, real model output, closed loop.
+planner sees it. Real camera output, real model output, closed loop. The
+difference is the one at the frame's capture time, about 40 ms (by day) to
+65 ms (at night) before the model output arrives. Before 2026-12-24 the replay
+used the difference at arrival, which made slow swings look better damped than
+they are.
 
 ### Inputs from the recording
 
@@ -115,9 +119,8 @@ The controller gets what controlsd gets, apart from the steering angle:
   (`lat_accel + yaw_rate * v`) therefore comes out as recorded, and with it
   the learned torque model's roll inputs and `live_bank_compensation`.
 - **lagd delay:** from the recorded `LocalizationState`, used while it is
-  estimated and under 2 s old (`ControlsTick::on_localization`).
-- **Plan age:** from the frame's capture time, as controlsd measures it. The
-  model output is about 64 ms later than the capture.
+  estimated (`ControlsTick::on_localization`).
+- **Plan age:** from the frame's capture time, as controlsd measures it.
 
 This holds while the deviation stays inside what the camera saw. A 2 m clamp
 on `|dy|` (and 0.15 rad on `|dpsi|`) guards against reading the model's lines
@@ -165,6 +168,13 @@ The default plant is `wn = 16 rad/s`, `zeta = 3`, `delay = 0`, with this gain
 | Speed | 3 m/s | 8 m/s | 15 m/s | 25 m/s |
 | --- | --- | --- | --- | --- |
 | Gain | 1.05 | 0.385 | 1.04 | 1.74 |
+
+With `--torque-diff` the plant gets only the difference from the recorded
+torque, and its answer is added to the recorded lateral acceleration. Given
+the recorded torque, the simulated car is the recorded car, so what the road
+and the wind did to it stays in. Use it to compare controllers. The score then
+is the distance from the recorded drive, not how good the plant is: compare it
+with the score of the recording's own settings.
 
 The plant is accepted on **closed-loop reproduction**, not on an open-loop fit.
 Run with `--open-loop`, the perception is exactly what the car saw and the
@@ -249,7 +259,7 @@ comparison.
 **Structural.**
 
 - Driver torque up to 150 counts is left in free segments as an unmodelled
-  disturbance.
+  disturbance (`--torque-diff` keeps what it did in the recording).
 - The pose correction moves the plan's positions but not its yaw, which is
   all the Laneless law reads, so Laneless mode cannot be checked
   ([Lane-line filter](lane-line-filter.md#how)).

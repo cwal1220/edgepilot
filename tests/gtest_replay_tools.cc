@@ -14,9 +14,11 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -48,11 +50,14 @@ std::string write_route(const std::string &root) {
             control.timestamp_ns = t;
             control.active = control.engaged = control.vehicle_fresh = 1;
             control.ego_speed_kph = control.cluster_speed_kph = 60.0f;
+            control.apply_torque = 40;  // 왼쪽
+            control.actual_curvature = 0.001f;
             writer.write_state(RecordType::ControlState, t, &control, sizeof(control));
             if (tick % 5 == 0) {
                 ModelState model;
                 model.frame_id = static_cast<uint64_t>(tick / 5);
-                model.capture_timestamp_ns = model.model_timestamp_ns = t;
+                model.model_timestamp_ns = t;
+                model.capture_timestamp_ns = t - 60'000'000ULL;
                 model.valid = 1;
                 model.calibration.status = 1;
                 for (int i = 0; i < kTrajectorySize; ++i) {
@@ -88,6 +93,24 @@ std::string write_route(const std::string &root) {
     }
     for (const auto &entry : std::filesystem::directory_iterator(root + "/recordings")) return entry.path().string();
     return {};
+}
+
+// CSV를 열 이름 → 값으로 읽는다(글자 열은 0).
+std::map<std::string, std::vector<double>> read_csv(const std::string &path) {
+    std::ifstream in(path);
+    std::string line, cell;
+    std::getline(in, line);
+    std::vector<std::string> names;
+    for (std::stringstream header(line); std::getline(header, cell, ',');) names.push_back(cell);
+    std::map<std::string, std::vector<double>> columns;
+    while (std::getline(in, line)) {
+        std::stringstream row(line);
+        for (const std::string &name : names) {
+            std::getline(row, cell, ',');
+            columns[name].push_back(std::strtod(cell.c_str(), nullptr));
+        }
+    }
+    return columns;
 }
 
 // 도구를 돌려 종료 코드와 표준 출력을 돌려준다.
@@ -129,7 +152,19 @@ TEST(ReplayTools, RunOnASyntheticRoute) {
     EXPECT_GT(line_count(root + "/planner.csv"), 50u) << "모델 프레임마다 한 줄";
     EXPECT_EQ(run_tool("replay_planner " + root + "/planner.csv " + missing), 1);
 
-    EXPECT_EQ(run_tool("replay_closed_loop " + root + "/closed.csv " + events, &out), 0) << out;
+    const std::string closed = root + "/closed.csv";
+    EXPECT_EQ(run_tool("replay_closed_loop " + closed + " " + events, &out), 0) << out;
+    // 새 프레임은 5행마다 온다. 왼쪽 선(-1.75 m)을 도착 때(앞 행)가 아니라 촬영 때(60 ms 전, 6행 더 앞)의 dy만큼 옮긴다.
+    auto csv = read_csv(closed);
+    const auto &dy = csv["dy"], &left = csv["ly0"];
+    for (size_t i = 10; i < left.size(); i += 5) EXPECT_NEAR(left[i], -1.75 - dy[i - 7], 1e-3) << "행 " << i;
+    // --torque-diff: 차선을 왼쪽으로 1 m 옮겨 제어기가 녹화(왼쪽 40)보다 세게 꺾게 한다. 둘을 함께 묶어(--mdps-cap 10)
+    // 플랜트에 같은 토크가 들어가면 시뮬 차는 녹화 차 그대로고, 묶지 않으면 왼쪽으로 벗어난다.
+    const std::string diff = "replay_closed_loop --torque-diff --camera-shift 1 " + closed + " " + events;
+    EXPECT_EQ(run_tool(diff + " --mdps-cap 10", &out), 0) << out;
+    EXPECT_NEAR(read_csv(closed)["dy"].back(), 0.0, 1e-3);
+    EXPECT_EQ(run_tool(diff, &out), 0) << out;
+    EXPECT_LT(read_csv(closed)["dy"].back(), -0.5);
     EXPECT_EQ(run_tool("replay_closed_loop - " + missing, &out), 1) << out;
 
     EXPECT_EQ(run_tool("replay_localization " + root + "/loc.csv " + events, &out), 0) << out;
