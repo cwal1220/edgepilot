@@ -27,7 +27,7 @@ REASONS = ("control_stale", "inactive", "fault", "paused", "changing", "signalli
 # (check_web_console.py가 obdd와 대조한다). 파일이 없거나 낡으면 none(obdd가 돌지 않는다)으로 보인다. 페이지가
 # lane_change.blinker.<link> 문구로 보인다.
 OBD_STATUS_PATH = "/dev/shm/edgepilot_obd.json"
-OBD_STATUS_MAX_AGE_S = 3.0
+OBD_STATUS_MAX_AGE_S = 4.5  # 답하지 않는 ELM327에 ATZ를 보내고 기다리는 3초 동안은 쓰지 못해 4.1초까지 묵는다
 OBD_LINKS = ("none", "ready", "absent", "no_answer", "lost")
 REFUSAL_SHOWN_S = 30.0  # 게이트웨이 거절을 이만큼 보인다
 MAX_COMMAND_AGE_S = 2.0  # 페이지가 본 상태에서 명령이 도착하기까지(상태는 0.5초마다 읽는다)

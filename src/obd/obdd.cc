@@ -125,14 +125,13 @@ int main() {
     uint64_t refused_ns = 0, next_open_ns = 0, status_ns = 0;
     std::string status;
     while (!g_stop) {
-        const uint64_t now_ns = monotonic_now_ns();
-        int wanted = 0;
-        if (control.attach(kControlStateTopic)) {
-            control.poll(0);
-            wanted = wanted_side(control.latest(), now_ns);
-        }
+        const bool attached = control.attach(kControlStateTopic);
+        if (attached) control.poll(0);
+        // 시계는 받은 뒤에 읽는다: 먼저 읽으면 그 사이 controlsd가 낸 상태가 미래 시각이라 한 틱 버려진다
+        // (overlayd와 같다)
+        uint64_t now_ns = monotonic_now_ns();
+        const int wanted = attached ? wanted_side(control.latest(), now_ns) : 0;
         if (!port.is_open() && now_ns >= next_open_ns) {
-            next_open_ns = now_ns + kReopenNs;
             const bool opened = port.open(port_path);
             if (opened && lamp.setup()) {
                 link = "ready";
@@ -141,6 +140,9 @@ int main() {
                 port.close();
                 link = opened ? "no_answer" : "absent";
             }
+            // 응답 없는 ELM327은 setup이 ATZ 대기(3초)로 막는다: 이 틱의 시각과 다음 시도를 그 뒤로 잡는다
+            now_ns = monotonic_now_ns();
+            next_open_ns = now_ns + kReopenNs;
         }
         if (port.is_open() && port.hung_up()) {
             port.close();
@@ -162,9 +164,11 @@ int main() {
         lamp_nrc = lamp.refused_nrc();
         const std::string next = status_json(link, wanted, lamp.lamp(), refused_nrc, refused_ns, 0);
         if (next != status || now_ns - status_ns >= kStatusIntervalNs) {
-            write_file_atomic(status_path, status_json(link, wanted, lamp.lamp(), refused_nrc, refused_ns, now_ns));
+            // 게이트웨이와 주고받느라 틱이 늦어졌을 수 있어 쓰는 순간의 시각을 찍는다(웹 콘솔이 나이를 본다)
+            const uint64_t written_ns = monotonic_now_ns();
+            write_file_atomic(status_path, status_json(link, wanted, lamp.lamp(), refused_nrc, refused_ns, written_ns));
             status = next;
-            status_ns = now_ns;
+            status_ns = written_ns;
         }
         std::this_thread::sleep_for(kLoopPeriod);
     }

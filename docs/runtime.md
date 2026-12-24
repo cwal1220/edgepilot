@@ -285,9 +285,9 @@ The processes are described in the order data passes through them.
 - reads the ELM327 on `/dev/rfcomm0` (`EDGEPILOT_ELM327_PORT`), which
   `edgepilot-elm327.service` keeps connected
   ([The ELM327 link](board-setup.md#the-elm327-link)); when it is missing or
-  does not answer it tries again every 2 s, and a link that drops (seen even
-  while idle) or stops answering is closed and reopened (the gateway turns a
-  lamp off by itself once the tester present stops)
+  does not answer it tries again 2 s after each attempt, and a link that drops
+  (seen even while idle) or stops answering is closed and reopened (the gateway
+  turns a lamp off by itself once the tester present stops)
 - opens the extended session and lights the lamp when asked, keeps the session
   with a tester present every 1.5 s, and gives the lamp back and returns to the
   default session when the request ends, the control state is older than

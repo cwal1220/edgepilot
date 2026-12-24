@@ -153,7 +153,8 @@ void DesireHelper::update(const VehicleCanState &vehicle, float v_ego, bool lat_
         ++signal_frames_;
         if (!can_start(signal_side_) || against) {
             signal_side_ = 0;
-        } else if (signal_lamp_frames_ > kSignalLeadFrames || signal_frames_ >= kSignalTimeoutFrames) {
+        } else if (signal_lamp_frames_ > kSignalLeadFrames ||
+                   (signal_lamp_frames_ == 0 && signal_frames_ >= kSignalTimeoutFrames)) {
             start_web_change(signal_side_);
             signal_side_ = 0;
         }

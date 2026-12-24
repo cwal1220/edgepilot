@@ -142,6 +142,19 @@ TEST(DesireHelper, WebRequestStartsWithoutTheLampAfterTwoSeconds) {
     ASSERT_EQ(helper.desire(), Desire::LaneChangeLeft);
 }
 
+// 등이 늦게(1.5초에) 켜져도 켜진 뒤 1초를 깜빡인 다음 시작한다. 2초는 등이 끝내 켜지지 않을 때만 쓰는 한계다.
+TEST(DesireHelper, WebRequestLateLampStillBlinksOneSecond) {
+    DesireHelper helper;
+    helper.update(with_blinker(0), kHighwaySpeedMps, true, false, open_road(0.9), 1);
+    run(&helper, 29, with_blinker(0), open_road(0.9));
+    run(&helper, 20, with_blinker(1), open_road(0.9));
+    ASSERT_NE(helper.lane_change_state(), LaneChangeState::Starting) << "2초가 지났지만 켜진 지 1초가 안 됐다";
+    ASSERT_EQ(helper.blinker_request(), 1);
+    run(&helper, 1, with_blinker(1), open_road(0.9));
+    ASSERT_EQ(helper.lane_change_state(), LaneChangeState::Starting);
+    ASSERT_EQ(helper.desire(), Desire::LaneChangeRight);
+}
+
 // 웹 명령으로 시작한 변경에서는 그쪽 깜빡이가 모두 이 변경의 신호다: 게이트웨이로 켠 등은 꺼진 틈(0.55초)이 CGW1
 // 유지(0.5초)보다 길어 새로 켠 깜빡이로 읽히지만, 마친 뒤 밀기를 기다리지 않는다. 켜고 기다리는 동안 그쪽으로 밀면
 // 곧바로 시작하고 마칠 때까지 등을 켜 둔다.

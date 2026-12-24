@@ -433,9 +433,11 @@ the lever and a push leaves it to the driver. A lamp lit this way reads on
 `CGW1` like the driver's blinker, switched on again after every gap, so such
 a change takes any blinker on its side as its own (see
 [Lane change](../params/README.md#lane-change)).
-Whether the gateway takes the request while moving was not checked yet; a
-refusal (`7F 2F 22` would be the usual answer) shows on the web console's
-lane-change card, and a web command then starts without the lamp after 2 s.
+The gateway takes the request while moving: in all ten web lane changes of
+2026-12-06 and 12-08, at 60 to 109 km/h, the lamp was on `CGW1` 0.14 to 0.23 s
+after the request, with the lever untouched. A refusal (`7F 2F 22` would be the
+usual answer) shows on the web console's lane-change card, and a web command
+then starts without the lamp after 2 s.
 
 ### Interrupted inputs
 
