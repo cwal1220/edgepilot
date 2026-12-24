@@ -266,6 +266,7 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
                                                      read_delay(blend.previous), requested_curvature);
     else
         lookahead_history_ = LookaheadHistory();
+    requested_curvature = smooth_slow_model_path(steering && target.uses_model_path, speed_mps, requested_curvature);
     *plan_curvature = requested_curvature;
     return requested_curvature;
 }
@@ -302,6 +303,24 @@ float LateralController::laneless_min_lookahead(const LateralTarget &target, flo
                                 clamp_float((mean * speed * speed - keep_accel) / keep_accel, 0.0f, 1.0f));
     // 앞보기가 원래와 같으면 원래 값 그대로다(lookahead - plain이 0)
     return plain + (1.0f - keep) * (lookahead - plain);
+}
+
+// 모델 경로로 가는 저속 직진에서는 핸들이 1.5~2.5 Hz로 떨린다(15~29 km/h에서 차선 경로의 약 5배): 프레임마다 흔들리는
+// 작은 명령에 저속의 큰 비례 이득이 곱해진 것이다(2026-11-30 진단). 그 명령만 1차 저역통과로 거른다. 시정수 0.25초를
+// 20 km/h까지 다 쓰고 30 km/h에서 0으로 줄이며, 명령(지금 값과 직전 출력 중 큰 쪽)이 곡률 0.006 /m를 넘으면 줄이기
+// 시작해 0.015 /m에서 0이다. 시정수가 0인 회전과 30 km/h 위, 그리고 모델 경로로 조향하지 않는 틱에는 명령 그대로다.
+// carrot 4e9f9869의 직진 한정 평활에서 왔고, 어디에나 거는 기본 0.10초는 회전 오차를 늘려 뺐다
+// (docs/lateral-control.md의 Slow model-path command).
+float LateralController::smooth_slow_model_path(bool on, float speed_mps, float plain) {
+    constexpr float kTimeConstantS = 0.25f;
+    const float previous = slow_command_;
+    const float time_constant =
+        on ? kTimeConstantS * interp(speed_mps * 3.6f, {20.0f, 30.0f}, {1.0f, 0.0f}) *
+                 interp(std::max(std::fabs(plain), std::fabs(previous)), {0.006f, 0.015f}, {1.0f, 0.0f})
+           : 0.0f;
+    slow_command_ =
+        time_constant > 0.0f ? previous + kDtCtrlF / (time_constant + kDtCtrlF) * (plain - previous) : plain;
+    return slow_command_;
 }
 
 // 토크 제어기의 진단값을 결과에 옮긴다.

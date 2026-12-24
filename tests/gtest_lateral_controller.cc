@@ -1172,6 +1172,117 @@ TEST(LateralController, LanelessLookaheadSoftensOnlySmallLowSpeedCommands) {
                 1e-6f);
 }
 
+// 저속 평활 시험: kph에서 계획 a로 3초 조향한 뒤(평활이 가라앉는다) b(새 계획)로 바꾼 0.6초의 목표 곡률(틱마다)과,
+// 같은 틱에 한 계획만 받은 컨트롤러 둘의 값으로 낸 평활 전 명령(5틱에 섞는 값, NewPlanIsBlendedInOverFiveTicks).
+struct PlanSwitchRun {
+    std::vector<float> desired, plain;
+    float before = 0.0f;  // 바꾸기 직전 틱의 목표 곡률
+};
+PlanSwitchRun run_plan_switch(float kph, const LateralTarget &a, const LateralTarget &b) {
+    constexpr int kSwitchFrame = 300;
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    LateralController switched(config), only_a(config), only_b(config);
+    PlanSwitchRun run;
+    double now = 1.0;
+    for (int frame = 0; frame < kSwitchFrame + 60; ++frame, now += 0.01) {
+        VehicleCanState vehicle = ready_vehicle(now);
+        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = kph;
+        vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = kph;
+        const float desired =
+            switched.update(replay_path(), frame < kSwitchFrame ? a : b, vehicle, now, frame).desired_curvature;
+        const float from = only_a.update(replay_path(), a, vehicle, now, frame).desired_curvature;
+        const float to = only_b.update(replay_path(), b, vehicle, now, frame).desired_curvature;
+        if (frame < kSwitchFrame) {
+            run.before = desired;
+            continue;
+        }
+        const float weight = std::min(1.0f, static_cast<float>(frame - kSwitchFrame + 1) / 5.0f);
+        run.desired.push_back(desired);
+        run.plain.push_back(from + weight * (to - from));
+    }
+    return run;
+}
+
+// 모델 경로 계획(방향각이 시간에 비례: 곡률 curvature를 speed_kph에서 내는 직진 보정 또는 회전)
+LateralTarget model_path_target(float curvature, float speed_kph, uint64_t capture_ns) {
+    LateralTarget target = replay_target();
+    target.uses_model_path = true;
+    target.capture_timestamp_ns = capture_ns;
+    for (int i = 0; i < kLateralControlN; ++i) {
+        target.psis[i] = curvature * (speed_kph / 3.6f) * model_t_idx(i);
+        target.curvatures[i] = curvature;
+    }
+    return target;
+}
+
+// 모델 경로 저속 직진의 작은 명령은 시정수 0.25초(20 km/h까지)의 1차 저역통과를 지난다: 계획이 바뀌면 목표 곡률은
+// 평활 전 명령을 틱마다 0.01 / 0.26씩 따라간다. 25 km/h에서는 시정수가 반이다.
+TEST(LateralController, SlowModelPathCommandIsSmoothedOnStraights) {
+    for (const float kph : {15.0f, 25.0f}) {
+        const PlanSwitchRun run = run_plan_switch(kph, model_path_target(0.001f, kph, 1'000'000'000ULL),
+                                                  model_path_target(0.003f, kph, 1'050'000'000ULL));
+        ASSERT_NEAR(run.plain.back(), 0.003f, 2e-4f) << kph;
+        const float time_constant = kph < 20.0f ? 0.25f : 0.125f;
+        float expected = run.before;
+        for (size_t i = 0; i < run.desired.size(); ++i) {
+            expected += 0.01f / (time_constant + 0.01f) * (run.plain[i] - expected);
+            EXPECT_NEAR(run.desired[i], expected, 2e-6f) << kph << " km/h tick " << i;
+        }
+        // 0.25초 뒤에는 15 km/h에서 절반 남짓, 25 km/h에서 대부분 따라갔다
+        const float progress = (run.desired[24] - run.before) / (run.plain.back() - run.before);
+        if (kph < 20.0f)
+            EXPECT_NEAR(progress, 0.57f, 0.05f);
+        else
+            EXPECT_GT(progress, 0.8f);
+    }
+}
+
+// 평활은 그 밖의 명령을 바꾸지 않는다: 30 km/h 위, 회전(곡률 0.015 /m 위), 차선 경로.
+TEST(LateralController, SlowModelPathSmoothingLeavesOtherCommandsAlone) {
+    const auto same_as_plain = [](float kph, const LateralTarget &a, const LateralTarget &b) {
+        const PlanSwitchRun run = run_plan_switch(kph, a, b);
+        float worst = 0.0f;
+        for (size_t i = 0; i < run.desired.size(); ++i)
+            worst = std::max(worst, std::fabs(run.desired[i] - run.plain[i]));
+        return worst;
+    };
+    const uint64_t t0 = 1'000'000'000ULL, t1 = 1'050'000'000ULL;
+    EXPECT_GT(same_as_plain(15.0f, model_path_target(0.001f, 15.0f, t0), model_path_target(0.003f, 15.0f, t1)), 1e-3f)
+        << "15 km/h 모델 경로의 작은 명령은 평활한다";
+    EXPECT_LT(same_as_plain(40.0f, model_path_target(0.001f, 40.0f, t0), model_path_target(0.003f, 40.0f, t1)), 1e-6f)
+        << "30 km/h 위";
+    EXPECT_LT(same_as_plain(15.0f, model_path_target(0.02f, 15.0f, t0), model_path_target(0.022f, 15.0f, t1)), 1e-6f)
+        << "회전";
+    LateralTarget lane_a = model_path_target(0.001f, 15.0f, t0), lane_b = model_path_target(0.003f, 15.0f, t1);
+    lane_a.uses_model_path = lane_b.uses_model_path = false;
+    EXPECT_LT(same_as_plain(15.0f, lane_a, lane_b), 1e-6f) << "차선 경로";
+}
+
+// 평활하지 않는 틱에는 직전 출력이 명령을 따라간다: 차선 경로로 0.5초 간 뒤 모델 경로로 돌아오면 그때의 명령에서 이어
+// 가고, 0.5초 전 모델 경로의 값으로 끌려가지 않는다.
+TEST(LateralController, SlowModelPathSmoothingContinuesFromTheLastCommand) {
+    const float kph = 15.0f;
+    const LateralTarget before = model_path_target(0.001f, kph, 1'000'000'000ULL);
+    LateralTarget lane = model_path_target(0.004f, kph, 2'000'000'000ULL);
+    lane.uses_model_path = false;
+    const LateralTarget after = model_path_target(0.004f, kph, 2'500'000'000ULL);
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    LateralController controller(config);
+    double now = 1.0;
+    for (int frame = 0; frame < 160; ++frame, now += 0.01) {
+        VehicleCanState vehicle = ready_vehicle(now);
+        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = kph;
+        vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = kph;
+        const LateralTarget &plan = frame < 100 ? before : frame < 150 ? lane : after;
+        const float desired = controller.update(replay_path(), plan, vehicle, now, frame).desired_curvature;
+        if (frame >= 149) {
+            EXPECT_NEAR(desired, 0.004f, 1e-4f) << "frame " << frame;
+        }
+    }
+}
+
 // MPC가 무효인 계획은 조향을 막는다(LateralPlanInvalid). 다음 계획으로 조향을 다시 시작할 때 그 계획에서 섞어 오지
 // 않는다: 무효 계획의 곡률만 다른 두 컨트롤러의 출력이 같다. 한쪽 무효 계획은 반대쪽으로 굽어, 섞으면 곡률 변화율
 // 한계 안에서도 다시 시작하는 방향이 갈린다.

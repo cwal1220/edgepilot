@@ -34,6 +34,7 @@ Each rule, where it lives, and where its evidence is:
 | The lane MPC's heading weight falls from 1 to 0.15 between 5 and 10 m/s | `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
 | The path is read 0.2 s beyond the learned delay, the lane path only at speed (none at 50 km/h, all from 80) | `path_read_lead`, `drive_helpers.h` | [Read lead](#read-lead) |
 | The request moves from one plan to the next over 50 ms | `LateralController::update_target_blend` | [Request between plans](#request-between-plans) |
+| Below 30 km/h the model path's request is low-passed on straights (0.25 s up to 20 km/h) | `LateralController::smooth_slow_model_path` | [Slow model-path command](#slow-model-path-command) |
 | The integrator is cleared while steering is inactive | `TorqueController::update` | [Integrator](#integrator) |
 | After a pause the error is ignored for the compare delay (0.3 s) | `TorqueController::update` | [Steering angle and LKAS fault protection](../params/README.md#steering-angle-and-lkas-fault-protection) |
 | Lower gain and a friction dead zone on slow straights | `lateral_torque.cc` | [Low-speed wheel shake](../params/README.md#low-speed-wheel-shake) |
@@ -283,6 +284,36 @@ on 2026-10-22:
 100 ms reduced them less. On its own the mixing moved the car 0.6 to 1.3 cm
 to the inside of curves; with the MPC's start curvature above, nothing was
 left.
+
+### Slow model-path command
+
+On the model path below 30 km/h the request carries the plan's noise at about 2
+Hz, and the wheel follows it: on straights at 15 to 29 km/h the request moved
+0.62° RMS at 1.5 to 2.5 Hz (as wheel angle) and the wheel 0.79°.
+
+The request is low-passed there, after the minimum look-ahead
+(`smooth_slow_model_path`): 0.25 s up to 20 km/h, falling to none at 30 km/h,
+and to none as the request or the last output goes from 0.006 to 0.015 1/m, so
+turns keep the plain request. The lane path is never smoothed. carrot's filter
+(`4e9f9869`) keeps 0.10 s at every speed and curvature; that raised the error
+in turns by 4 % and is left out.
+
+56 drives from 2026-10-18 to 12-23, replayed through the controller with and
+without it (2026-12-24, not driven yet):
+
+| Measure, 15 to 29 km/h | Plain | Low-passed |
+| --- | --- | --- |
+| Request at 1.5 to 2.5 Hz on model-path straights (1,060 s, 31 drives) | 0.62° | 0.26° |
+| The same on the Lane-mode drives of December (36 s, 4 drives) | 0.48° | 0.27° |
+| Request against the driver's curvature in turns, median (646 s) | 0.218 m/s² | 0.219 m/s² |
+| The same while a turn builds, median (133 s) | 0.149 m/s² | 0.162 m/s² |
+
+The noise fell on all 26 drives with 8 s or more of such straights, by 17 to 64
+%. At 5 to 15 km/h it fell by 37 %; from 29 km/h nothing changes. In closed-
+loop replay of the 46 Lane-mode drives the lane path kept its tracking error
+and lane-centre RMS (12.8 and 12.7 cm at 15 to 30 km/h). How much calmer the
+wheel gets has to be measured on the road: closed-loop replay cannot move the
+model path.
 
 ### Integrator
 
