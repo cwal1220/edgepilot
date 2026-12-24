@@ -1216,25 +1216,25 @@ LateralTarget model_path_target(float curvature, float speed_kph, uint64_t captu
     return target;
 }
 
-// 모델 경로 저속 직진의 작은 명령은 시정수 0.25초(20 km/h까지)의 1차 저역통과를 지난다: 계획이 바뀌면 목표 곡률은
-// 평활 전 명령을 틱마다 0.01 / 0.26씩 따라간다. 25 km/h에서는 시정수가 반이다.
-TEST(LateralController, SlowModelPathCommandIsSmoothedOnStraights) {
-    for (const float kph : {15.0f, 25.0f}) {
-        const PlanSwitchRun run = run_plan_switch(kph, model_path_target(0.001f, kph, 1'000'000'000ULL),
-                                                  model_path_target(0.003f, kph, 1'050'000'000ULL));
-        ASSERT_NEAR(run.plain.back(), 0.003f, 2e-4f) << kph;
-        const float time_constant = kph < 20.0f ? 0.25f : 0.125f;
-        float expected = run.before;
-        for (size_t i = 0; i < run.desired.size(); ++i) {
-            expected += 0.01f / (time_constant + 0.01f) * (run.plain[i] - expected);
-            EXPECT_NEAR(run.desired[i], expected, 2e-6f) << kph << " km/h tick " << i;
+// 모델 경로의 저속 명령은 1차 저역통과를 지난다: 시정수는 20 km/h까지 0.25초에서 30 km/h의 0으로, 또 명령과 직전 출력
+// 중 큰 쪽의 곡률이 0.006에서 0.015 /m로 갈 때 0으로 줄어든다. 직진 보정, 좌우 회전 진입, 회전 탈출이 이 규칙과 같다.
+TEST(LateralController, SlowModelPathCommandIsLowPassed) {
+    const std::pair<float, float> switches[] = {
+        {0.001f, 0.003f}, {0.007f, 0.011f}, {-0.007f, -0.011f}, {0.011f, 0.007f}};
+    for (const float kph : {15.0f, 27.0f}) {
+        for (const auto &[a, b] : switches) {
+            const PlanSwitchRun run = run_plan_switch(kph, model_path_target(a, kph, 1'000'000'000ULL),
+                                                      model_path_target(b, kph, 1'050'000'000ULL));
+            ASSERT_NEAR(run.plain.back(), b, 1e-3f) << kph << " km/h";
+            float expected = run.before;
+            for (size_t i = 0; i < run.desired.size(); ++i) {
+                const float curvature = std::max(std::fabs(run.plain[i]), std::fabs(expected));
+                const float time_constant =
+                    0.25f * (kph < 20.0f ? 1.0f : 0.3f) * std::clamp((0.015f - curvature) / 0.009f, 0.0f, 1.0f);
+                expected += 0.01f / (time_constant + 0.01f) * (run.plain[i] - expected);
+                EXPECT_NEAR(run.desired[i], expected, 2e-6f) << kph << " km/h " << a << " -> " << b << " tick " << i;
+            }
         }
-        // 0.25초 뒤에는 15 km/h에서 절반 남짓, 25 km/h에서 대부분 따라갔다
-        const float progress = (run.desired[24] - run.before) / (run.plain.back() - run.before);
-        if (kph < 20.0f)
-            EXPECT_NEAR(progress, 0.57f, 0.05f);
-        else
-            EXPECT_GT(progress, 0.8f);
     }
 }
 
@@ -1281,6 +1281,33 @@ TEST(LateralController, SlowModelPathSmoothingContinuesFromTheLastCommand) {
             EXPECT_NEAR(desired, 0.004f, 1e-4f) << "frame " << frame;
         }
     }
+}
+
+// 조향을 쉬는 동안의 출력은 핸들의 실제 곡률이다. 다시 시작하면(프레임 100) 토크 제어기가 오차를 쓰지 않는 0.3초 동안은
+// 거르지 않아, 곧 비교 대상이 되는 요청이 그 곡률에 머물지 않는다. 그 뒤에는 다시 거른다.
+TEST(LateralController, SlowModelPathSmoothingWaitsAfterAPause) {
+    const float kph = 15.0f;
+    const LateralTarget resumed = model_path_target(0.001f, kph, 1'000'000'000ULL);
+    const LateralTarget waiting = model_path_target(0.003f, kph, 1'050'000'000ULL);
+    const LateralTarget after = model_path_target(0.001f, kph, 1'100'000'000ULL);
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    LateralController controller(config);
+    std::vector<float> desired;
+    double now = 1.0;
+    for (int frame = 0; frame < 150; ++frame, now += 0.01) {
+        VehicleCanState vehicle = ready_vehicle(now);
+        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = kph;
+        vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = kph;
+        vehicle.steering_angle_deg = 30.0f;
+        vehicle.steer_fault_temporary = frame >= 50 && frame < 100;
+        const LateralTarget &plan = frame < 122 ? resumed : frame < 140 ? waiting : after;
+        desired.push_back(controller.update(replay_path(), plan, vehicle, now, frame).desired_curvature);
+    }
+    EXPECT_GT(std::fabs(desired[99]), 0.008f) << "쉬는 동안은 실제 곡률";
+    EXPECT_NEAR(desired[110], 0.001f, 2e-4f) << "핸들의 곡률에 머물지 않는다";
+    EXPECT_NEAR(desired[127], 0.003f, 2e-4f) << "0.3초 안에 바뀐 계획은 거르지 않는다";
+    EXPECT_GT(desired[145], 0.0025f) << "0.3초 뒤에 바뀐 계획은 거른다";
 }
 
 // MPC가 무효인 계획은 조향을 막는다(LateralPlanInvalid). 다음 계획으로 조향을 다시 시작할 때 그 계획에서 섞어 오지

@@ -254,7 +254,7 @@ above 45 km/h).
 - **Curves:** the worst one runs 54 cm inside the centre instead of 43, 12 cm
   from the line. S-curves pay about twice the average.
 - **Overshoot at curve entry** falls only a little: it differs from curve to
-  curve four times as much as its average, so no fixed timing removes it.
+  curve about three times as much as its average, so no fixed timing removes it.
 - **Lane changes** settle 0.4 s later, above 80 km/h 0.75 s.
 - **Side pushes** that change over 8 to 60 s move the car 26 to 30 % further.
 - **lagd's delay** fell from 0.45 to 0.33 s over the two motorway drives, which
@@ -288,7 +288,7 @@ left.
 ### Slow model-path command
 
 On the model path below 30 km/h the request carries the plan's noise at about 2
-Hz, and the wheel follows it: on straights at 15 to 29 km/h the request moved
+Hz, where the wheel shakes too: on straights at 15 to 29 km/h the request moved
 0.62° RMS at 1.5 to 2.5 Hz (as wheel angle) and the wheel 0.79°.
 
 The request is low-passed there, after the minimum look-ahead
@@ -296,7 +296,15 @@ The request is low-passed there, after the minimum look-ahead
 and to none as the request or the last output goes from 0.006 to 0.015 1/m, so
 turns keep the plain request. The lane path is never smoothed. carrot's filter
 (`4e9f9869`) keeps 0.10 s at every speed and curvature; that raised the error
-in turns by 4 % and is left out.
+in turns by 4 % and is left out. A swing from one side to the other passes the
+filter twice and crosses the middle 0.16 s later (median of 23).
+
+After a pause the request stays plain until the torque controller uses its error
+again (0.3 s, `torque_compare_delay`). While steering rests the request is the
+wheel's own curvature; low-passed from there, it was what the error was then
+taken against, and mostly pushed the wheel back into the turn: the mean torque
+0.3 to 0.8 s after the release moved by more than 10 units in 7 of 16 releases,
+in 5 of them into the turn, and in none now.
 
 56 drives from 2026-10-18 to 12-23, replayed through the controller with and
 without it (2026-12-24, not driven yet):
@@ -312,8 +320,9 @@ The noise fell on all 26 drives with 8 s or more of such straights, by 17 to 64
 %. At 5 to 15 km/h it fell by 37 %; from 29 km/h nothing changes. In closed-
 loop replay of the 46 Lane-mode drives the lane path kept its tracking error
 and lane-centre RMS (12.8 and 12.7 cm at 15 to 30 km/h). How much calmer the
-wheel gets has to be measured on the road: closed-loop replay cannot move the
-model path.
+wheel gets has to be measured on the road, closed-loop replay cannot move the
+model path: the torque sent moves only 7 to 16 % less in that band, about 30 %
+less at 5 to 15 km/h.
 
 ### Integrator
 

@@ -103,6 +103,7 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
         normalized_output_ = 0.0f;
         feedforward_ = 0.0f;
         active_ticks_ = 0;
+        ignores_error_ = true;
         return 0;
     }
     // 조향을 다시 시작한 뒤 지연 틱 수 동안 비교 대상은 쉬는 동안 버퍼에 넣은 요청(측정 곡률, LateralController)이라
@@ -110,7 +111,8 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     // 대상은 조금 전 핸들이 약 45도였을 때의 곡률이라, 계획은 직진인데 P가 회전 쪽으로 밀었다(운전자는 반대로 잡고
     // 있었다. params/README.md의 Steering angle and LKAS fault protection).
     if (active_ticks_ < kRequestBufferLen) ++active_ticks_;
-    const float control_error = active_ticks_ < delay_frames ? 0.0f : error;
+    ignores_error_ = active_ticks_ < delay_frames;
+    const float control_error = ignores_error_ ? 0.0f : error;
 
     // 상류처럼 deadzone 조향각을 차량 모델 곡률(학습 SR·강성)로 바꿔 횡가속으로 쓴다. 저속에만 건다(속도가 NaN이면
     // interp가 0을 준다). 상류 apply_center_deadzone은 안쪽만 0으로 하고 밖은 그대로 두지만, 여기는 밖에서 deadzone만큼

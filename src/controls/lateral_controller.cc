@@ -266,7 +266,10 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
                                                      read_delay(blend.previous), requested_curvature);
     else
         lookahead_history_ = LookaheadHistory();
-    requested_curvature = smooth_slow_model_path(steering && target.uses_model_path, speed_mps, requested_curvature);
+    // 조향을 다시 시작한 뒤 토크 제어기가 오차를 쓰지 않는 동안의 요청은 거르지 않는다. 곧 비교 대상이 되는데, 거르면
+    // 쉬던 핸들의 곡률에 머물러 P가 핸들을 그쪽으로 민다.
+    const bool smooth = steering && target.uses_model_path && !torque_controller_.ignores_error();
+    requested_curvature = smooth_slow_model_path(smooth, speed_mps, requested_curvature);
     *plan_curvature = requested_curvature;
     return requested_curvature;
 }

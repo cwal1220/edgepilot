@@ -153,8 +153,8 @@ private:
     // Laneless 모드일 때만 부르며, 그 밖의 틱에는 requested_curvature가 이력(lookahead_history_)을 비운다.
     float laneless_min_lookahead(const LateralTarget &target, float speed_mps, float plan_age_s, float delay,
                                  float previous_delay, float plain);
-    // 모델 경로 저속 직진의 명령 평활(requested_curvature의 마지막 단계). on은 모델 경로 계획으로 조향 중인 틱이고,
-    // plain은 앞 단계까지의 목표 곡률이다. 그 밖의 틱과 속도·곡률에서는 plain 그대로다.
+    // 모델 경로 저속 직진의 명령 평활(requested_curvature의 마지막 단계). on은 모델 경로 계획으로 조향 중이고
+    // 토크 제어기가 오차를 쓰는 틱이고, plain은 앞 단계까지의 목표 곡률이다. 그 밖의 틱과 속도·곡률에서는 plain 그대로다.
     float smooth_slow_model_path(bool on, float speed_mps, float plain);
     // 조향 중인 틱의 토크. torque_in은 update가 채운 토크 제어기 입력(조향 여부·핸들 조작·안전 한계는 여기서 정한다).
     void steer(const VehicleCanState &vehicle_state, const TorqueController::Input &torque_in, double now_s,
