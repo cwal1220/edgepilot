@@ -60,9 +60,7 @@ More recorded drives, drawn the same way:
   the LCD. No process copies a whole frame on the CPU.
 - **openpilot's lateral stack in C++.** Lane planner, lateral MPC (an in-tree
   solver instead of acados), torque controller, calibration, and the paramsd,
-  torqued and lagd learners, with no openpilot checkout on the board. A small
-  network trained on the car's own drives adds the torque feed-forward
-  ([Lateral NN](docs/lateral-nn.md)).
+  torqued and lagd learners, with no openpilot checkout on the board.
 - **K7 YG HEV integration.** `LKAS11` and `MDPS12` at 100 Hz, `CLU11` at 50 Hz,
   the 60 kph MDPS speed helper, and short request cuts above 85° of wheel angle
   that keep the MDPS from faulting.
@@ -73,7 +71,7 @@ More recorded drives, drawn the same way:
   board speaker.
 - **Replay and tune.** Replay a recorded drive open- or closed-loop on the host,
   and change parameters live from a web editor.
-- **Tested off the board.** 426 googletest cases run on macOS or Linux without
+- **Tested off the board.** 398 googletest cases run on macOS or Linux without
   the board or its SDK.
 
 ## How it works
@@ -173,7 +171,7 @@ flowchart TB
     model --> laneless["laneless mode<br>curvature from the plan"]
     lane --> desired["desired curvature<br>jerk-limited, lag-compensated"]
     laneless --> desired
-    desired --> torque["torque controller<br>openpilot torque model,<br>learned feed-forward"]
+    desired --> torque["torque controller<br>openpilot torque model"]
     learners["learners<br>paramsd, torqued, lagd"] -.-> torque
     torque --> limits["Hyundai limits<br>rate, override, 85° cuts"]
     limits -- "LKAS11, MDPS12, CLU11" --> safety["Panda safety<br>hyundaiCommunity"]
@@ -382,7 +380,7 @@ try a control change before driving it, replay a drive
 src/            runtime code, one folder per subsystem (docs/source-layout.md)
 platform/       MaixCAM2 camera (VI), display (VO), CMM, GDC, IVE flow, touch, VDEC, VENC wrappers
 params/         runtime parameters, hot-reloaded by the processes
-models/         the axmodel, its manifest, and the lateral NN models
+models/         the axmodel and its manifest
 firmware/       the Panda firmware (firmware/panda)
 tests/          host unit tests and the Python checks
 diagnostics/    replay, dataset, and HUD tools
@@ -406,8 +404,7 @@ document that covers it and gives a reading order.
 - **Design notes:** [K7 Panda port](docs/k7-panda-port.md) · [Departure alerts](docs/departure-alerts.md) ·
   [Lateral control](docs/lateral-control.md) · [Closed-loop replay](docs/closed-loop-replay.md) ·
   [Flow calibration](docs/flow-calibration.md) ·
-  [Lead flow](docs/lead-flow.md) · [Lane-line filter](docs/lane-line-filter.md) ·
-  [Lateral NN](docs/lateral-nn.md)
+  [Lead flow](docs/lead-flow.md) · [Lane-line filter](docs/lane-line-filter.md)
 - **Code and tools:** [Style guide](docs/style-guide.md) · [Host tests](tests/README.md) ·
   [Diagnostic tools](diagnostics/README.md) · [Scripts](scripts/README.md) ·
   [Model tools](tools/model/README.md) · [Model package](models/README.md) ·

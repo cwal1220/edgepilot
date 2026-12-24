@@ -143,7 +143,6 @@ ControlState ControlsTick::make_control_state(const DepartureAlertOutput &depart
                       (target.lane_change_direction > 0 ? kHudFlagLaneChangeRight : 0U) |
                       (result.large_angle_hold ? kHudFlagSteerPaused | kHudFlagSteerPausedByDriver : 0U) |
                       (result.vehicle_fresh && brake_lights_on(vehicle, now_s) ? kHudFlagBrakeLights : 0U) |
-                      (result.nn_feedforward_used ? kHudFlagNnFeedforward : 0U) |
                       (result.steering_pressed ? kHudFlagSteeringPressed : 0U) |
                       (result.lat_saturated ? kHudFlagLatSaturated : 0U) | kHudFlagLagInputs |
                       (learners_.steering_pressed() ? kHudFlagLearnerSteeringPressed : 0U) | kHudFlagLearnerInputs;
@@ -268,8 +267,7 @@ LearnerState ControlsTick::make_learner_state() const {
                   (learners.vehicle_restored() ? kLearnerVehicleRestored : 0U) |
                   (learners.torque_restore_status() == TorqueRestore::Restored ? kLearnerTorqueRestored : 0U) |
                   (controller_.live_delay_in_use() ? kLearnerUseDelay : 0U) |
-                  (learners.localizer_inputs() ? kLearnerLocalizerInputs : 0U) |
-                  (controller_.lateral_nn_loaded() ? kLearnerLateralNnLoaded : 0U);
+                  (learners.localizer_inputs() ? kLearnerLocalizerInputs : 0U);
     state.steer_ratio = static_cast<float>(v.steer_ratio);
     state.stiffness_factor = static_cast<float>(v.stiffness_factor);
     state.roll_rad = static_cast<float>(v.roll_rad);

@@ -132,8 +132,6 @@ Panda's health confirm that configuration
 | --- | --- | --- |
 | `EDGEPILOT_ENABLE_CONTROL=1` | on | The manager starts `controlsd`. It does not start `pandad` on its own; that needs `EDGEPILOT_ENABLE_PANDA=1`. No openpilot checkout or Python native extension is required. |
 | `EDGEPILOT_FORCE_ENGAGED=0\|1` | `0` | Bypasses the SET/CANCEL engage latch, for offline replay only. |
-| `EDGEPILOT_LATERAL_NN_MODEL=path` | unset: the model chosen in `params/lateral_nn.json` | A learned torque model file that replaces the choice ([Lateral NN](lateral-nn.md)), relative to the install directory. `controlsd` still reloads it when the file changes, and `recordd` copies it into each route. |
-| `EDGEPILOT_LATERAL_NN_STATUS=path` | `/dev/shm/edgepilot_lateral_nn_status.json` | Where `controlsd` reports the chosen and the loaded model for the web console. |
 
 > [!WARNING]
 > `EDGEPILOT_FORCE_ENGAGED` must remain `0` in a vehicle.
@@ -179,7 +177,6 @@ atomically: to a temporary file, synced, then renamed over the old one.
 | `adaptive_cruise.json` | web console: Vision cruise tab | `controlsd` | as `steering.json` |
 | `recording.json` | web console: Recording tab; `overlayd` on a long press of the HUD's status pill | `recordd` | `enabled` within 250 ms; `bitrate_bps` when `recordd` next starts |
 | `display.json` | web console: Device settings tab; `calibration_use_flow` from the Vehicle tab's calibration card | `overlayd` (backlight, alert volume), `modeld` (camera mount, calibration source) | within 1 s |
-| `lateral_nn.json` | web console: Steering tab's learned torque model card | `controlsd`, `recordd` | `controlsd` checks it every second and loads the new model in the background ([Lateral NN](lateral-nn.md#models-choice-and-switch)) |
 | `driving_model.json` | web console: Steering tab's driving model card | `manager.py`, `recordd` | within 1 s: the manager restarts `modeld` with the chosen model, and `recordd` so that the next route records it ([Start the runtime](runtime.md#start-the-runtime)) |
 | `driving_model_running.json` | `manager.py` | `recordd` | the model `modeld` was given, its sha256 and why; every route gets a copy |
 | `calibration.json` | `modeld` | `modeld`, at start | the runtime's own state, see below |
@@ -298,7 +295,7 @@ press. A value is written as soon as it is changed.
 
 | Tab | Address | Holds |
 | --- | --- | --- |
-| Steering | `#steering` | the lane-change card, the path mode (Laneless), the driving model card, the controller tuning, the learned torque model card and the lane-change minimum speed; searching it for a moved value links to Vehicle |
+| Steering | `#steering` | the lane-change card, the path mode (Laneless), the driving model card, the controller tuning and the lane-change minimum speed; searching it for a moved value links to Vehicle |
 | Vehicle | `#vehicle` | the steering values that belong to the car rather than to the controller, the learners' trend and the camera calibration |
 | Vision cruise | `#adaptive_cruise` | `adaptive_cruise.json` |
 | Recording | `#recording` | `recording.json`, and the recording files card: the routes on the SD card with their length and size, the free space, and deleting the selected routes |
@@ -317,11 +314,10 @@ flowchart LR
     vehicle --> reset["calibration<br>reset request"]
     vehicle --> sj["steering.json"]
     steering["Steering"] --> sj
-    steering --> lj["lateral_nn.json"]
     steering --> mj["driving_model.json"]
     steering --> lcr["lane change<br>request"]
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
-    class steering,vehicle,cruise,rec,device,sj,lj,mj,lcr,reset,dj,aj,rj,flash proc
+    class steering,vehicle,cruise,rec,device,sj,mj,lcr,reset,dj,aj,rj,flash proc
 ```
 
 The BEV tab writes nothing. The three request files sit in `/dev/shm`:
@@ -488,8 +484,6 @@ shows in its language. Each live state carries `available` (there is one),
 | `POST /api/lane_change` | start a lane change without the blinker, `{"side": "left"\|"right", "seen_ns": <board_ns of the reading the press was made on>}` (only while steering without a pause or fault, above the lane-change minimum speed, not during a lane change, and within 2 s of that reading) |
 | `GET /api/driving_model` | the driving models in `models/` (size, sha256), the choice, the one the manager gave `modeld`, and why a change would be refused |
 | `POST /api/driving_model` | choose a driving model, `{"model": ...}` (disengaged only); the manager restarts `modeld` alone |
-| `GET /api/lateral_nn` | the learned torque models, the choice, the default and what `controlsd` loaded |
-| `POST /api/lateral_nn` | choose a learned torque model, `{"model": ...}`; `controlsd` switches without a restart |
 | `GET /api/panda` | the Panda firmware and the installed image |
 | `POST /api/panda/flash` | ask for a Panda flash, `{"version": ...}` (parked only) |
 | `GET /api/recordings` | the routes on the SD card (size, video length, segments, whether one is being written or closed), the free space and the reserve, and `recordd`'s state |

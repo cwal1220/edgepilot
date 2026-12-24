@@ -8,7 +8,6 @@
 #include "common/utils_time.h"
 #include "controls/controls_tick.h"
 #include "controls/lane_change_request.h"
-#include "controls/lateral_nn_select.h"
 
 #include <signal.h>
 #include <sys/resource.h>
@@ -16,7 +15,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -47,7 +45,7 @@ void fill_send_batch(CanBatch *batch, const std::vector<CanFrame> &frames) {
 }
 
 // 한 틱이 한 일(1초 창에서 가장 느린 틱의 것을 남긴다): 새 모델로 플래너, torqued 적합(4 Hz), 학습 저장(paramsd 60초·
-// torqued 12초마다 직렬화), 파라미터·학습 토크 모델 재적용. 아무것도 아니면 plain이다.
+// torqued 12초마다 직렬화), 파라미터 재적용. 아무것도 아니면 plain이다.
 enum TickWork : unsigned { kWorkModel = 1U, kWorkFit = 2U, kWorkSave = 4U, kWorkParams = 8U };
 
 std::string work_names(unsigned work) {
@@ -187,17 +185,6 @@ int main() {
                      torque_restore_name(learners.torque_restore_status()),
                      params.steering.use_live_vehicle_params ? 1U : 0U,
                      params.steering.use_live_torque_params ? 1U : 0U);
-        // 학습한 토크 모델(docs/lateral-nn.md): 고른 모델을 읽고, 웹 콘솔에서 바꾸면 갈아 끼운다. 없거나 못 읽으면 선형
-        // 피드포워드만 쓴다(nn_feedforward를 켜도).
-        LateralNnSelector nn_selector;
-        if (const auto nn = nn_selector.load_now()) {
-            tick.set_lateral_nn(nn);
-            std::fprintf(stderr, "controlsd: lateral nn %s (%s, %zu inputs) nn_feedforward=%u\n",
-                         nn_selector.loaded_name().c_str(), nn->name().c_str(), nn->input_count(),
-                         params.steering.nn_feedforward ? 1U : 0U);
-        } else {
-            std::fprintf(stderr, "controlsd: lateral nn off: %s\n", nn_selector.last_error().c_str());
-        }
         TickStats stats;
         long switches_at_log = involuntary_switches();
         uint64_t model_seq = 0;
@@ -224,14 +211,8 @@ int main() {
             const double now_s = std::chrono::duration<double>(work_start - start).count();
             unsigned work = 0;  // 이번 틱이 한 일(TickWork)
 
-            const uint64_t poll_ns = monotonic_now_ns();
-            if (param_watcher.poll(poll_ns, &params)) {
+            if (param_watcher.poll(monotonic_now_ns(), &params)) {
                 tick.update_params(params);
-                work |= kWorkParams;
-            }
-            std::shared_ptr<const LateralNnModel> next_nn;
-            if (nn_selector.poll(poll_ns, &next_nn)) {
-                tick.set_lateral_nn(next_nn);
                 work |= kWorkParams;
             }
 

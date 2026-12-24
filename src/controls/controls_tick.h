@@ -25,7 +25,6 @@
 #include "planning/lateral_planner.h"
 
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <string>
 
@@ -65,8 +64,6 @@ public:
 
     // 다시 읽은 파라미터를 컨트롤러·플래너·크루즈에 넘긴다.
     void update_params(const ControlParams &params);
-    // 학습한 토크 모델(docs/lateral-nn.md). controlsd와 재생 도구가 시작할 때 한 번 준다.
-    void set_lateral_nn(std::shared_ptr<const LateralNnModel> model) { controller_.set_lateral_nn(std::move(model)); }
     // 수신 CAN 묶음. now_ns는 묶음을 큐에서 꺼낸 직후의 시각이다. 100 ms보다 오래됐거나 now_ns보다 늦은 시각의
     // 묶음은 버리고 false다(틱 시작 시각으로 재면 그 틱에 들어온 새 묶음이 미래 시각이 되어 버려진다).
     bool on_can_batch(const CanBatch &batch, uint64_t now_ns, double now_s);

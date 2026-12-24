@@ -54,9 +54,9 @@ they exit with code 1 when a path is not an event file.
 
 | Tool | Usage | What it does |
 | --- | --- | --- |
-| `replay_closed_loop` | `[options] <out.csv\|-> <events.bin...>` | Replays the lateral control loop in closed loop, with the car's response simulated. The recorded ESP12 (corrected by the simulated car's drift) and lagd delay go in as controlsd gets them. `--lane-filter W` is the lane-line time filter's weight for the new measurement (1 turns it off, [Lane-line filter](../docs/lane-line-filter.md)). `--lateral-nn m.json` loads the learned torque model for a `--steering` file with `nn_feedforward` on. |
+| `replay_closed_loop` | `[options] <out.csv\|-> <events.bin...>` | Replays the lateral control loop in closed loop, with the car's response simulated. The recorded ESP12 (corrected by the simulated car's drift) and lagd delay go in as controlsd gets them. `--lane-filter W` is the lane-line time filter's weight for the new measurement (1 turns it off, [Lane-line filter](../docs/lane-line-filter.md)). |
 | `replay_planner` | `[--laneless\|--lane] [--exact] [--vehicle] [--steering s.json] [--lane-filter W] <out.csv> <events.bin...>` | Re-runs `LateralPlanner` on the recorded `ModelState`/`ControlState` and writes the plan and the lag-adjusted desired curvature for each frame ([Lateral planner replay](../docs/diagnostics.md#lateral-planner-replay)). `--laneless`/`--lane` force a path mode, `--steering` loads a parameter file (the code defaults without it), `--vehicle` feeds the recorded blinkers, driver torque and active flag (lane changes need it), `--exact` writes every `LateralTarget` field bit for bit (`%a`), and `--lane-filter` is the lane-line filter's weight (1 turns it off) |
-| `replay_controls` | `[--steering s.json] [--cruise c.json] [--vehicle-json j] [--torque-cache c.bin] [--force-engaged] [--lane-filter W] [--lateral-nn m.json] [--nn-inputs out.csv [--nn-inputs-every N]] [--dump out.txt] <events.bin...>` | Feeds a recording through the logic of one controlsd tick (`ControlsTick`) at 10 ms ticks, writes a digest of what it would send and compares it with the recorded `ControlState` ([Control tick replay](../docs/diagnostics.md#control-tick-replay)). `--vehicle-json` and `--torque-cache` restore the learners' saved state from the route's `params/`, `--force-engaged` engages without the button, `--lateral-nn` loads the learned torque model (with `nn_feedforward` on in the `--steering` file), `--nn-inputs` writes the model's inputs for edgepilot-nnlc ([Lateral NN](../docs/lateral-nn.md)), and `--dump` writes a line per tick |
+| `replay_controls` | `[--steering s.json] [--cruise c.json] [--vehicle-json j] [--torque-cache c.bin] [--force-engaged] [--lane-filter W] [--dump out.txt] <events.bin...>` | Feeds a recording through the logic of one controlsd tick (`ControlsTick`) at 10 ms ticks, writes a digest of what it would send and compares it with the recorded `ControlState` ([Control tick replay](../docs/diagnostics.md#control-tick-replay)). `--vehicle-json` and `--torque-cache` restore the learners' saved state from the route's `params/`, `--force-engaged` engages without the button, and `--dump` writes a line per tick |
 | `replay_lateral_learners` | `[options] <events.bin...>` | Runs the paramsd and torqued learners on a recording and prints the learned values |
 | `replay_localization` | `[--steering s.json] [--lag-cache live_delay.json] <out.csv> <events.bin...>` | Feeds a recording, in time order, through the same code as the board's `locationd` (the pose Kalman filter and lagd), writes one CSV row per IMU batch, and at the end prints a yaw-rate comparison against the CAN, the lagd result and the board's recorded lagd state. Give the route's `params/steering.json` and `params/live_delay.json` to start lagd as `locationd` did; without them lagd starts from scratch. It needs a recording with IMU records |
 | `extract_lateral_dataset` | `<out.csv> <events.bin...>` | One CSV row per `ControlState`, records read in time order. The CAN is decoded by the same `vehicle_can` as the runtime |
@@ -124,18 +124,16 @@ stretch starts from the real pose.
 
 It prints the reproduction score (overall and per speed band) on standard
 output. Give `-` as the output path when no CSV is needed. Besides the earlier
-columns, the CSV has `k_path` (the simulated path curvature), `delay` (the
-path delay the controller used), `nn` and `ff` (whether the learned torque
-model was blended in, and the feed-forward in lateral-acceleration units) and
-`bank` (the controller's road-bank estimate). For lane splits it has `ly0` and
-`ry0` (the simulated car's ego lines at x = 0, m, + right), `olp` and `orp`
-(the outer-left and outer-right line probabilities), `lw` (the planner's lane
-width), `dprob` (the lane path's share of the blend), `mp` (1 while the model
-path is used), `spw`, `sps` and `sref` (the split anchoring weight, its side,
-+1 right line and −1 left line, and the reference width, m) and `ty` (the
-target lateral position, m). Plant identification
-and how to read the score are in
-[Closed-loop replay](../docs/closed-loop-replay.md).
+columns, the CSV has `k_path` (the simulated path curvature), `delay` (the path
+delay the controller used), `ff` (the feed-forward in lateral-acceleration
+units) and `bank` (the controller's road-bank estimate). For lane splits it has
+`ly0` and `ry0` (the simulated car's ego lines at x = 0, m, + right), `olp` and
+`orp` (the outer-left and outer-right line probabilities), `lw` (the planner's
+lane width), `dprob` (the lane path's share of the blend), `mp` (1 while the
+model path is used), `spw`, `sps` and `sref` (the split anchoring weight, its
+side, +1 right line and −1 left line, and the reference width, m) and `ty` (the
+target lateral position, m). Plant identification and how to read the score are
+in [Closed-loop replay](../docs/closed-loop-replay.md).
 
 ## `replay_lateral_learners`
 
@@ -183,8 +181,6 @@ recorded driver torque, debounced as the controller does it.
   the score of `replay_closed_loop`
 - [Lane-line filter](../docs/lane-line-filter.md): the filter that
   `--lane-filter` weighs
-- [Lateral NN](../docs/lateral-nn.md): the torque model that `--lateral-nn`
-  loads
 - [Recording](../docs/recording.md): the route layout the replay tools read
 - [Host tests](../tests/README.md): the unit tests and Python checks
 - [Build and deploy](../docs/build-and-deploy.md): the host and board builds

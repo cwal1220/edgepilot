@@ -110,8 +110,7 @@ Esp12Values decode_esp12(const std::array<uint8_t, 8> &data) {
     // 실차 344샘플 회귀: 실측 = -1.022 x (curveYaw*v^2) + 0.158. 반전해 저장.
     values.lat_accel_mps2 = -(static_cast<float>(get_signal_le(data.data(), 0, 11)) * 0.01f - 10.23f);
     values.lat_accel_valid = get_signal_le(data.data(), 12, 1) == 0;
-    // 학습 토크 모델의 입력(long)이다. 학습 데이터(extract_lateral_dataset)도 이 값을 그대로 쓰므로 부호를 바꾸면
-    // 모델을 다시 학습해야 한다. 물리 부호(가속이 +인지)는 실측하지 않았다.
+    // 주행 로그와 extract_lateral_dataset만 쓴다. 물리 부호(가속이 +인지)는 실측하지 않았다.
     values.long_accel_mps2 = static_cast<float>(get_signal_le(data.data(), 13, 11)) * 0.01f - 10.23f;
     return values;
 }

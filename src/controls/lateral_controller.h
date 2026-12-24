@@ -5,7 +5,6 @@
 // (car/hyundai_can). 학습기 값, 보정 상태, lagd 지연을 받는다.
 
 #include <cstdint>
-#include <memory>
 #include <vector>
 
 #include "car/hyundai_can.h"
@@ -18,7 +17,6 @@
 #include "controls/control_params.h"
 #include "controls/drive_helpers.h"
 #include "controls/engagement.h"
-#include "controls/lateral_nn.h"
 #include "controls/lateral_target.h"
 #include "controls/lateral_torque.h"
 #include "controls/road_bank.h"
@@ -66,10 +64,6 @@ struct LateralControlOutput {
     float curvature_error = 0.0f;
     float normalized_output = 0.0f;
     float feedforward = 0.0f;
-    // 선형 피드포워드의 마찰 보상 몫(정규화 토크, TorqueController::friction_torque)
-    float friction_torque = 0.0f;
-    // 이번 틱 피드포워드를 학습한 토크 모델(nn_feedforward)이 냈다
-    bool nn_feedforward_used = false;
     int desired_torque = 0;
     int apply_torque = 0;
     bool steering_pressed = false;
@@ -122,16 +116,8 @@ public:
     float plan_delay_s() const;
     // 토크 컨트롤러가 측정과 비교하는 요청의 지연: torque_compare_delay가 0보다 크면 그 값, 아니면 경로 지연
     float torque_compare_delay_s() const;
-    // 학습한 토크 모델(docs/lateral-nn.md). 있으면 매 틱 목표 궤적 이력을 쌓고, nn_feedforward가 켜져 있으면 조향 중
-    // 피드포워드를 이 모델이 낸다. nullptr이면 선형 피드포워드만 쓴다.
-    void set_lateral_nn(std::shared_ptr<const LateralNnModel> model);
-    bool lateral_nn_loaded() const { return lateral_nn_ != nullptr; }
     // 토크 제어기가 유한하지 않은 입력으로 토크 0을 낸 틱 수(TorqueController::nonfinite_ticks)
     uint64_t torque_nonfinite_ticks() const { return torque_controller_.nonfinite_ticks(); }
-    // 지난 update에서 모델을 계산했으면 참이고, 그 입력(모델 파일의 features 순서). 계획 조건 학습 데이터를 만드는
-    // replay_controls --nn-inputs가 쓴다.
-    bool lateral_nn_evaluated() const { return nn_evaluated_; }
-    std::vector<float> lateral_nn_inputs() const { return nn_inputs_.last_inputs(); }
 
     // 차량 버튼/상태와 lane path를 바탕으로 LKAS 제어 결과와 CAN frame을 만든다. now_ns는 plan 나이를 재는 시각
     // (monotonic_now_ns 시간축, controlsd는 공유 상태를 다 읽은 직후)이고, 0이면 나이를 0으로 본다(캡처 시각이 없는 검사).
@@ -143,13 +129,8 @@ public:
 private:
     // update의 단계들(순서대로 부른다). 설명은 정의에 있다.
     PathAvailability debounce_path(const PathAvailability &path, double now_s);
-    // 곡률 범위: 학습한 토크 모델 입력을 [lo, hi]로 묶는다.
-    struct CurvatureBounds {
-        float lo = -kMaxCurvature;
-        float hi = kMaxCurvature;
-    };
     // 연이은 계획 사이의 출력 섞기. 새 계획(촬영 시각이 바뀐 것)이 오면 kTargetBlendTicks 틱 동안 직전 계획이 내는
-    // 값에서 새 계획이 내는 값으로 옮긴다. 목표 곡률(requested_curvature)과 학습한 토크 모델의 입력이 같이 쓴다.
+    // 값에서 새 계획이 내는 값으로 옮긴다. 목표 곡률(requested_curvature)과 저속 앞보기(laneless_min_lookahead)가 쓴다.
     struct TargetBlend {
         LateralTarget current;   // 지금 계획. 다음 계획이 오면 previous가 된다
         LateralTarget previous;  // 직전 계획. 유효했을 때만 섞는다(have_previous)
@@ -172,20 +153,9 @@ private:
     // Laneless 모드일 때만 부르며, 그 밖의 틱에는 requested_curvature가 이력(lookahead_history_)을 비운다.
     float laneless_min_lookahead(const LateralTarget &target, float speed_mps, float plan_age_s, float delay,
                                  float previous_delay, float plain);
-    // 학습한 토크 모델의 입력을 묶는 곡률 범위: 85도(avoid_lkas_fault_max_angle_deg)가 내는 곡률이고, 조향을 쉬는
-    // 틱에도 같다. 학습 데이터에는 그보다 큰 각도가 없어 외삽을 막는다. PID 목표는 묶지 않고, 그 너머 몫은
-    // 피드포워드에 선형으로 더한다(NnFeedforward::beyond_bound_lat_accel).
-    CurvatureBounds nn_angle_bounds(float speed_mps, const LiveLateralParams &live);
     // 조향 중인 틱의 토크. torque_in은 update가 채운 토크 제어기 입력(조향 여부·핸들 조작·안전 한계는 여기서 정한다).
     void steer(const VehicleCanState &vehicle_state, const TorqueController::Input &torque_in, double now_s,
-               bool steering_pressed, bool curvature_limited, float plan_curvature,
-               const TorqueController::NnFeedforward &nn, LateralControlOutput *result);
-    // 학습한 토크 모델의 피드포워드(토크). 이력을 쌓고 섞는 무게(nn_weight_)를 1초에 걸쳐 목표(켜짐·모델·조향 중이고
-    // 학습 속도 범위이며 학습에서 뺀 순간(차선 변경·회전·깜빡이)이 아니면 1)로 옮긴다. 무게가 있고 조향 중일 때만
-    // 값을, 아니면 NaN을 낸다.
-    float lateral_nn_feedforward(const LateralTarget &target, const VehicleCanState &vehicle_state, float speed_mps,
-                                 float plan_age_s, bool steering, const LiveLateralParams &live,
-                                 const CurvatureBounds &bounds);
+               bool steering_pressed, bool curvature_limited, float plan_curvature, LateralControlOutput *result);
     void update_saturation(float plan_curvature, float speed_mps, double now_s, bool steering_pressed,
                            bool curvature_limited, LateralControlOutput *result);
     void copy_torque_state(LateralControlOutput *result) const;
@@ -233,9 +203,6 @@ private:
     LateralControllerConfig config_{};
     Engagement engagement_;  // 결합 상태 기계(버튼, 해제·결합 거부, Panda 유예, 해제 예고)
     TorqueController torque_controller_;
-    std::shared_ptr<const LateralNnModel> lateral_nn_;
-    LateralNnInputs nn_inputs_;
-    float nn_weight_ = 0.0f;  // 선형 ↔ 모델 피드포워드를 섞는 무게(0..1, 1초 램프)
     TargetBlend target_blend_;
     // 최소 앞보기의 무게를 정하는 최근 원래 목표 곡률(최근 kLookaheadAverageTicks 틱 = 0.5초). 앞보기를 쓰지 않는
     // 틱에는 비운다.
@@ -246,7 +213,6 @@ private:
         int next = 0;
     };
     LookaheadHistory lookahead_history_;
-    bool nn_evaluated_ = false;
     LiveLateralParams live_{};
     bool live_vehicle_valid_ = true;
     float live_delay_s_ = 0.0f;

@@ -4,9 +4,9 @@
 // 온다. 1초마다 /api/learners를 읽는다.
 import {codeText, locale, t} from "./i18n.js";
 import {
-  clampToMeta, defaultOf, metaFor, onParamsChanged, params, reloadValues, sectionName, updateRuntime, valueOf,
+  clampToMeta, defaultOf, metaFor, onParamsChanged, params, reloadValues, sectionName, valueOf,
 } from "./param_state.js";
-import {conditionNoteList, effectsDetails, formatValue, paramEditor} from "./param_editor.js";
+import {effectsDetails, formatValue, paramEditor, unusedNote} from "./param_editor.js";
 import {
   actionButton, api, badges, confirmAction, DASH, deg, el, fitRange, helpText, infoTable, ms, note, num, poller, section,
   segmented, setBadge, sgn, sparkline, staleBadge, stateCard,
@@ -192,7 +192,7 @@ function quantityCard(key, switchKey, learner) {
       editor.modifiedBadge, editor.resetButton, editor.status),
     editor.control.element);
   const role = el("p.card-note.prior");
-  const conditions = conditionNoteList("steering", key, card);
+  const unusedReason = unusedNote("steering", key, card);
   const adopt = spec.adopt === false ? null : actionButton({icon: "↓", onclick: () => adoptLearned()});
   const adoptValue = () => (typeof spec.adopt === "function" ? spec.adopt(live) : spec.learned(live));
   const adoptTarget = () => (live ? clampToMeta(adoptValue(), meta, spec.digits) : NaN);
@@ -237,7 +237,7 @@ function quantityCard(key, switchKey, learner) {
   function render() {
     const auto = steering()[switchKey] === true;
     const manual = valueOf("steering", key);
-    const unused = conditions.update();
+    const unused = unusedReason.update();
     role.textContent = auto && meta.learned_role ? t("vehicle.role", {role: meta.learned_role}) : "";
     role.hidden = !role.textContent;
     if (!live) {
@@ -284,7 +284,7 @@ function quantityCard(key, switchKey, learner) {
     learnedRow,
     manualRow,
     role,
-    conditions.element,
+    unusedReason.element,
     meta.caution ? note(meta.caution, "warn") : null,
     adopt,
     el("footer.param-foot", {}, effectsDetails(meta, typeof valueOf("steering", key) === "boolean")),
@@ -498,7 +498,6 @@ export function createVehicleView() {
   let trendLoaded = false;
 
   const update = data => {
-    updateRuntime(data.runtime);
     calibration.update(data.calibration);
     if (!data.available) {
       notice.replaceChildren(el("p.group-note.warn", {text: t("vehicle.no_learners")}));

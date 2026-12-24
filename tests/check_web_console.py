@@ -52,13 +52,6 @@ from scripts.web_console.driving_models import SELECTION_FILE as DRIVING_SELECTI
 from scripts.web_console.driving_models import STATUS_PATH as DRIVING_STATUS_PATH
 from scripts.web_console.driving_models import DrivingModels
 from scripts.web_console.driving_models import read_choice as read_driving_choice
-from scripts.web_console.lateral_nn_models import (
-    MODEL_DIR,
-    SELECTION_FILE,
-    STATUS_PATH,
-    LateralNnModels,
-    read_choice,
-)
 from scripts.web_console.panda_update import (
     CONSOLE_REASONS,
     IMAGE_ERRORS,
@@ -73,7 +66,7 @@ from scripts.web_console.panda_update import (
     PandaUpdate,
     panda_image_info,
 )
-from scripts.web_console.param_metadata import PARAM_GROUPS, PARAM_METADATA, RUNTIME_FACTS, VEHICLE_TAB
+from scripts.web_console.param_metadata import PARAM_GROUPS, PARAM_METADATA, VEHICLE_TAB
 from scripts.web_console.param_store import ParamStore, group_paths, read_document
 from scripts.web_console.recordings import (
     MIN_FREE_BYTES,
@@ -208,8 +201,7 @@ def metadata_keys(group: str, key: str, meta: dict) -> set:
     keys.add(f"section.{meta['section']}")
     if meta.get("caution"):
         keys.add(f"caution.{meta['caution']}")
-    for kind in ("unused", "role"):
-        keys.update(f"{kind}.{condition['text']}" for condition in meta.get(kind, []))
+    keys.update(f"unused.{condition['text']}" for condition in meta.get("unused", []))
     return keys
 
 
@@ -431,39 +423,28 @@ class ParamMetadataTest(unittest.TestCase):
             self.assertEqual([name for name in sections if name not in used], [], f"{tab}: empty sections")
 
     def test_conditions_name_real_options(self):
-        """다른 항목에 따른 안내(unused·role, param_metadata.when): 조건의 항목이 있고 자기 자신이 아니며, 값은 그
-        항목이 가질 수 있는 것(켜고 끄는 항목은 bool, 숫자 항목은 범위 안의 수, 런타임 사실은 bool)이다. also도 같고
-        문구가 없다. 문구가 두 언어에 다 있는지는 I18nCatalogTest가 본다."""
+        """다른 항목 때문에 쓰이지 않는다는 안내(unused, param_metadata.when): 조건의 항목이 있고 자기 자신이 아니며,
+        값은 그 항목이 가질 수 있는 것(켜고 끄는 항목은 bool, 숫자 항목은 범위 안의 수)이다. 문구가 두 언어에 다
+        있는지는 I18nCatalogTest가 본다."""
         files = {group: read_document(path) for group, path in group_paths(ROOT / "params").items()}
-
-        def check(condition, group, key, name):
-            self.assertEqual(set(condition) - {"group", "also"}, {"key", "value", "text"}, name)
-            other_group, other_key, value = condition.get("group", group), condition["key"], condition["value"]
-            if other_group == "runtime":
-                self.assertIn(other_key, RUNTIME_FACTS, name)
-                self.assertIsInstance(value, bool, name)
-            else:
-                self.assertIn(other_key, files[other_group], name)
-                self.assertNotEqual((other_group, other_key), (group, key), name)
-                other = PARAM_METADATA[other_group][other_key]
-                if isinstance(files[other_group][other_key], bool):
-                    self.assertIsInstance(value, bool, name)
-                else:
-                    self.assertIsInstance(value, (int, float), name)
-                    self.assertNotIsInstance(value, bool, name)
-                    self.assertTrue(other["min"] <= value <= other["max"], name)
-            if "also" in condition:
-                self.assertEqual(condition["also"]["text"], "", name)
-                check(condition["also"], group, key, f"{name} also")
-
         seen = 0
         for group, items in PARAM_METADATA.items():
             for key, meta in items.items():
-                for kind in ("unused", "role"):
-                    for condition in meta.get(kind, []):
-                        seen += 1
-                        self.assertTrue(condition["text"], f"{group}.{key} {kind}")
-                        check(condition, group, key, f"{group}.{key} {kind} {condition}")
+                for condition in meta.get("unused", []):
+                    seen += 1
+                    name = f"{group}.{key} {condition}"
+                    self.assertEqual(set(condition) - {"group"}, {"key", "value", "text"}, name)
+                    self.assertTrue(condition["text"], name)
+                    other_group, other_key, value = condition.get("group", group), condition["key"], condition["value"]
+                    self.assertIn(other_key, files[other_group], name)
+                    self.assertNotEqual((other_group, other_key), (group, key), name)
+                    other = PARAM_METADATA[other_group][other_key]
+                    if isinstance(files[other_group][other_key], bool):
+                        self.assertIsInstance(value, bool, name)
+                    else:
+                        self.assertIsInstance(value, (int, float), name)
+                        self.assertNotIsInstance(value, bool, name)
+                        self.assertTrue(other["min"] <= value <= other["max"], name)
         self.assertGreater(seen, 0)
 
     def test_vehicle_tab_matches_the_page(self):
@@ -721,35 +702,16 @@ class LearnerStateTest(unittest.TestCase):
         seq, _, payload = reader.read_payload()
         self.assertEqual((seq, len(payload)), (4, size))
 
-    def test_runtime_facts_follow_a_fresh_state(self):
-        """파라미터 안내가 보는 런타임 사실: controlsd가 학습한 토크 모델을 읽었는지(플래그). 상태가 없거나 낡으면
-        None이다(그때는 어느 조건도 참이 아니다)."""
+    def test_status_says_when_the_state_is_stale(self):
+        """차량 특성 탭은 낡은 상태면 몇 초 전 것인지 알리고(stale, age_s), 마지막 값(state)은 그대로 그린다."""
         monitor = self.monitor()
-        self.assertEqual(monitor.runtime_facts(), {"lateral_nn_loaded": None})
-        self.assertEqual(set(monitor.runtime_facts()), set(RUNTIME_FACTS))
-        loaded = 1 << LEARNER_FLAGS.index("lateral_nn_loaded")
-        publish(self.path, learner_payload(flags=loaded), seq=2)
-        self.assertEqual(monitor.runtime_facts(), {"lateral_nn_loaded": True})
-        publish(self.path, learner_payload(flags=0), seq=4)
-        self.assertEqual(monitor.runtime_facts(), {"lateral_nn_loaded": False})
-        publish(self.path, learner_payload(flags=loaded), seq=6, stamp=123)  # 오래전 상태
-        self.assertEqual(monitor.runtime_facts(), {"lateral_nn_loaded": None})
-
-    def test_polled_status_carries_the_runtime_facts(self):
-        """페이지는 폴링 응답의 runtime으로 안내를 갱신한다(param_state.updateRuntime). 페이지를 연 뒤에 controlsd가
-        모델을 읽어도 안내가 따라온다."""
-        monitor = self.monitor()
-        self.assertEqual(monitor.status()["runtime"], {"lateral_nn_loaded": None})
-        publish(self.path, learner_payload(flags=1 << LEARNER_FLAGS.index("lateral_nn_loaded")), seq=2)
-        self.assertEqual(monitor.status()["runtime"], {"lateral_nn_loaded": True})
-        publish(self.path, learner_payload(flags=0), seq=4, stamp=123)  # 낡은 상태는 모른다(None)
-        self.assertEqual(monitor.status()["runtime"], {"lateral_nn_loaded": None})
-        server = (WEB_CONSOLE / "console_server.py").read_text(encoding="utf-8")
-        self.assertEqual(server.count('"runtime": learners.runtime_facts()'), 1)  # 파라미터
-        self.assertIn('"runtime": learner["runtime"]', server)  # 학습 토크 모델(GET·POST가 같이 쓴다)
-        self.assertEqual(server.count("return lateral_nn_status()"), 2)
-        for module in ("lateral_nn_card.js", "vehicle_view.js"):
-            self.assertIn("updateRuntime(", (WEB_CONSOLE / "static" / module).read_text(encoding="utf-8"), module)
+        publish(self.path, learner_payload(steer_ratio=15.5), seq=2)
+        status = monitor.status()
+        self.assertEqual((status["available"], status["stale"]), (True, False))
+        self.publish(4, steer_ratio=15.5)  # 오래전 상태
+        status = monitor.status()
+        self.assertEqual((status["available"], status["stale"]), (True, True))
+        self.assertEqual(status["state"]["steer_ratio"], 15.5)
 
     def test_monitor_keeps_one_trend_row_per_publish(self):
         monitor = self.monitor()
@@ -1097,68 +1059,6 @@ class LaneChangeControlTest(unittest.TestCase):
         self.assertIn('const SIDES = ["left", "right"];', card)
 
 
-class LateralNnModelsTest(unittest.TestCase):
-    """학습 토크 모델 카드: 레포의 모델 파일 이름, 고르기 파일 읽기·쓰기, 거부, controlsd 상태, C++과 같은 경로·규칙."""
-
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        root = Path(self.temporary.name)
-        self.models_dir = root / "models"
-        shutil.copytree(ROOT / MODEL_DIR, self.models_dir)
-        self.selection = root / "params" / SELECTION_FILE
-        self.default = root / "params.defaults" / SELECTION_FILE
-        self.status_file = root / "status.json"
-        self.models = LateralNnModels(self.models_dir, self.selection, self.default, str(self.status_file))
-
-    def tearDown(self):
-        self.temporary.cleanup()
-
-    def test_paths_and_name_rule_match_cpp(self):
-        path_cc = cpp(ROOT / "src" / "common" / "lateral_nn_path.h")
-        self.assertIn(f'kLateralNnModelDir = "{MODEL_DIR.as_posix()}";', path_cc)
-        self.assertIn(f'kLateralNnSelectionFile = "{SELECTION_FILE}";', path_cc)
-        select_cc = cpp(ROOT / "src" / "controls" / "lateral_nn_select.cc")
-        self.assertIn(f'"EDGEPILOT_LATERAL_NN_STATUS", "{STATUS_PATH}"', select_cc)
-        self.assertEqual(json.loads((ROOT / "params" / SELECTION_FILE).read_text())["model"], "k7_hev_v4")
-        for name, ok in (("k7_hev_v3", True), ("Car-2.1", True), (".hidden", False), ("../x", False),
-                         ("a" * 64, True), ("a" * 65, False)):
-            self.selection.parent.mkdir(exist_ok=True)
-            self.selection.write_text(json.dumps({"model": name}))
-            self.assertEqual(read_choice(self.selection), (name, "") if ok else ("", "bad_name"), name)
-
-    def test_lists_the_model_files_by_name(self):
-        self.assertEqual(self.models.models(), ["k7_hev_v3", "k7_hev_v4"])
-        for name in ("k7_hev_v10.json", "k7_hev_v9.json", ".hidden.json", "notes.txt"):
-            (self.models_dir / name).write_text("{}")
-        self.assertEqual(self.models.models(), ["k7_hev_v3", "k7_hev_v4", "k7_hev_v9", "k7_hev_v10"],
-                         "숫자는 수로 정렬, 규칙 밖 이름은 뺀다")
-
-    def test_select_writes_the_choice_and_refuses_unknown(self):
-        self.assertEqual(self.models.status(controlsd_running=True)["selection_error"], "none")
-        (self.models_dir / "k7_hev_v4.json").write_text("{}")  # 고르기는 파일 내용을 읽지 않는다
-        self.models.select("k7_hev_v4")
-        status = self.models.status(controlsd_running=True)
-        self.assertEqual(json.loads(self.selection.read_text()), {"model": "k7_hev_v4"})
-        self.assertEqual((status["selected"], status["selection_error"]), ("k7_hev_v4", ""))
-        for name in ("k7_hev_v9", "../steering"):
-            with self.assertRaises(Refusal) as refused:
-                self.models.select(name)
-            self.assertEqual(refused.exception.code, "error.lateral_nn_unknown")
-        self.assertEqual(json.loads(self.selection.read_text()), {"model": "k7_hev_v4"}, "거부하면 그대로")
-
-    def test_status_reports_default_and_controlsd(self):
-        self.default.parent.mkdir()
-        self.default.write_text(json.dumps({"model": "k7_hev_v3"}))
-        self.assertIsNone(self.models.status(controlsd_running=True)["controlsd"])
-        self.status_file.write_text(json.dumps({"selected": "k7_hev_v4", "loaded": "k7_hev_v3", "path": "",
-                                                "error": "k7_hev_v4: bad", "inputs": 33, "unix_time": 1}))
-        status = self.models.status(controlsd_running=True)
-        self.assertEqual(status["default"], "k7_hev_v3")
-        self.assertEqual(status["controlsd"]["loaded"], "k7_hev_v3")
-        # controlsd는 읽을 때만 상태 파일을 쓴다: 멈춘 뒤에는 남은 파일을 쓰는 중으로 보이지 않는다
-        self.assertIsNone(self.models.status(controlsd_running=False)["controlsd"])
-
-
 class DrivingModelsTest(unittest.TestCase):
     """주행 모델 카드: models/*.axmodel 목록(기본 먼저, 규칙 밖 이름은 뺀다, 체크섬), 고르기 파일(이름과 체크섬), 결합·주행
     중 거부, 매니저 상태, manager.py와 같은 경로·규칙."""
@@ -1255,11 +1155,10 @@ class DrivingModelsTest(unittest.TestCase):
         self.assertEqual(server.count('"/api/driving_model"'), 2)
         self.assertEqual(server.count("return driving_model_status()"), 2)
         page = (STATIC_DIR / "console.js").read_text(encoding="utf-8")
-        self.assertIn("steering: () => [createLaneChangeCard(), createDrivingModelCard(), createLateralNnCard()]",
-                      page)
+        self.assertIn("steering: () => [createLaneChangeCard(), createDrivingModelCard()]", page)
         card = (STATIC_DIR / "driving_model_card.js").read_text(encoding="utf-8")
         self.assertIn('url: "/api/driving_model"', card)
-        self.assertIn("api.post(spec.url, {model: name})", (STATIC_DIR / "model_picker.js").read_text(encoding="utf-8"))
+        self.assertIn('api.post("/api/driving_model", {model: name})', card)
 
 
 class RecordingsTest(unittest.TestCase):
@@ -1928,11 +1827,9 @@ class StaticPageTest(unittest.TestCase):
                 calls.add((method.upper(), url))
             for url in re.findall(r"fetch\(\s*[`\"]([^`\"]+)[`\"]", text):
                 calls.add(("GET", url))
-            # 상태 카드(pollingCard)와 모델 고르기 카드가 읽는 곳. 모델 고르기 카드는 같은 곳에 POST도 한다.
+            # 상태 카드(pollingCard)가 읽는 곳
             for url in re.findall(r"\burl: \"(/api/[^\"]+)\"", text):
                 calls.add(("GET", url))
-                if module.name in ("driving_model_card.js", "lateral_nn_card.js"):
-                    calls.add(("POST", url))
         self.assertGreaterEqual(len(calls), 9)
         for method, url in sorted(calls):
             path = re.sub(r"\$\{[^}]+\}", "x", url).split("?", 1)[0]

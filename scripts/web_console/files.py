@@ -6,11 +6,10 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import stat
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, Tuple
+from typing import Any, Dict
 
 
 def env_path(name: str, default: str) -> Path:
@@ -23,10 +22,9 @@ def params_dir() -> Path:
     return env_path("EDGEPILOT_PARAMS_DIR", "params")
 
 
-def defaults_dir(directory: Path | None = None) -> Path:
+def defaults_dir(directory: Path) -> Path:
     """기본값 디렉터리: 파라미터 디렉터리 이름에 .defaults를 붙인 옆 디렉터리(params.defaults/, 업로드 스크립트가
     저장소의 params/에서 채운다)."""
-    directory = directory if directory is not None else params_dir()
     return directory.with_name(directory.name + ".defaults")
 
 
@@ -44,22 +42,6 @@ def read_json_or_none(path: Path) -> Dict[str, Any] | None:
         return read_json_object(path)
     except (OSError, ValueError):
         return None
-
-
-def read_model_choice(path: Path, pattern: re.Pattern, normalize: Callable[[str], str] = str) -> Tuple[str, str]:
-    """모델 고르기 파일(params/driving_model.json, params/lateral_nn.json)의 (이름, 오류). 파일이 없으면 ("", "none"),
-    읽을 수 없으면 unreadable, model이 글자가 아니면 no_model, normalize(이름)가 pattern에 맞지 않으면 bad_name이다."""
-    try:
-        document = read_json_object(path)
-    except FileNotFoundError:
-        return "", "none"
-    except (OSError, ValueError):
-        return "", "unreadable"
-    name = document.get("model")
-    if not isinstance(name, str):
-        return "", "no_model"
-    name = normalize(name)
-    return (name, "") if pattern.fullmatch(name) else ("", "bad_name")
 
 
 def write_text_atomic(path: Path, text: str) -> None:

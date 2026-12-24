@@ -95,10 +95,9 @@ by the angle-to-path lag (`--path-lag`, 0.11 s). The recorded side goes
 through the same delay, so a simulation that matches the recording does not
 drift. On the road the car's yaw follows the steering angle's curvature
 0.10–0.11 s later (cross-correlation with the IMU yaw rate on five drives
-from 2026-10-12 to 10-16, linear and learned feed-forward, 30–90 km/h; the
-ESP12 yaw rate is 0–8 ms later than the IMU). A pure delay, a first-order lag
-and the two combined reproduce it equally well (R² 0.94–0.98), so the replay
-uses the delay.
+from 2026-10-12 to 10-16, 30–90 km/h; the ESP12 yaw rate is 0–8 ms later than
+the IMU). A pure delay, a first-order lag and the two combined reproduce it
+equally well (R² 0.94–0.98), so the replay uses the delay.
 
 Every model frame (the plan, the lane lines and the road edges) is rotated and
 translated by that pose difference into the simulated car's frame before the
@@ -112,12 +111,11 @@ they are.
 
 The controller gets what controlsd gets, apart from the steering angle:
 
-- **ESP12** (yaw rate, lateral and longitudinal acceleration): decoded from the
-  recorded CAN with controlsd's filter and parser, plus the extra turning of
-  the simulated car (the path-curvature difference times `v` for the yaw rate,
-  times `v²` for the lateral acceleration). The road-bank estimate
-  (`lat_accel + yaw_rate * v`) therefore comes out as recorded, and with it
-  the learned torque model's roll inputs and `live_bank_compensation`.
+- **ESP12** (yaw rate and lateral acceleration): decoded from the recorded CAN
+  with controlsd's filter and parser, plus the extra turning of the simulated
+  car (the path-curvature difference times `v` for the yaw rate, times `v²` for
+  the lateral acceleration). The road-bank estimate (`lat_accel + yaw_rate * v`)
+  therefore comes out as recorded, and with it `live_bank_compensation`.
 - **lagd delay:** from the recorded `LocalizationState`, used while it is
   estimated (`ControlsTick::on_localization`).
 - **Plan age:** from the frame's capture time, as controlsd measures it.
@@ -207,12 +205,11 @@ angle (output error, resynchronised like the replay, gains by least squares)
 on five drives from 2026-10-12 to 10-16 explains the same 83% for delays of
 0–60 ms and `wn` 6–16, so the fit cannot pin the timing down. The plant was
 therefore chosen on timing: with the pose held (`--open-loop`) and the
-controller each drive actually ran (linear on the three drives up to 10-15,
-the learned model `k7_hev_v2` on the two of 10-16, as the routes carry it in
-`models/lateral_nn.json`), how late the simulated
-angle follows the controller's request, against the car:
+controller each drive actually ran (the two drives of 10-16 had another
+feed-forward), how late the simulated angle follows the controller's request,
+against the car:
 
-| Plant | Linear | Learned model | Mean error | R² |
+| Plant | Drives to 10-15 | Drives of 10-16 | Mean error | R² |
 | --- | ---: | ---: | ---: | ---: |
 | Car | 0.444 s | 0.563 s | | |
 | `wn` 10, `zeta` 4 (before) | 0.548 s | 0.640 s | +0.093 s | 0.973 |
@@ -254,14 +251,16 @@ comparison.
 - The optimum `SAD` could not be found with the earlier plant: the sweep
   improved monotonically towards `SAD = 0`, which the road does not support.
   With the current plant the lane-centre RMS in curves is lowest at a path
-  delay of about 0.33 s, near lagd's own with the linear feed-forward, and
-  rises on both sides. The sway keeps falling with a later read
-  ([Read lead](lateral-control.md#read-lead)).
+  delay of about 0.33 s, near lagd's own, and rises on both sides. The sway
+  keeps falling with a later read ([Read lead](lateral-control.md#read-lead)).
 
 **Structural.**
 
 - Driver torque up to 150 counts is left in free segments as an unmodelled
   disturbance (`--torque-diff` keeps what it did in the recording).
+- Most drives from 2026-10-16 to 12-13 were steered by a feed-forward that is
+  gone ([Recording](recording.md#route-layout)), so not even the recording's own
+  settings reproduce them.
 - The learned values (paramsd, torqued, lagd) are the recorded ones and do not
   react to the simulated car. lagd's delay is that of the controller that drove
   ([Read lead](lateral-control.md#read-lead)). A lasting side push keeps the

@@ -24,11 +24,6 @@ constexpr float kKpValues[] = {250.0f, 120.0f, 65.0f, 30.0f, 11.5f, 5.5f, 3.5f, 
 // 크다. 마찰 보상 deadzone과 직선 이득 배율을 저속에만 건다(params/README.md의 Low-speed wheel shake).
 // 조향각 deadzone은 횡가속으로 v^2에 비례해 커진다. 그대로 두면 80 km/h 위에서 마찰 보상의 90%가 사라지므로
 // 40 km/h부터 줄여 60 km/h에서 끈다.
-// 학습한 토크 모델에 마찰 보상을 거는 곡선 범위(|목표 횡가속|, m/s²): 앞 값 아래(직선)는 모델만, 뒤
-// 값부터 전부. 모델은 목표 궤적만 보고 추종 오차를 모른다(TorqueController::update). sunnypilot NNLC도 오차 응답을 높은
-// 횡가속에서만 섞는다(error_blend_factor, 1→2 m/s²); 여기서는 진입 부족이 0.4~1.5 m/s²에 있어 더 낮게 시작한다.
-constexpr float kNnCurveStartLatAccel = 0.2f;
-constexpr float kNnCurveFullLatAccel = 0.6f;
 constexpr float kDeadzoneFullSpeedMps = 40.0f / 3.6f;
 constexpr float kDeadzoneOffSpeedMps = 60.0f / 3.6f;
 // 직선 이득 배율은 10 m/s까지 다 쓰고 15 m/s에서 1로 돌린다.
@@ -69,10 +64,9 @@ float torque_output_limit(const SteeringParams &params) {
 }
 
 // openpilot LatControlTorque와 같은 형태로 조향 토크를 계산한다.
-int TorqueController::update(const Input &in, const SteeringParams &params, const NnFeedforward &nn) {
+int TorqueController::update(const Input &in, const SteeringParams &params) {
     const float speed_mps = in.speed_mps;
     const LiveLateralParams &live = in.live;
-    nn_feedforward_used_ = false;
     const VehicleModel model = VehicleModel::make(params, live);
     const float actual_curvature =
         estimate_actual_curvature(speed_mps, in.steering_angle_deg, model, in.yaw_rate_rad_s, in.yaw_rate_valid);
@@ -108,7 +102,6 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
         p_ = i_ = f_ = 0.0f;
         normalized_output_ = 0.0f;
         feedforward_ = 0.0f;
-        friction_torque_ = 0.0f;
         active_ticks_ = 0;
         return 0;
     }
@@ -140,24 +133,8 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
         feedforward += in.road_bank_lat_accel;
     // opendbc get_friction: 토크 공간 마찰 계수를 latAccelFactor로 횡가속 공간에 옮긴다
     const float friction = tuning.friction * tuning.lat_accel_factor;
-    const float friction_term = interp(apply_deadzone(control_error + kJerkGain * jerk_filtered_, lat_accel_deadzone),
-                                       {-kFrictionThreshold, kFrictionThreshold}, {-friction, friction});
-    feedforward += friction_term;
-    friction_torque_ = friction_term / tuning.lat_accel_factor;
-    const float w = clamp_float(nn.weight, 0.0f, 1.0f);
-    if (std::isfinite(nn.torque) && w > 0.0f) {
-        // 학습한 토크 모델: 목표 궤적에 드는 토크를 직접 낸다. 편향(직진 토크), 롤·편경사(입력)와 동특성(학습한 궤적
-        // 창)이 그 안에 있어 위 선형 피드포워드를 대신한다. PID와 같은 횡가속 공간으로 옮겨 섞는다.
-        // 마찰 보상은 곡선에서 남긴다: 모델은 추종 오차를 모르므로 차가 늦을 때 붙는 오차 방향 토크를 내지 못한다
-        // (곡선 진입 횡가속이 요구에 못 미쳤다, docs/lateral-nn.md). 직선에서는 모델만 쓴다(오차 잡음에 토크가 흔들려
-        // 모델의 매끄러움을 잃는다). sunnypilot NNLC의 friction_override와 같은 항이다.
-        // 모델 입력을 85도 곡률에서 묶었으면 그 너머 목표 횡가속은 선형(기울기 1)으로 더한다(nn.beyond_bound_lat_accel).
-        const float curve =
-            interp(std::fabs(desired_lat_accel), {kNnCurveStartLatAccel, kNnCurveFullLatAccel}, {0.0f, 1.0f});
-        feedforward +=
-            w * (nn.torque * tuning.lat_accel_factor + nn.beyond_bound_lat_accel + curve * friction_term - feedforward);
-        nn_feedforward_used_ = true;
-    }
+    feedforward += interp(apply_deadzone(control_error + kJerkGain * jerk_filtered_, lat_accel_deadzone),
+                          {-kFrictionThreshold, kFrictionThreshold}, {-friction, friction});
 
     // 저속 직선에서만 비례 이득을 torque_straight_kp_scale배로 낮춘다. 회전 진입은 지금 요청이, 회전 탈출은 지연
     // 비교 대상이 곡률을 들고 있어 회전 내내 원래 이득이다.
@@ -177,7 +154,6 @@ int TorqueController::update(const Input &in, const SteeringParams &params, cons
         p_ = i_ = f_ = 0.0f;
         normalized_output_ = 0.0f;
         feedforward_ = 0.0f;
-        friction_torque_ = 0.0f;
         return 0;
     }
     // 출력과 적분기는 MDPS가 실제로 따르는 토크(steer_torque_max)에서 묶는다. 정규화는 384 기준 그대로라 한계는
@@ -229,16 +205,6 @@ float VehicleModel::curvature_at_angle(float speed_mps, float steering_angle_deg
     float result = curvature(deg_to_rad(steering_angle_deg - angle_offset_deg), speed_mps);
     if (use_roll) result += roll_compensation(speed_mps);
     return -result;
-}
-
-// curvature_at_angle의 곡률 = -(1 rad당 곡률 · (각도 - 영점) + 롤 보정)을 각도로 푼다.
-AngleMap VehicleModel::angle_map(float speed_mps) const {
-    const float per_rad = curvature(1.0f, speed_mps);
-    const float roll = use_roll ? roll_compensation(speed_mps) : 0.0f;
-    AngleMap map;
-    map.gain = rad_to_deg(-1.0f / per_rad);
-    map.offset = rad_to_deg(-roll / per_rad) + angle_offset_deg;
-    return map;
 }
 
 // 현재 조향각·속도에서 차량 모델로 실제 곡률을 낸다(상류 controlsd self.curvature, 현대·기아와 같음). 상류처럼

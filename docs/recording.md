@@ -104,7 +104,6 @@ The layout:
 flowchart LR
     route["route directory"] --> manifest["manifest.json"]
     route --> params["params/<br>parameter files"]
-    route --> models["models/<br>lateral_nn.json"]
     route --> events["events/"]
     events --> e0["000.bin, 001.bin, ...<br>60 s each"]
     route --> segments["segments/"]
@@ -112,20 +111,23 @@ flowchart LR
     s0 --> video["road.h264"]
     s0 --> index["frames.bin"]
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
-    class route,manifest,params,models,events,e0,segments,s0,video,index proc
+    class route,manifest,params,events,e0,segments,s0,video,index proc
 ```
 
 | Path | Holds |
 | --- | --- |
 | `manifest.json` | `version`, `complete`, `video_codec` (`"h264"`), `width`, `height`, `fps`, `bitrate`, `segment_seconds` (60), `video_frames`, `event_records` |
 | `params/` | a copy of every `*.json` in the parameter directory when the route started, and of the torqued cache `live_torque_parameters.bin` |
-| `models/lateral_nn.json` | a copy of the learned torque model chosen when the route started ([Lateral NN](lateral-nn.md)), so a replay can use the model that drove; `params/lateral_nn.json` names it |
 | `events/NNN.bin` | the event log, one 60 s chunk per file |
 | `segments/NNN/road.h264` | the H.264 stream of one segment, starting with its SPS and PPS so it decodes alone |
 | `segments/NNN/frames.bin` | the frame index of that segment |
 
 - The manifest is written with `"complete": false` when the route starts and
   rewritten when it closes.
+- Routes from 2026-10-16 on can also hold `models/lateral_nn.json` and
+  `params/lateral_nn.json`, the files of a learned torque feed-forward that has
+  been removed. Nothing reads them. It steered most drives up to 12-13
+  (`hud_flags` bit 12), so a replay does not reproduce their torque.
 - A new segment starts at the first keyframe at or after 60 s. With the 1 s
   GOP a segment is 60-61 s long, and usually 1220 frames (about 61 s), because
   1200 frames take just under 60 s.
@@ -138,12 +140,12 @@ The active route is written to tmpfs (`/tmp/record_staging`,
 `EDGEPILOT_RECORD_STAGING`), so SD card latency spikes cannot block the writer.
 Each closed file is moved to `recordings/` in the install directory on the SD
 card (`EDGEPILOT_RECORD_ROOT`); the rest of the route follows when it closes.
-The parameter snapshot, the model copy and a first `manifest.json` reach the
-card as soon as the route starts, so a drive that ends with the power cut still
-keeps them; the closing manifest replaces the first one. The first manifest is
-copied, not moved: a move deletes its source when it finishes, and on a route
-closed within moments of starting it deleted the closing manifest written to
-the same path in the meantime, leaving `"complete": false` on the card.
+The parameter snapshot and a first `manifest.json` reach the card as soon as
+the route starts, so a drive that ends with the power cut still keeps them; the
+closing manifest replaces the first one. The first manifest is copied, not
+moved: a move deletes its source when it finishes, and on a route closed within
+moments of starting it deleted the closing manifest written to the same path in
+the meantime, leaving `"complete": false` on the card.
 
 - The mover copies 1 MiB at a time, syncs each chunk, keeps to 3 MiB/s, and
   runs at idle IO priority. A plain copy piled up dirty pages and held the SD

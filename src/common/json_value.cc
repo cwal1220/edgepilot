@@ -78,7 +78,8 @@ private:
         if (c == '[') return array(out, depth);
         if (c == '"') {
             out->type_ = JsonValue::Type::String;
-            return string(&out->string_);
+            std::string ignored;  // 문자열 값을 읽는 곳은 없다: 문법만 본다
+            return string(&ignored);
         }
         if (c == 't' || c == 'f') {
             out->type_ = JsonValue::Type::Bool;

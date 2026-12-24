@@ -516,11 +516,12 @@ behind a seqlock; a queue holds up to 64 CAN batches in order. In rehearsal,
 | `edgepilot_manager_state` | `ManagerState` | latest | `manager.py` | `overlayd`, web console |
 
 The layouts are in `src/common/ipc_messages.h`, the channels in
-`src/common/ipc_channels.h`. Four plain files sit beside them:
-`edgepilot_panda_status.json` (`pandad` to the web console),
-`edgepilot_lateral_nn_status.json` (`controlsd` to the web console: which
-learned torque model it loaded, or why not), and `edgepilot_panda_flash` and
-`edgepilot_calibration_reset` (the web console to `pandad` and `modeld`).
+`src/common/ipc_channels.h`. Six plain files sit beside them. The web console
+reads `edgepilot_panda_status.json` (from `pandad`),
+`edgepilot_driving_model.json` (from `manager.py`) and `edgepilot_obd.json`
+(from `obdd`), and writes the requests `edgepilot_panda_flash` (to `pandad`),
+`edgepilot_calibration_reset` (to `modeld`) and
+`edgepilot_lane_change_request` (to `controlsd`).
 
 ## Related
 

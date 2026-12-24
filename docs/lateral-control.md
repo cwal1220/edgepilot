@@ -37,7 +37,6 @@ Each rule, where it lives, and where its evidence is:
 | The integrator is cleared while steering is inactive | `TorqueController::update` | [Integrator](#integrator) |
 | After a pause the error is ignored for the compare delay (0.3 s) | `TorqueController::update` | [Steering angle and LKAS fault protection](../params/README.md#steering-angle-and-lkas-fault-protection) |
 | Lower gain and a friction dead zone on slow straights | `lateral_torque.cc` | [Low-speed wheel shake](../params/README.md#low-speed-wheel-shake) |
-| Friction compensation stays in curves under the learned feed-forward | `lateral_torque.cc` | [Lateral NN](lateral-nn.md) |
 | Above 85° the steer request is cut for 120 ms after each 0.88 s, or rests in a turn the driver took over | `angle_fault_guard.*` | [Large steering angles](#large-steering-angles) |
 | A blinker turn is a turn; one lane change per blinker | `desire_helper.cc` | [Lane changes and turns](#lane-changes-and-turns) |
 | The turn signal stays on through a lane change | `desire_helper.cc`, `src/obd/` | [Turn signal](#turn-signal) |
@@ -240,9 +239,9 @@ sway by 30 to 50 %. The lane path got it on 2026-12-24 (not driven yet), after
 the motorway drives of 2026-12-22 and 12-23, on which the driver felt the sway
 and too much turn-in at curves.
 
-Closed-loop replay (`--torque-diff`) of eight Lane-mode drives with the linear
-feed-forward: 336 windows of 20 s on straights and 90 curves above 60 km/h
-(last two columns: 119 curves above 45 km/h).
+Closed-loop replay (`--torque-diff`) of eight Lane-mode drives: 336 windows of
+20 s on straights and 90 curves above 60 km/h (last two columns: 119 curves
+above 45 km/h).
 
 | Lead | Sway on straights, 0.3 to 0.7 Hz | Peak lateral acceleration above the road's at curve entry | Wheel past its hold angle at curve entry | Lane-centre RMS in curves | Inside offset at curve entry |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -257,11 +256,8 @@ feed-forward: 336 windows of 20 s on straights and 90 curves above 60 km/h
   curve four times as much as its average, so no fixed timing removes it.
 - **Lane changes** settle 0.4 s later, above 80 km/h 0.75 s.
 - **Side pushes** that change over 8 to 60 s move the car 26 to 30 % further.
-- **Learned feed-forward:** with the lead it still sways more than the linear
-  one without.
 - **lagd's delay** fell from 0.45 to 0.33 s over the two motorway drives, which
-  adds about a fifth to the sway. With the learned feed-forward it is 0.39 to
-  0.47 s.
+  adds about a fifth to the sway.
 - **Also tried:** other torque gains changed nothing, other path weights made
   the same trade, and more friction compensation added torque noise. The lead
   and a `torque_compare_delay` of 0.2 s together cut the sway by 35 %, but lagd
@@ -464,8 +460,6 @@ a disengagement never lasted more than 0.3 s, so the warning shows after
   comparisons ran in, and the camera lever
 - [Lane-line filter](lane-line-filter.md): the filter in front of the lane
   planner
-- [Lateral NN](lateral-nn.md): the learned feed-forward and its curve
-  friction
 - [K7 Panda port](k7-panda-port.md): the car's signals and the send gates
 - [Source layout](source-layout.md): where the planner and the controller
   live

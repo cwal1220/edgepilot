@@ -209,18 +209,17 @@ main {
 .info-table td.note { color: var(--faint); font-size: 12px; }
 .info-table td.warn { color: var(--warn); }
 
-/* 모델 고르기 목록(model_picker.js: 주행 모델, 학습 토크 모델): 줄 하나(파일 이름, 작은 설명, 배지)가 고르는 버튼(고른 것은 aria-pressed) */
-.nn-models { display: flex; flex-direction: column; gap: 6px; }
-.nn-model {
+/* 주행 모델 카드: 줄 하나(파일 이름, 체크섬 앞 8자와 크기, 배지)가 고르는 버튼(고른 것은 aria-pressed) */
+.model-list { display: flex; flex-direction: column; gap: 6px; }
+.model-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; padding: 8px 12px;
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-sunken);
   text-align: left; cursor: pointer;
 }
-.nn-model:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--btn-bg); }
-.nn-model[aria-pressed="true"] { border-color: #2b4d73; background: var(--accent-bg); cursor: default; }
-.nn-model-name { margin-right: 4px; color: var(--text); font: 600 13px var(--mono); overflow-wrap: anywhere; }
-/* 주행 모델 카드: 체크섬 앞 8자와 크기 */
-.nn-model-meta { margin-right: 4px; color: var(--muted); font: 12px var(--mono); }
+.model-row:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--btn-bg); }
+.model-row[aria-pressed="true"] { border-color: #2b4d73; background: var(--accent-bg); cursor: default; }
+.model-name { margin-right: 4px; color: var(--text); font: 600 13px var(--mono); overflow-wrap: anywhere; }
+.model-meta { margin-right: 4px; color: var(--muted); font: 12px var(--mono); }
 
 /* 주행 기록 카드: 줄마다 고르기, 시작 시각, 길이, 크기, 배지(둘째 줄) */
 .recordings-all { display: flex; align-items: center; gap: 8px; width: max-content; margin-top: 12px; color: var(--muted); font-size: 13px; cursor: pointer; }

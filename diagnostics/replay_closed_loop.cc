@@ -4,7 +4,7 @@
 // 차체 좌표로 다시 돌려, 제어 변경이 거동에 반영된다.
 // 플랜트는 토크를 조향각 곡률(컨트롤러가 재는 값)로 내고, 차의 진행 곡률은 그것을 조향각 → 진행 지연만큼 늦춘
 // 것이다(실차 0.10~0.11 s). 자세 차이는 진행 곡률로 쌓는다. 녹화 쪽 진행도 녹화 조향각 곡률을 같은 만큼 늦춘다.
-// controlsd가 쓰는 입력 가운데 ESP12(요레이트·횡가속·종가속)는 녹화 CAN에서 시뮬 차가 벌어진 만큼 고쳐 넣고
+// controlsd가 쓰는 입력 가운데 ESP12(요레이트·횡가속)는 녹화 CAN에서 시뮬 차가 벌어진 만큼 고쳐 넣고
 // (편경사 추정이 녹화와 같다), lagd 지연은 녹화 locationd 상태에서 넣는다.
 // 운전자가 개입했거나 비활성인 틱은 실측 상태로 재동기화한다. 시뮬은 hands-off
 // 구간만 자유 주행하고 각 구간은 실제 자세에서 출발한다(seg 열이 구간 번호).
@@ -26,7 +26,6 @@
 //   --camera-shift D           카메라 장착 오프셋을 녹화보다 D m 바꾼 것처럼 모델 출력을 옮긴다
 //                              (예: 0.08로 달린 녹화로 0을 보려면 -0.08).
 //   --lane-filter W            차선선 시간 필터의 새 측정 가중(planning/lane_line_filter, 1이면 끈다).
-//   --lateral-nn m.json        학습한 토크 모델(docs/lateral-nn.md). --steering의 nn_feedforward가 켜져 있을 때 쓴다.
 //   --camera-lever a,b         카메라 레버 a − b·v²(m, kDefaultCameraLeverM). 0,0이면 카메라 점이 차체 축으로 나아간다.
 //   --split-anchor 0|1         차로가 갈라질 때 이어지는 선에 붙이기(LaneSplitConfig::enabled). 주지 않으면
 //                              --steering의 lane_split_anchor(기본 켬)를 따른다.
@@ -65,7 +64,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -79,7 +77,7 @@ constexpr float kLaneSureProbability = 0.3f;
 // 녹화가 본 차선 범위 밖은 외삽이라 신뢰 구간을 벗어난다.
 constexpr float kMaxDeviationY = 2.0f;
 constexpr float kMaxDeviationPsi = 0.15f;
-// 조향각(차량 모델) 곡률 → 요레이트 곡률 지연. 2026-10-12~10-16 주행 다섯(선형·학습 FF, 30~90 km/h)의 상관 최대가
+// 조향각(차량 모델) 곡률 → 요레이트 곡률 지연. 2026-10-12~10-16 주행 다섯(30~90 km/h)의 상관 최대가
 // 0.10~0.11 s(IMU, ESP12는 0~8 ms 더 늦다)이고, 순수 지연·1차 지연·둘을 합친 모양의 재현도가 같다(R² 0.94~0.98).
 constexpr float kDefaultPathLagS = 0.11f;
 // 카메라 레버(m) = a − b·v²(0 밑이면 0): 차선 MPC와 같은 잰 값(car_specs kCameraLeverM)이다. 0이면 카메라 점이 차체
@@ -100,10 +98,9 @@ struct Options {
     std::optional<std::array<float, kGainNodes>> gain_pts;
     std::optional<std::array<float, 3>> torque;  // factor, offset, friction
     const char *steering_path = nullptr;
-    const char *lateral_nn = nullptr;
     std::optional<std::array<float, 4>> lane_split;  // excess_start, excess_full, lookahead_s, ref_rc_s
-    int split_anchor = -1;   // -1이면 --steering의 lane_split_anchor
-    int split_blinker = -1;  // -1이면 --steering의 lane_split_follow_blinker
+    int split_anchor = -1;                           // -1이면 --steering의 lane_split_anchor
+    int split_blinker = -1;                          // -1이면 --steering의 lane_split_follow_blinker
     float camera_shift = 0.0f;
     float wn = 16.0f, zeta = 3.0f;
     float path_lag = kDefaultPathLagS;
@@ -119,8 +116,8 @@ struct Options {
                  "usage: %s [--open-loop] [--wn W] [--zeta Z] [--delay N] [--gain G | --gain-pts a,b,c,d]\n"
                  "       [--torque-diff] [--path-lag S] [--sad S] [--kp KP] [--ki KI] [--laf LAF] [--driver-high T]\n"
                  "       [--driver-low T] [--driver-release N] [--steering steering.json] [--camera-shift D]\n"
-                 "       [--torque factor,offset,friction] [--lane-filter W] [--lateral-nn m.json]\n"
-                 "       [--camera-lever a,b] [--split-anchor 0|1] [--split-blinker 0|1]\n"
+                 "       [--torque factor,offset,friction] [--lane-filter W] [--camera-lever a,b]\n"
+                 "       [--split-anchor 0|1] [--split-blinker 0|1]\n"
                  "       [--lane-split start,full,lookahead,ref_rc] [--mdps-cap T] [--steer-torque-max N]\n"
                  "       <out.csv|-> <events.bin...>\n",
                  argv0);
@@ -178,8 +175,6 @@ Options parse_options(int argc, char **argv) {
         } else if (args.is("--lane-filter")) {
             optional(&o.lane_filter, 0.0, 1.0);
             if (*o.lane_filter <= 0.0f) args.fail();
-        } else if (args.is("--lateral-nn")) {
-            o.lateral_nn = args.value();
         } else if (args.is("--path-lag")) {
             args.read(&o.path_lag, 0.0, 1.0);
         } else if (args.is("--camera-lever")) {
@@ -358,8 +353,8 @@ int main(int argc, char **argv) {
 
     // 2026-10-17 다시 식별(docs/closed-loop-replay.md). 녹화 토크 → 조향각 횡가속의 개루프 맞춤은 지연 0~60 ms,
     // wn 6~16의 여러 모양이 R² 0.83으로 같아 시간을 정하지 못한다. 그래서 자세를 고정한 재생에서 녹화 당시
-    // 컨트롤러(선형 주행 셋은 선형, 10-16 둘은 학습 토크 모델)의 요구 → 시뮬 조향각 지연이 실차와 맞는 것을 골랐다:
-    // 선형 0.444 s(실차 0.444), 학습 FF 0.551 s(0.563), 재현 R² 0.973(이전 wn 10·zeta 4는 0.548/0.640 s로 0.1 s
+    // 컨트롤러의 요구 → 시뮬 조향각 지연이 실차와 맞는 것을 골랐다: 10-15까지 세 주행 0.444 s(실차 0.444),
+    // 피드포워드가 달랐던 10-16 두 주행 0.551 s(0.563), 재현 R² 0.973(이전 wn 10·zeta 4는 0.548/0.640 s로 0.1 s
     // 느렸다). 이득은 같은 맞춤의 노드별 최소제곱(3 m/s는 데이터가 없어 이전 값). 이전 곡선(1.05/0.525/1.05/1.80,
     // 10-03·10-04 차선 주행의 R²로 고른 것)과 8 m/s 아래만 다르다.
     const float default_gain[kGainNodes] = {1.05f, 0.385f, 1.04f, 1.74f};
@@ -385,19 +380,6 @@ int main(int argc, char **argv) {
     cfg.force_engaged = true;
     cfg.steering_params = steering;
     LateralController controller(cfg);
-    if (opt.lateral_nn != nullptr) {
-        auto nn = std::make_shared<LateralNnModel>();
-        std::string error;
-        if (!nn->load(opt.lateral_nn, &error)) {
-            std::fprintf(stderr, "lateral nn: %s\n", error.c_str());
-            return 1;
-        }
-        controller.set_lateral_nn(nn);
-    } else if (steering.nn_feedforward) {
-        std::fprintf(stderr,
-                     "warning: nn_feedforward is on but no --lateral-nn model is given; the replay uses the "
-                     "linear feed-forward\n");
-    }
     PathHoldGate path_gate;
     long laf_ignored_learner_states = 0;  // --laf를 줬는데 녹화가 torqued를 써 컨트롤러가 학습 배율을 쓴 LearnerState
 
@@ -411,13 +393,12 @@ int main(int argc, char **argv) {
     }
     // lane_y는 시뮬 차체 기준 차선 중앙 오프셋이다. dy와 달리 녹화 주행을
     // 기준으로 삼지 않아 설정 간 A/B에 편향이 없다. k_path는 시뮬 차의 진행 곡률(k_sim을 조향각 → 진행 지연만큼 늦춘
-    // 것), delay는 컨트롤러가 쓴 경로 지연, nn과 ff는 학습한 토크 모델을 섞었는지와 피드포워드(횡가속 공간), bank는
-    // 컨트롤러의 편경사 추정이다.
+    // 것), delay는 컨트롤러가 쓴 경로 지연, ff는 피드포워드(횡가속 공간), bank는 컨트롤러의 편경사 추정이다.
     if (out)
         std::fprintf(out,
                      "t,seg,v_kph,active,block,k_des,k_sim,k_rec,a_cmd,a_act,"
                      "angle_sim,angle_rec,t_des,t_apply,t_rec,driver,active_rec,dy,dpsi,"
-                     "lane_y,lane_ok,clamped,k_path,delay,nn,ff,bank,ly0,ry0,olp,orp,lw,dprob,mp,spw,sps,ty,sref\n");
+                     "lane_y,lane_ok,clamped,k_path,delay,ff,bank,ly0,ry0,olp,orp,lw,dprob,mp,spw,sps,ty,sref\n");
     // 진행 곡률: 시뮬과 녹화의 조향각 곡률을 같은 지연선에 지나게 해, 시뮬이 녹화와 같으면 자세 차이도 0이다
     const int path_lag_frames = static_cast<int>(std::lround(opt.path_lag / kDtCtrl));
     DelayLine sim_path(path_lag_frames), rec_path(path_lag_frames);
@@ -481,7 +462,7 @@ int main(int argc, char **argv) {
         vehicle.steering_angle_deg = angle_sim;
         vehicle.driver_torque = ex.driver_torque;
         // ESP12: 녹화 값에 시뮬 차가 녹화 차보다 더 도는 만큼(직전 틱의 진행 곡률 차이)을 더한다. 편경사 추정(횡가속 +
-        // 요레이트·v)에서는 그 몫이 지워져 녹화와 같은 편경사가 나온다. 속도가 녹화 그대로라 종가속도 그대로 쓴다.
+        // 요레이트·v)에서는 그 몫이 지워져 녹화와 같은 편경사가 나온다.
         const bool esp12_fresh =
             recorded_vehicle.esp12_time_s > 0.0 && sim_t - recorded_vehicle.esp12_time_s <= kEsp12MaxAgeS;
         vehicle.yaw_rate_valid = esp12_fresh && recorded_vehicle.yaw_rate_valid;
@@ -490,7 +471,6 @@ int main(int argc, char **argv) {
             // 요레이트는 ESP12 관례(왼쪽 +), 곡률과 횡가속은 제어 관례(오른쪽 +)다
             vehicle.yaw_rate_rad_s = recorded_vehicle.yaw_rate_rad_s - path_deviation * v_mps;
             vehicle.lat_accel_mps2 = recorded_vehicle.lat_accel_mps2 + path_deviation * v_mps * v_mps;
-            vehicle.long_accel_mps2 = recorded_vehicle.long_accel_mps2;
         }
         // lagd 지연: controlsd처럼 확정인 추정을 쓰고, locationd가 멈추면 마지막 값을 쓴다(ControlsTick::on_localization)
         controller.set_live_delay(
@@ -605,16 +585,16 @@ int main(int argc, char **argv) {
             const float outer_right_prob = have_model ? ms_sim.lane_probabilities[3] : 0.0f;
             std::fprintf(out,
                          "%.3f,%d,%.2f,%d,%s,%.6f,%.6f,%.6f,%.4f,%.4f,%.3f,%.3f,"
-                         "%d,%d,%d,%d,%d,%.4f,%.5f,%.4f,%d,%d,%.6f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,"
+                         "%d,%d,%d,%d,%d,%.4f,%.5f,%.4f,%d,%d,%.6f,%.3f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,"
                          "%.3f,%.3f,%d,%.3f,%d,%.3f,%.3f\n",
                          sim_t - route_t0, resync ? 0 : segment, ex.v_kph, r.active ? 1 : 0,
                          block_reason_name(r.active_block), r.desired_curvature, k_sim, ex.k_rec, a_cmd, a_act,
                          angle_sim, ex.angle_rec, r.desired_torque, r.apply_torque, ex.apply_rec, ex.driver_torque,
                          static_cast<int>(ex.active_rec), dy, dpsi, lane_y, lane_ok ? 1 : 0, clamped, k_path,
-                         controller.plan_delay_s(), r.nn_feedforward_used ? 1 : 0, r.feedforward,
-                         controller.road_bank_lat_accel(), left_y0, right_y0, outer_left_prob, outer_right_prob,
-                         target.lane_width_m, target.lane_d_prob, target.uses_model_path ? 1 : 0,
-                         target.lane_split_weight, target.lane_split_side, target.target_y_m, target.lane_split_ref_m);
+                         controller.plan_delay_s(), r.feedforward, controller.road_bank_lat_accel(), left_y0, right_y0,
+                         outer_left_prob, outer_right_prob, target.lane_width_m, target.lane_d_prob,
+                         target.uses_model_path ? 1 : 0, target.lane_split_weight, target.lane_split_side,
+                         target.target_y_m, target.lane_split_ref_m);
         }
         clamped = 0;
     };

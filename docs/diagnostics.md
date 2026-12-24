@@ -42,13 +42,13 @@ flowchart LR
 
 The replay tools never write onto a recording. An output path (the first
 argument of `replay_planner`, `replay_closed_loop`, `replay_localization` and
-`extract_lateral_dataset`, and the `--dump`, `--nn-inputs`, `--outputs`,
-`--torque-outputs` and `--torque-cache` files) that is an event log or frame
-index, or lies inside a route folder (one with `events/` or `manifest.json`, up
-to three levels up), is refused with exit code 2
-(`diagnostics/tool_output.h`). A forgotten output argument used to truncate
-the route's `events/000.bin` (2026-10-17, 10-21). Write outputs elsewhere, and
-copy a route's `params/live_torque_parameters.bin` before handing it to
+`extract_lateral_dataset`, and the `--dump`, `--outputs`, `--torque-outputs`
+and `--torque-cache` files) that is an event log or frame index, or lies inside
+a route folder (one with `events/` or `manifest.json`, up to three levels up),
+is refused with exit code 2 (`diagnostics/tool_output.h`). A forgotten output
+argument used to truncate the route's `events/000.bin` (2026-10-17, 10-21).
+Write outputs elsewhere, and copy a route's
+`params/live_torque_parameters.bin` before handing it to
 `replay_lateral_learners --torque-cache`.
 
 ## Lateral planner replay
@@ -96,29 +96,19 @@ the board's output with the tools built by `scripts/run_host_tests.sh --linux`
 (`build-linux-test/bin`), which use the board's compiler. The dump has a line
 per tick: the state, the torque and curvature, the
 HUD flags, the wheel angle, the driver torque, the torque controller's
-feed-forward and its friction share (`fr`, normalised torque; nnlc subtracts
-it from the target, see [Lateral NN](lateral-nn.md)), the tick time and the
-frames sent. It also reports how often
+feed-forward, the tick time and the frames sent. It also reports how often
 engaged, active and desire agree with the recorded `ControlState`, and warns
-when, while both steer, the path source (`Laneless`) or the use of the learned
-torque model differs in more than 10 % of the ticks: the route's `params/` and
-`models/` copies are taken when the route starts, so a setting changed while
-driving is not in them. A route engaged before recording started needs
-`--force-engaged`. The cruise state is estimated from the driver's SET/RES, so
-to look at the cruise, start the replay before that session begins.
+when, while both steer, the path source (`Laneless`) differs in more than 10 %
+of the ticks: the route's `params/` copy is taken when the route starts, so a
+setting changed while driving is not in it. A route engaged before recording
+started needs `--force-engaged`. The cruise state is estimated from the
+driver's SET/RES, so to look at the cruise, start the replay before that
+session begins.
 
 ```sh
 R=<route>; ./build-host/bin/replay_controls --steering $R/params/steering.json \
   --cruise $R/params/adaptive_cruise.json --dump out.txt $R/events/*.bin
 ```
-
-`--lateral-nn` loads the learned torque model ([Lateral NN](lateral-nn.md)):
-the route's own copy is `$R/models/lateral_nn.json`. It takes effect only when
-the `--steering` file turns `nn_feedforward` on, so two runs with
-`--force-engaged`, one with the switch off and one with it on, compare the two
-feed-forwards on the same inputs. With the switch on and no model, the tool
-warns and runs the linear feed-forward. `replay_closed_loop` takes the same
-option.
 
 ## Refactor checks
 
@@ -185,8 +175,8 @@ latest snapshot once per loop and missed about 4 % of them, in short runs where
 it handled a video frame. It joins the CAN
 state decoded by the runtime's own `vehicle_can`, so signs and scaling match
 the board exactly. Records are read in time order
-(`recording/time_ordered_events.h`), so each row sees the CAN and the model
-frame that had arrived by then:
+(`recording/time_ordered_events.h`), so each row sees the CAN that had arrived
+by then:
 
 ```sh
 cmake --build build-host --target extract_lateral_dataset -j2
@@ -204,41 +194,25 @@ The columns are:
 - ESP12 lateral and longitudinal acceleration and yaw rate;
 - the live bank estimate and its roll equivalent;
 - requested and measured curvature;
-- the NNFF-style future values `la_p03..p15` / `roll_p03..p15`, taken from the
-  recorded model plan;
 - the EPS state from MDPS12: `toi_active` (the MDPS takes the LKAS torque),
   `steer_fault`, and `eps_out_tq`, the torque the MDPS actually applies (raw
   minus 2048, in the DBC's 0.1 units; 0 while MDPS12 is stale);
-- `blinker`, for picking training samples;
-- `nn_ff`, set where the learned torque model gave the feed-forward
-  (`hud_flags` bit 12), so training can leave those ticks out.
+- `blinker`, 1 while either turn signal is on.
 
 The event log is not in time order: recordd writes the queued CAN first and
 then the latest state snapshots, each stamped by its publisher. On the 10-15
 route a `ControlState` is written up to 14 ms after the CAN that follows it.
 `ModelState` is up to 21 ms out of order there, and `Localization` up to
 39 ms. Read in file order, a quarter of the rows lost the speed and the EPS
-state, because the CAN looked newer than the row. 9 % of the active rows also
-had a model frame from the future, and the training dropped those. Reading
-through `TimeOrderedEvents` gives 15 % more training samples.
-`TimeOrderedEvents` reorders within a 0.5 s window, so a route is never held
-in memory.
+state, because the CAN looked newer than the row.
 
-Two deviations from the runtime are deliberate:
+One deviation from the runtime is deliberate: the bank filter runs at row rate
+with a `dt`-derived alpha, rather than the controller's fixed 100 Hz step.
 
-- The bank filter runs at row rate with a `dt`-derived alpha, rather than the
-  controller's fixed 100 Hz step.
-- Future lateral acceleration is `v * dpsi/dt` off the plan's yaw angles,
-  because the recorded `ModelState` has no plan acceleration.
-
-Both were checked against known results. Straight-line bank reproduces -0.178
-on the 2026-08-28 route (logged: -0.176), and the total-least-squares torque
-fit over the 2026-08-19 route returns `latAccelFactor` 4.00, the value that
-route was fit to.
-
-The separate [edgepilot-nnlc][nnlc] repository trains the
-[lateral NN](lateral-nn.md) on these files; its [data format][nnlc-format]
-describes every column.
+The output was checked against known results. Straight-line bank reproduces
+-0.178 on the 2026-08-28 route (logged: -0.176), and the total-least-squares
+torque fit over the 2026-08-19 route returns `latAccelFactor` 4.00, the value
+that route was fit to.
 
 ## HUD snapshots
 
@@ -337,8 +311,6 @@ The numbers of the current model are in
   response simulated
 - [Rehearsal](rehearsal.md): replaying a recorded drive through the whole
   runtime on the board
-- [Lateral NN](lateral-nn.md): the torque model trained on the extracted
-  dataset, which `replay_controls --lateral-nn` loads
 - [Recording](recording.md): the route layout the tools read
 - [HUD](hud.md): what the renderer that `hud_snapshot` runs draws, and the
   alert sounds
@@ -350,6 +322,3 @@ The numbers of the current model are in
   `alert_sound_preview` writes
 - [K7 Panda port](k7-panda-port.md): the K7 CAN signals that the replays decode
   with `vehicle_can`
-
-[nnlc]: https://github.com/cwal1220/edgepilot-nnlc
-[nnlc-format]: https://github.com/cwal1220/edgepilot-nnlc/blob/main/docs/data-format.md

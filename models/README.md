@@ -34,7 +34,6 @@ flowchart TB
 | File | What it is |
 | --- | --- |
 | `supercombo.axmodel` | the model `modeld` loads |
-| `lateral_nn/<car>_v<version>.json` | the learned steering torque models `controlsd` chooses from |
 | `manifest.sha256` | SHA-256 manifest for the tracked files |
 | `.gitignore` | keeps a `work/` folder out of git |
 
@@ -48,24 +47,6 @@ it on the board as `/root/edgepilot/models/supercombo.axmodel`.
 `models/` as `<name>.axmodel` can be chosen on the web console's Steering tab
 ([Start the runtime](../docs/runtime.md#start-the-runtime)); the manager falls
 back to the default when the chosen one keeps failing to load.
-
-`lateral_nn/` holds the torque feed-forward models of
-[Lateral NN](../docs/lateral-nn.md), one file per car and version, copied from
-the separate [edgepilot-nnlc][nnlc] repository's `models/`:
-
-| File | Trained |
-| --- | --- |
-| `k7_hev_v3.json` | the trajectory that happened, 33 inputs, three nets, without the friction share the controller adds in curves |
-| `k7_hev_v4.json` | the controller's runtime inputs (`replay_controls --nn-inputs`), 25 inputs without the steering angle, otherwise as `v3`; the default |
-
-The earlier `k7_hev_v1` and `v2` learned the torque that was sent, friction
-included, and were removed on 2026-10-17, here and in nnlc. Git history keeps
-them, and every route keeps the model it ran as `models/lateral_nn.json`.
-
-`params/lateral_nn.json` names the one `controlsd` uses, and the web console's
-Steering tab changes it. `recordd` copies the chosen file into every route.
-`scripts/upload_to_board.sh` sends the folder on every upload and leaves
-models that exist only on the board in place.
 
 ## Contract
 
@@ -193,5 +174,3 @@ Three things about Pulsar2 6.0 to know when checking a build:
   runtime on the board, with any model
 - [Build and deploy](../docs/build-and-deploy.md): the upload that copies the
   model to the board
-
-[nnlc]: https://github.com/cwal1220/edgepilot-nnlc

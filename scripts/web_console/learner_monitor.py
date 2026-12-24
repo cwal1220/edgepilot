@@ -31,7 +31,7 @@ LEARNER_FLAGS = (  # ipc_messages.h kLearner* 비트 순서
     "vehicle_inputs_ok", "vehicle_valid", "sensor_valid", "steer_ratio_valid",
     "stiffness_valid", "offset_average_valid", "offset_valid", "torque_inputs_ok",
     "torque_valid", "use_vehicle", "use_torque", "vehicle_restored", "torque_restored", "use_delay",
-    "localizer_inputs", "lateral_nn_loaded",
+    "localizer_inputs",
 )
 LEARNER_HISTORY_S = 600
 # 추이 행 사이의 최소 간격. 1초 스레드 말고 요청도 sample을 불러서, 새 발행마다 행을 쌓으면 10분 창이 3~5분만 남았다.
@@ -117,19 +117,12 @@ class LearnerMonitor:
         threading.Thread(target=run, name="learner-monitor", daemon=True).start()
 
     def status(self) -> Dict[str, Any]:
-        """학습 상태와 추이 한 점, 파라미터 안내가 보는 런타임 사실(runtime, param_metadata.RUNTIME_FACTS).
-        상태가 없거나 낡으면(controlsd가 없거나 멈춤) 런타임 사실은 None이다. 페이지는 폴링할 때마다 runtime으로
-        안내를 갱신한다."""
+        """학습 상태와 추이 한 점."""
         latest = self.sample()
         result: Dict[str, Any] = freshness(latest[0] if latest else None, LEARNER_STATE_MAX_AGE_S)
         if latest is not None:
             result.update(state=latest[1], trend_row=learner_trend_row(latest[1]))
-        fresh = None if result["stale"] else result["state"]
-        result["runtime"] = {"lateral_nn_loaded": fresh["flags"]["lateral_nn_loaded"] if fresh else None}
         return result
-
-    def runtime_facts(self) -> Dict[str, Any]:
-        return self.status()["runtime"]
 
 
 class LocalizationReader(IpcReader):

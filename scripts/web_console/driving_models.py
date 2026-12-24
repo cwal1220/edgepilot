@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from .files import env_path, params_dir, read_json_or_none, read_model_choice, write_json_atomic
+from .files import env_path, params_dir, read_json_object, read_json_or_none, write_json_atomic
 from .refusal import Refusal
 from .shm_channel import IpcReader, topic_path
 from .state_layout import CONTROL_STATE_SIZE, CONTROL_STATE_TOPIC, engaged_now
@@ -31,15 +31,22 @@ NAME_PATTERN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}")
 SUFFIX = ".axmodel"
 
 
-def model_name(text: str) -> str:
-    """deploy_student.py가 쓰는 "models/<이름>.axmodel" 꼴이면 그 이름, 아니면 그대로."""
-    prefix = MODEL_DIR.as_posix() + "/"
-    return text[len(prefix):-len(SUFFIX)] if text.startswith(prefix) and text.endswith(SUFFIX) else text
-
-
 def read_choice(path: Path) -> Tuple[str, str]:
-    """고르기 파일의 (이름, 오류)(files.read_model_choice). manager.py model_choice와 같은 규칙이다."""
-    return read_model_choice(path, NAME_PATTERN, model_name)
+    """고르기 파일의 (이름, 오류). manager.py model_choice와 같은 규칙: 파일이 없으면 ("", "none"), deploy_student.py가
+    쓰는 "models/<이름>.axmodel" 꼴도 받는다."""
+    try:
+        document = read_json_object(path)
+    except FileNotFoundError:
+        return "", "none"
+    except (OSError, ValueError):
+        return "", "unreadable"
+    name = document.get("model")
+    if not isinstance(name, str):
+        return "", "no_model"
+    prefix = MODEL_DIR.as_posix() + "/"
+    if name.startswith(prefix) and name.endswith(SUFFIX):
+        name = name[len(prefix):-len(SUFFIX)]
+    return (name, "") if NAME_PATTERN.fullmatch(name) else ("", "bad_name")
 
 
 def sha256_file(path: Path) -> str:

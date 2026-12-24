@@ -51,7 +51,7 @@ struct SteeringParams {
     // 토크(MDPS12 CR_Mdps_OutTq)가 명령 270~290에서 약 10.4로 차고 384까지 더 오르지 않는다(2026-12-08 산길 주행,
     // 운전자 손 가벼울 때, 모든 속도·양쪽 같음. 운전자가 돌리면 같은 출력이 48까지 오른다). 그 위로 내면 힘은 같고, 커브
     // 끝에서 384에서 이 값 아래로 내려오는 동안(중앙값 0.5초) 힘이 빠지지 않는다. 출력과 적분기를 이 값에서 묶고 포화도
-    // 여기서 본다. 정규화(학습한 토크 배율·마찰·토크 모델)는 kHyundaiSteerMax(384) 기준 그대로이고, Panda 안전 한계
+    // 여기서 본다. 정규화(학습한 토크 배율·마찰)는 kHyundaiSteerMax(384) 기준 그대로이고, Panda 안전 한계
     // 384는 상수라 이 값으로 넘지 못한다. 384면 예전과 같다(384까지 따르는 차).
     int steer_torque_max = 290;
     // avoid_lkas_fault_enabled를 끈 경우에만: 85도 위에서 요청을 max_frames 낸 뒤 끊는 프레임 수. 상류
@@ -90,10 +90,6 @@ struct SteeringParams {
     // 최소 앞보기를 덜 쓰는 명령의 크기(m/s²): 최근 0.5초 목표 곡률 평균의 횡가속이 이 값에서 원래 명령으로 옮기기
     // 시작해 두 배에서 다 옮긴다.
     float laneless_lookahead_keep_accel = 0.05f;
-    // 학습한 토크 모델로 피드포워드를 낸다(docs/lateral-nn.md). 웹 콘솔에서 고른 모델 파일(파라미터 디렉터리의
-    // lateral_nn.json이 가리키는 models/lateral_nn/<차종>_v<버전>.json, common/lateral_nn_path.h)이 있어야 하고, 없으면
-    // 켜도 선형 피드포워드를 쓴다. PID는 그대로다.
-    bool nn_feedforward = true;
     // Lane 모드 MPC의 경로(횡위치) 가중치. 상류 0.9.4 PATH_COST는 1이다. 올리면 곡선 안쪽 치우침이 줄고 횡저크가
     // 는다(params/README.md의 lane_path_weight). laneless 모드에는 쓰지 않는다.
     float lane_path_weight = 3.0f;

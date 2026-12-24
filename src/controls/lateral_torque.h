@@ -2,7 +2,6 @@
 
 // openpilot latcontrol_torque(v0.11)의 C++ 이식.
 
-#include <cmath>
 #include <cstdint>
 
 #include "controls/control_params.h"
@@ -27,14 +26,6 @@ struct LiveLateralParams {
     float friction = 0.0f;
 };
 
-// 조향각(도, MDPS 부호) = gain·곡률 + offset. 속도와 차량 모델이 같으면 곡률 → 조향각이 이 일차식이라, 학습한 토크 모델의
-// 목표 조향각 입력은 틱마다 한 번 만들어 여러 시점에 쓴다.
-struct AngleMap {
-    float gain = 0.0f;
-    float offset = 0.0f;
-    float operator()(float curvature) const { return gain * curvature + offset; }
-};
-
 // 단일 트랙 차량 모델(opendbc VehicleModel, 단위 질량). 학습값을 쓰면(live.vehicle_learned) paramsd의 SR·강성
 // 배율·조향각 영점 합계·롤, 아니면 SteeringParams의 사전값이다. 값이라 상태도 호출 순서도 없다.
 struct VehicleModel {
@@ -49,10 +40,9 @@ struct VehicleModel {
     float curvature(float steering_angle_rad, float speed_mps) const;
     // opendbc VehicleModel.roll_compensation
     float roll_compensation(float speed_mps) const;
-    // 조향각(도, MDPS 부호)이 만드는 곡률(영점·롤 포함, 제어 부호). 컨트롤러의 실제 곡률과 조향각 상한이 쓴다.
+    // 조향각(도, MDPS 부호)이 만드는 곡률(영점·롤 포함, 제어 부호). 컨트롤러의 실제 곡률과, 운전자가 넘겨받은 회전을
+    // 계획과 견주는 판정(plan_vs_wheel)이 쓴다.
     float curvature_at_angle(float speed_mps, float steering_angle_deg) const;
-    // curvature_at_angle의 역
-    AngleMap angle_map(float speed_mps) const;
 };
 
 // 토크 컨트롤러의 출력 한계(정규화, 0..1): steer_torque_max / kHyundaiSteerMax. 출력·적분기 묶음과 포화 판정이 쓴다.
@@ -80,21 +70,9 @@ public:
         float road_bank_lat_accel = 0.0f;
         LiveLateralParams live{};
     };
-    // 학습한 토크 모델(LateralNnModel)의 피드포워드(제어 부호, kHyundaiSteerMax로 나눈 토크)와 섞는 법. weight(0..1)만큼
-    // 선형 피드포워드(목표 횡가속, 편향, 롤·편경사, 마찰)와 섞는다: 1이면 모델에 곡선(|목표 횡가속| 0.2→0.6 m/s²)에서만
-    // 선형의 마찰 보상을 더한 값(모델은 학습 목표에서 그 마찰 몫을 빼고 배웠다, nnlc friction). NaN이거나 무게가 0이면
-    // 선형만.
-    // 켜고 끌 때 피드포워드가 건너뛰지 않게 호출자가 무게를 천천히 바꾼다. beyond_bound_lat_accel은 모델 입력을 묶은
-    // 곡률(85도) 너머로 간 목표 횡가속이다: 모델 몫에 선형 기울기로 더해, 85도 위에서도 피드포워드가 선형처럼 는다.
-    struct NnFeedforward {
-        float torque = NAN;
-        float weight = 1.0f;
-        float beyond_bound_lat_accel = 0.0f;
-    };
 
     // openpilot LatControlTorque와 같은 형태로 조향 토크를 계산한다. PID는 횡가속 공간에서 돈다.
-    int update(const Input &in, const SteeringParams &params, const NnFeedforward &nn);
-    int update(const Input &in, const SteeringParams &params) { return update(in, params, NnFeedforward()); }
+    int update(const Input &in, const SteeringParams &params);
 
     // 현재 조향각/속도에서 차량 모델로 실제 곡률을 내고, 로그용 조향각·요레이트 곡률을 남긴다.
     float estimate_actual_curvature(float speed_mps, float steering_angle_deg, const VehicleModel &model,
@@ -103,11 +81,6 @@ public:
     float normalized_output() const { return normalized_output_; }
     float error() const { return error_; }
     float feedforward() const { return feedforward_; }
-    // 선형 피드포워드의 마찰 보상 몫(정규화 토크, 제어 부호). 모델을 쓸 때 실제로 더한 몫과 상관없이 선형 기준이다.
-    // 학습 쪽(nnlc)이 정답 토크에서 이 몫을 빼는 데 쓴다(replay_controls --dump의 fr).
-    float friction_torque() const { return friction_torque_; }
-    // 마지막 update가 학습한 토크 모델의 피드포워드를 (조금이라도) 섞었다
-    bool nn_feedforward_used() const { return nn_feedforward_used_; }
     // PID 적분항(횡가속도 공간, 상류 LateralTorqueState.i)
     float integral() const { return i_; }
     // 유한하지 않은 입력(오차·피드포워드·이득) 때문에 토크 0을 낸 틱 수(처음부터 센다)
@@ -137,8 +110,6 @@ private:
     float normalized_output_ = 0.0f;
     float error_ = 0.0f;
     float feedforward_ = 0.0f;
-    float friction_torque_ = 0.0f;
-    bool nn_feedforward_used_ = false;
     uint64_t nonfinite_ticks_ = 0;
     float actual_curvature_ = 0.0f;
     float actual_curvature_vm_ = 0.0f;

@@ -2,7 +2,7 @@
 // 기본값으로 되돌리기, 그리고 이것들로 짠 기본 항목 카드. 파라미터 탭과 차량 특성 탭이 같이 쓴다.
 import {t} from "./i18n.js";
 import {
-  clampToMeta, conditionNotes, defaultOf, isModified, metaFor, onParamsChanged, params, saveParam, valueOf,
+  clampToMeta, defaultOf, isModified, metaFor, onParamsChanged, params, saveParam, unusedReasons, valueOf,
 } from "./param_state.js";
 import {clock, confirmAction, el, helpText, note, segmented, toast, withUnit} from "./ui.js";
 
@@ -106,35 +106,33 @@ export function effectsDetails(meta, boolean) {
       el("div.effect.up", {}, el("b", {text: up}), meta.increase)));
 }
 
-// 다른 항목 때문에 쓰이지 않거나 쓰임이 바뀐다는 안내. update()는 지금 값으로 다시 고르고(바뀐 것이 없으면 그대로
-// 둔다), 쓰이지 않으면 카드에 ignored를 달아 흐리게 한 뒤 참을 돌려준다. 이유가 여럿이면 메타데이터 순서로 첫째(가장
-// 직접적인 것)만 보이고, 쓰이지 않는 동안은 쓰임이 바뀐다는 안내를 숨긴다.
-export function conditionNoteList(group, key, card) {
+// 다른 항목 때문에 쓰이지 않는다는 안내. update()는 지금 값으로 다시 고르고(바뀐 것이 없으면 그대로 둔다), 쓰이지
+// 않으면 카드에 ignored를 달아 흐리게 한 뒤 참을 돌려준다. 이유가 여럿이면 메타데이터 순서로 첫째(가장 직접적인 것)만
+// 보인다.
+export function unusedNote(group, key, card) {
   const element = el("div.param-notes");
   let shown = null;
   const update = () => {
-    const {unused, role} = conditionNotes(group, key);
-    const notes = unused.length ? [["ignored", unused[0]]] : role.map(text => ["prior", text]);
-    const signature = JSON.stringify(notes);
-    if (signature !== shown) {
-      shown = signature;
-      card.classList.toggle("ignored", unused.length > 0);
-      element.replaceChildren(...notes.map(([tone, text]) => note(text, tone)));
+    const reason = unusedReasons(group, key)[0] || "";
+    if (reason !== shown) {
+      shown = reason;
+      card.classList.toggle("ignored", reason !== "");
+      element.replaceChildren(...(reason ? [note(reason, "ignored")] : []));
     }
-    return unused.length > 0;
+    return reason !== "";
   };
   return {element, update};
 }
 
-// 항목 카드: 이름·키·기본값, 설명(세 줄, 더 보기), 주의, 다른 항목에 따른 안내, 컨트롤, 바꾸면, 되돌리기, 상태.
+// 항목 카드: 이름·키·기본값, 설명(세 줄, 더 보기), 주의, 쓰이지 않는다는 안내, 컨트롤, 바꾸면, 되돌리기, 상태.
 // 파라미터 탭의 검색이 쓰는 search와 isModified, 다시 그리는 refresh를 단다.
 export function paramCard(group, key) {
   const card = el("article.card.param", {dataset: {key}});
   const editor = paramEditor(group, key, {card});
   const {meta} = editor;
   const fallback = defaultOf(group, key);
-  const conditions = conditionNoteList(group, key, card);
-  conditions.update();
+  const unused = unusedNote(group, key, card);
+  unused.update();
   card.append(
     el("header.param-head",
       {},
@@ -149,7 +147,7 @@ export function paramCard(group, key) {
       meta.unit ? el("span.param-unit", {text: meta.unit}) : null),
     helpText(meta.description),
     meta.caution ? note(meta.caution, "warn") : "",
-    conditions.element,
+    unused.element,
     editor.control.element,
     el("footer.param-foot", {}, effectsDetails(meta, typeof valueOf(group, key) === "boolean"), editor.resetButton,
       editor.status));
@@ -157,7 +155,7 @@ export function paramCard(group, key) {
   card.isModified = () => isModified(group, key);
   card.refresh = () => {
     editor.refresh();
-    conditions.update();
+    unused.update();
   };
   // 다른 항목(다른 탭 것도)이 저장되면 값과 안내를 다시 그린다
   onParamsChanged(card.refresh);

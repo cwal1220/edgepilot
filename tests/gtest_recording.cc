@@ -82,8 +82,8 @@ CanBatch synthetic_batch(uint64_t timestamp_ns, uint32_t count, uint32_t dropped
     return batch;
 }
 
-// route를 시작하면 params·모델 사본과 첫 manifest를 바로 SD로 보낸다. 닫을 때까지 tmpfs에만 있으면 시동을 끄는
-// 보통의 끝에 통째로 사라졌다.
+// route를 시작하면 params 사본과 첫 manifest를 바로 SD로 보낸다. 닫을 때까지 tmpfs에만 있으면 시동을 끄는 보통의
+// 끝에 통째로 사라졌다.
 TEST(RecordingWriter, RouteMetadataReachesTheCardAtStart) {
     char root_template[] = "/tmp/gtest_recording_meta_XXXXXX";
     const std::string root = mkdtemp(root_template);
@@ -172,7 +172,6 @@ TEST(RecordingWriter, ClockStepRenamesTheRoute) {
     const std::string root = mkdtemp(root_template);
     const std::string staging = root + "/staging", recordings = root + "/recordings";
     setenv("EDGEPILOT_RECORD_STAGING", staging.c_str(), 1);
-    setenv("EDGEPILOT_LATERAL_NN_STATUS", (root + "/no_status.json").c_str(), 1);
     const uint64_t t0 = 5'000'000'000ULL;
     // 2026-12-10 03:12:45.123 UTC(KST 12:12:45)에 켠 route. 시계는 처음에 9시간 36분 늦다(전날 밤에 남긴 시각).
     const int64_t true_offset = 1'796'872'365'123'000'000LL - static_cast<int64_t>(t0);
@@ -263,9 +262,6 @@ TEST(RecordingWriter, RouteOnDisk) {
     const std::string recordings = root + "/recordings";
     mkdir(params.c_str(), 0775);
     std::ofstream(params + "/steering.json") << "{\"steer_max\": 384}\n";
-    std::ofstream(params + "/lateral_nn.json") << "{\"model\": \"k7_hev_v3\"}\n";  // 레포 루트에서 돈다
-    // controlsd의 상태 파일이 없는 자리: route에 남길 모델은 고르기를 따른다(보드의 /dev/shm 파일을 읽지 않는다)
-    setenv("EDGEPILOT_LATERAL_NN_STATUS", (root + "/no_status.json").c_str(), 1);
     std::ofstream(params + "/notes.txt") << "not a param file\n";
     std::ofstream(params + "/live_torque_parameters.bin") << "EPTQC001";  // torqued 캐시도 남긴다
     setenv("EDGEPILOT_RECORD_STAGING", staging.c_str(), 1);
@@ -417,9 +413,7 @@ TEST(RecordingWriter, RouteOnDisk) {
     auto snapshot = list_dir(route + "/params");
     std::sort(snapshot.begin(), snapshot.end());
     // params 스냅샷은 json 파일과 torqued 캐시만 복사한다
-    ASSERT_EQ(snapshot, (std::vector<std::string>{"lateral_nn.json", "live_torque_parameters.bin", "steering.json"}));
-    // 고른 학습 토크 모델 파일도 route에 남는다(나중에 같은 모델로 재생)
-    ASSERT_EQ(read_file(route + "/models/lateral_nn.json"), read_file("models/lateral_nn/k7_hev_v3.json"));
+    ASSERT_EQ(snapshot, (std::vector<std::string>{"live_torque_parameters.bin", "steering.json"}));
 
     std::system(("rm -rf '" + root + "'").c_str());
 }

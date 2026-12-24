@@ -1,8 +1,8 @@
 #pragma once
 
 // 계획을 조향 요청 곡률로 바꾸는 상류 openpilot drive_helpers의 함수와 한계: plan을 지연만큼 앞에서 읽고
-// (get_curvature_from_plan) 횡저크·횡가속·최대 곡률로 자른다(clip_curvature). 상태가 없어 컨트롤러, 학습한 토크
-// 모델의 입력, replay_planner, 검사가 같은 구현을 쓴다.
+// (get_curvature_from_plan) 횡저크·횡가속·최대 곡률로 자른다(clip_curvature). 상태가 없어 컨트롤러, replay_planner,
+// 검사가 같은 구현을 쓴다.
 
 #include "common/model_output.h"
 #include "common/utils_math.h"
@@ -31,19 +31,9 @@ constexpr float kMinStableDelayS = 0.3f;
 // 별도로 차단한다.
 constexpr float kMaxPlanAgeCompS = 0.25f;
 
-// 곡률 상한: 횡가속 ±kMaxLateralAccel(학습 롤만큼 이동, 속도 하한 kMinCurvatureSpeedMps)과 ±kMaxCurvature.
-// clip_curvature와 학습한 토크 모델의 입력 궤적이 같이 쓴다.
-inline float limit_curvature(float speed_mps, float curvature, float roll_rad) {
-    const float speed = std::max(speed_mps, kMinCurvatureSpeedMps);
-    const float roll_lat_accel = roll_rad * 9.81f;
-    curvature = clamp_float(curvature, (-kMaxLateralAccel + roll_lat_accel) / (speed * speed),
-                            (kMaxLateralAccel + roll_lat_accel) / (speed * speed));
-    return clamp_float(curvature, -kMaxCurvature, kMaxCurvature);
-}
-
 // 모델 시간 격자(model_t_idx(0..n-1)) 위의 값을 시각 x(s)에서 선형 보간한다. 0 이하는 첫 값, 끝 너머는 마지막
-// 값이다. 기본 n은 LateralTarget 격자(kLateralControlN)이고, 모델 plan 전체(10 s)는 kTrajectorySize다.
-inline float interp_lateral(float x, const float *values, int n = kLateralControlN) {
+// 값이다. n은 LateralTarget 격자면 kLateralControlN, 모델 plan 전체(10 s)면 kTrajectorySize다.
+inline float interp_lateral(float x, const float *values, int n) {
     if (x <= 0.0f) return values[0];
     for (int i = 1; i < n; ++i) {
         const float high_x = model_t_idx(i);
@@ -118,7 +108,10 @@ inline float clip_curvature(float speed_mps, float prev_curvature, float new_cur
     const float max_curvature_rate = kMaxLateralJerk / (speed * speed);
     const float rate_limited = clamp_float(new_curvature, prev_curvature - max_curvature_rate * kCurvatureRateWindowS,
                                            prev_curvature + max_curvature_rate * kCurvatureRateWindowS);
-    const float curvature = limit_curvature(speed_mps, rate_limited, roll_rad);
+    const float roll_lat_accel = roll_rad * 9.81f;
+    const float accel_limited = clamp_float(rate_limited, (-kMaxLateralAccel + roll_lat_accel) / (speed * speed),
+                                            (kMaxLateralAccel + roll_lat_accel) / (speed * speed));
+    const float curvature = clamp_float(accel_limited, -kMaxCurvature, kMaxCurvature);
     if (limited) *limited = curvature != rate_limited;
     return curvature;
 }

@@ -1,7 +1,6 @@
-// 파라미터 상태: /api/params 스냅샷(그룹·차량 특성 탭 구성, 현재값, 기본값, 항목 메타데이터, 안내가 보는 런타임
-// 사실; 런타임 사실은 폴링 응답으로 갱신한다)과 값 바꾸기. 파라미터 탭과 차량 특성 탭이 같이 쓴다. 서버는 구조(섹션 id, 단위, 범위)만 내고, 이름·안내·설명은
-// 읽을 때 고른 언어의 문구로 채운다(group.*, vehicle.*, param.<그룹>.<키>.*, unit.*, caution.*, unused.*, role.*,
-// toggle.*).
+// 파라미터 상태: /api/params 스냅샷(그룹·차량 특성 탭 구성, 현재값, 기본값, 항목 메타데이터)과 값 바꾸기. 파라미터 탭과
+// 차량 특성 탭이 같이 쓴다. 서버는 구조(섹션 id, 단위, 범위)만 내고, 이름·안내·설명은 읽을 때 고른 언어의 문구로
+// 채운다(group.*, vehicle.*, param.<그룹>.<키>.*, unit.*, caution.*, unused.*, toggle.*).
 import {codeText, has, t} from "./i18n.js";
 import {api} from "./ui.js";
 
@@ -36,7 +35,6 @@ function describe(group, key, meta) {
     learned_role: meta.learned ? t(`${base}.learned_role`) : "",
     caution: meta.caution ? t(`caution.${meta.caution}`) : "",
     unused: (meta.unused || []).map(condition => ({...condition, text: t(`unused.${condition.text}`)})),
-    role: (meta.role || []).map(condition => ({...condition, text: t(`role.${condition.text}`)})),
   };
 }
 
@@ -71,7 +69,7 @@ export async function reloadValues() {
   }
 }
 
-// 저장된 값이 바뀔 때(이 페이지에서 저장했거나 다시 읽은 값이 달랐을 때)와 런타임 사실이 바뀔 때 listener를 부른다.
+// 저장된 값이 바뀔 때(이 페이지에서 저장했거나 다시 읽은 값이 달랐을 때) listener를 부른다.
 export function onParamsChanged(listener) {
   changeListeners.add(listener);
 }
@@ -80,29 +78,12 @@ function notifyChanged(group, key) {
   for (const listener of changeListeners) listener(group, key);
 }
 
-// 폴링 응답에 실려 온 런타임 사실(GET /api/learners·/api/lateral_nn의 runtime). 바뀌었으면 안내를 다시 고른다:
-// 페이지를 연 뒤에 controlsd가 학습한 토크 모델을 읽거나 내려놓아도 흐림 안내가 따라온다.
-export function updateRuntime(runtime) {
-  if (JSON.stringify(runtime) === JSON.stringify(snapshot.runtime)) return;
-  snapshot.runtime = runtime;
-  notifyChanged("runtime", null);
-}
-
-// 조건(param_metadata.when)이 참인가: 그 항목의 값(group "runtime"이면 서버가 알린 런타임 사실, 모르면 null)이
-// value와 같고, also가 있으면 그것도 참이어야 한다. 조건의 항목은 늘 있다(check_web_console.py가 지킨다).
-function holds(condition, group) {
-  const value = condition.group === "runtime" ? snapshot.runtime[condition.key]
-    : snapshot.params[condition.group || group][condition.key];
-  return value === condition.value && (!condition.also || holds(condition.also, group));
-}
-
-// 항목 하나에 지금 해당하는 안내: 다른 항목 때문에 쓰이지 않으면 unused, 쓰임이 바뀌면 role(각각 문구 목록).
-export function conditionNotes(group, key) {
-  const meta = metaFor(group, key);
-  return {
-    unused: meta.unused.filter(condition => holds(condition, group)).map(condition => condition.text),
-    role: meta.role.filter(condition => holds(condition, group)).map(condition => condition.text),
-  };
+// 항목 하나가 다른 항목 때문에 지금 쓰이지 않는 이유들(문구 목록). 조건(param_metadata.when)은 그 항목의 값이 value와
+// 같으면 참이다. 조건의 항목은 늘 있다(check_web_console.py가 지킨다).
+export function unusedReasons(group, key) {
+  return metaFor(group, key).unused
+    .filter(condition => snapshot.params[condition.group || group][condition.key] === condition.value)
+    .map(condition => condition.text);
 }
 
 export function params() {

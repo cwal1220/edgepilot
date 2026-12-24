@@ -201,7 +201,7 @@ export function pollJson(url, intervalMs, onData, onError) {
 
 // 서버 상태 하나를 그리고 그 카드의 요청을 돌리는 상태 카드(liveCard 위). render(data, busy)가 {badges, children}을
 // 돌려주고 버튼·컨트롤을 막을지도 정한다: busy면 이 카드의 요청이 도는 중이라 다 막는다(폴링이 그사이에 버튼을 다시
-// 열어 두 번 보내지 않게). show(data)는 새 상태(폴링, 요청의 응답), refresh()는 다른 항목이 바뀌어 마지막 상태를 다시
+// 열어 두 번 보내지 않게). show(data)는 새 상태(폴링, 요청의 응답), refresh()는 목록 선택이 바뀌어 마지막 상태를 다시
 // 그릴 때 쓴다(읽지 못한 뒤에는 옛 상태로 덮지 않는다). 읽지 못하면(fail) 어느 카드나 같은 모양이다. run(runAction의
 // 옵션, busy 빼고)은 요청 하나: 도는 동안 busy로 다시 그리고, 성공하면 응답(새 상태)을 그린 뒤 돌려준다.
 export function stateCard(title, {render, control = null, actions = []}) {

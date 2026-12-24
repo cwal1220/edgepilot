@@ -403,8 +403,8 @@ struct PandaState {
 };
 
 // ---- ControlState::hud_flags 비트 ----
-// 이름과 달리 HUD만 읽지 않는다: 제어 상태를 한 비트씩 싣는 자리라 lagd(13~15), 데이터 추출기와 재생 도구, 웹 콘솔,
-// 주행 요약 도구도 읽는다. 녹화와 Python·JS 읽기 코드가 이 필드 이름과 비트 번호를 쓰므로 이름은 그대로 둔다.
+// 이름과 달리 HUD만 읽지 않는다: 제어 상태를 한 비트씩 싣는 자리라 lagd(13~15), 재생 도구, 웹 콘솔, 주행 요약
+// 도구도 읽는다. 녹화와 Python·JS 읽기 코드가 이 필드 이름과 비트 번호를 쓰므로 이름은 그대로 둔다.
 constexpr uint32_t kHudFlagLaneless = 1U << 0;
 constexpr uint32_t kHudFlagBrakeHold = 1U << 1;
 constexpr uint32_t kHudFlagSoftDisabling = 1U << 2;      // 3초 뒤 해제 예고(active_block이 사유)
@@ -417,8 +417,7 @@ constexpr uint32_t kHudFlagSteerPaused = 1U << 7;        // 운전자가 85도 �
 // (기록 도구가 둘을 가른다).
 constexpr uint32_t kHudFlagSteerPausedByDriver = 1U << 8;
 constexpr uint32_t kHudFlagBrakeLights = 1U << 9;  // 자차 브레이크등(페달 스트로크 또는 AUTO HOLD, brake_lights_on)
-// 피드포워드에 학습한 토크 모델이 섞임(docs/lateral-nn.md).
-constexpr uint32_t kHudFlagNnFeedforward = 1U << 12;
+// 비트 12는 다시 쓰지 않는다: 2026-10-16~12-13 녹화에서 지금은 뺀 학습 토크 모델이 피드포워드를 낸 틱이다.
 // lagd(locationd) 입력: controlsd의 판정을 그대로 넘긴다(상류 lagd는 carState.steeringPressed와
 // lateralControlState.saturated를 읽는다). 비트 15가 있어야 13·14를 믿는다(2026-10-19 전 녹화와 controlsd에는
 // 없다).
@@ -502,7 +501,8 @@ constexpr uint32_t kLearnerVehicleRestored = 1U << 11;
 constexpr uint32_t kLearnerTorqueRestored = 1U << 12;
 constexpr uint32_t kLearnerUseDelay = 1U << 13;         // 경로 지연에 lagd 추정 사용 중
 constexpr uint32_t kLearnerLocalizerInputs = 1U << 14;  // paramsd·torqued 입력이 locationd(아니면 ESP12로 돌아감)
-constexpr uint32_t kLearnerLateralNnLoaded = 1U << 15;  // controlsd가 학습한 토크 모델 파일을 읽었다
+// 15번(2026-11-27 전에는 16번)은 다시 쓰지 않는다: 2026-10-16부터의 녹화에서 지금은 뺀 학습 토크 모델을 읽어 두었다는
+// 표시다.
 
 struct LearnerState {
     uint64_t timestamp_ns = 0;

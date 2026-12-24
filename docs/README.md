@@ -83,7 +83,6 @@ flowchart TB
 | [Flow calibration](flow-calibration.md) | the camera mount measured from optical flow |
 | [Lead flow](lead-flow.md) | the lead's closing speed from optical flow, the lead track, the vision cruise |
 | [Lane-line filter](lane-line-filter.md) | steadying the ego lane lines without lag |
-| [Lateral NN](lateral-nn.md) | the learned torque feed-forward trained on the K7's own drives |
 
 ## Code and tools
 

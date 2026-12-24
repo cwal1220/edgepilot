@@ -90,15 +90,14 @@ flowchart TB
     class common,utils_json,car proc
 ```
 
-The other libraries build on `common`; `localization`, `model` and
-`recording` also link `utils_json`:
+The other libraries build on `common`; `localization` and `model` also link
+`utils_json`:
 
 ```mermaid
 flowchart LR
     hud --> hud_state
     hud_state --> common
     recording --> common
-    recording --> utils_json
     panda -.-> common
     localization --> common
     localization --> utils_json
@@ -295,10 +294,7 @@ Libraries `common` and `utils_json`, and the object library `build_version`.
   from, one `{key, min, max, member}` row per parameter.
 - `json_value.*`: a small JSON document reader (objects, arrays, string
   escapes, a nesting limit), part of `utils_json`. It reads every JSON file the
-  runtime loads, including the lateral NN model.
-- `lateral_nn_path.*`: which learned torque model is chosen
-  (`params/lateral_nn.json`, or `EDGEPILOT_LATERAL_NN_MODEL`) and its path in
-  `models/lateral_nn/`; controlsd and recordd share it.
+  runtime loads.
 - `utils_file.h`, `background_writer.h`:
   - `file_stamp` is the stat fingerprint the processes poll parameter files
     with; `read_text_file`; and `write_file_atomic` (temporary file + rename,
@@ -359,13 +355,12 @@ Libraries `control_core` and `controls`, process `controlsd`.
   watcher that reloads both files when one changes (checked every second).
 - `lateral_controller.*`, `lateral_torque.*`: apply the planner's
   lag-adjusted curvature through the validated K7 torque/CAN path
-  (`car/hyundai_can`). A new plan is blended in over 50 ms (five ticks)
-  from what the previous plan gives, for the desired curvature and the
-  learned model's inputs alike, but not from a plan whose MPC failed (that
-  plan stopped steering). `lateral_torque.h` also holds `VehicleModel`, the
-  single-track model (learned or manual steering ratio, stiffness, angle
-  offset and roll) as a plain value that the controller and the replay tools
-  build where they need it.
+  (`car/hyundai_can`). A new plan's desired curvature is blended in over 50 ms
+  (five ticks) from what the previous plan gives, but not from a plan whose MPC
+  failed (that plan stopped steering). `lateral_torque.h` also holds
+  `VehicleModel`, the single-track model (learned or manual steering ratio,
+  stiffness, angle offset and roll) as a plain value that the controller and
+  the replay tools build where they need it.
 - `engagement.*`: the engagement state machine the controller steps each
   tick: engage on SET released and disengage on CANCEL, then from the tick's
   block reason a disengagement, a refused engage request, the 1 s wait for
@@ -375,14 +370,9 @@ Libraries `control_core` and `controls`, process `controlsd`.
   turns the steer request off before the MDPS fault and decides when a
   driver-held turn may be steered again; the upstream two-frame cut when the
   avoidance is off.
-- `lateral_nn.*`: the learned torque feed-forward: the model file loader,
-  the network and the inputs built from the plan and a 1 s history
-  ([Lateral NN](lateral-nn.md)).
 - `lane_change_request.h`: reads and removes the web console's lane-change
   command file; `controlsd` hands the side to `ControlsTick`, which gives it
   to the planner with the next model frame.
-- `lateral_nn_select.*`: watches the chosen model, loads a new choice in the
-  background, swaps it in and writes the status the web console shows.
 - `lateral_target.h`: declares the controller's two per-tick inputs:
   `LateralTarget`, the planner-to-controller interface, and
   `PathAvailability`, the steering-usability gate (reach and point count)
@@ -816,8 +806,6 @@ only in the board build, against `deps/ax630` from
   - `panda_update.py`: the Panda firmware card;
   - `driving_models.py`: the driving model card: the axmodel files in
     `models/`, the choice and what the manager gave `modeld`;
-  - `lateral_nn_models.py`: the learned torque model card: the model files,
-    the choice and what controlsd loaded;
   - `recordings.py`: the recording files card: the routes on the SD card with
     their sizes, the free space, and deleting routes;
   - `bev_stream.py`, `backlight.py` (reads the MaixCAM2 backlight, PWM3, that
@@ -840,10 +828,10 @@ only in the board build, against `deps/ax630` from
   - `param_state.js`, `param_editor.js` (the controls, saving and the item
     card) and `param_view.js` (the parameter tabs).
   - `vehicle_view.js` (the vehicle characteristics tab: learned and manual
-    values side by side), `panda_card.js`, `lane_change_card.js`,
-    `driving_model_card.js` and `lateral_nn_card.js` (the lane-change,
-    driving model and learned torque model cards on the steering tab) and
-    `recordings_card.js` (the recording files card on the recording tab).
+    values side by side), `panda_card.js`, `lane_change_card.js` and
+    `driving_model_card.js` (the lane-change and driving model cards on the
+    steering tab) and `recordings_card.js` (the recording files card on the
+    recording tab).
   - The BEV tab: `bev_view.js`, `bev.js` (three.js view, ported from
     sv_recorder_bev), `bev_gl.js` (its stateless GPU helpers: the colour
     cache, the per-frame triangle and instance batches, the shared fog

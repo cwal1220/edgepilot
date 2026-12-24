@@ -123,13 +123,11 @@ scripts/upload_to_board.sh root@<board-ip>
 
 The script copies the binaries from `build-ax630/bin`, the board-side Python,
 the web console (`web_console/`, the server and its page, replaced as a whole),
-the parameter defaults, `models/supercombo.axmodel`
-([Model package](../models/README.md)) and the learned torque
-models `models/lateral_nn/` ([Lateral NN](lateral-nn.md)) to
-`/root/edgepilot`. The 41 MB model is sent only when its SHA-256 differs from
-the board's copy; the torque models, 0.2 MB each, are sent every time. The
-Panda firmware image, when built, goes to `firmware/panda.bin.signed`; the
-Panda itself is flashed from the web console or with `panda_flash`.
+the parameter defaults and `models/supercombo.axmodel`
+([Model package](../models/README.md)) to `/root/edgepilot`. The 41 MB model is
+sent only when its SHA-256 differs from the board's copy. The Panda firmware
+image, when built, goes to `firmware/panda.bin.signed`; the Panda itself is
+flashed from the web console or with `panda_flash`.
 
 - A running binary cannot be overwritten, so files go to `.upload/` first and
   are moved into place.
@@ -158,7 +156,7 @@ scripts/run_host_tests.sh
 ```
 
 Builds `build-host/` with the runtime off and runs every test through `ctest`:
-426 googletest cases, `check_web_console.py`, `check_manager.py`,
+398 googletest cases, `check_web_console.py`, `check_manager.py`,
 `check_recording_reader.py`, `check_drive_summary.py` and `check_docs.py`.
 It needs neither the board nor `deps/`; googletest is downloaded on the first
 configure. See [Host tests](../tests/README.md).

@@ -5,7 +5,7 @@
 
 API(받지 않는 요청은 상태 코드와 {"detail": {"code": 문구 키, 자리 값...}}, refusal.py)
   GET   /api/status              매니저의 프로세스 상태와 백라이트(?versions=1이면 실행 파일의 빌드 버전도)
-  GET   /api/params              파라미터 그룹·현재값·기본값·설명, 안내가 보는 런타임 사실(runtime)
+  GET   /api/params              파라미터 그룹·현재값·기본값·설명
   PATCH /api/params/{group}      값 바꾸기 {"values": {...}}
   GET   /api/learners            paramsd·torqued 학습값, 카메라 보정, locationd 조향 지연
   GET   /api/learners/trend      학습값 10분 추이
@@ -15,8 +15,6 @@ API(받지 않는 요청은 상태 코드와 {"detail": {"code": 문구 키, 자
   POST  /api/lane_change         깜빡이 없이 차선 변경 {"side": "left"|"right", "seen_ns": 누를 때 본 board_ns}
   GET   /api/driving_model       주행 모델(models/*.axmodel) 목록, 고른 것, 매니저가 modeld에 준 것, 바꾸지 못하는 이유
   POST  /api/driving_model       주행 모델 고르기 {"model": ...}(해제 상태에서만, 매니저가 modeld만 다시 띄운다)
-  GET   /api/lateral_nn          학습 토크 모델 목록, 고른 것, controlsd가 쓰는 것
-  POST  /api/lateral_nn          학습 토크 모델 고르기 {"model": ...}(controlsd가 재시작 없이 바꾼다)
   GET   /api/panda               Panda 펌웨어와 설치된 이미지
   POST  /api/panda/flash         Panda 플래싱 요청 {"version": ...}(주차 중에만)
   GET   /api/recordings          SD의 주행 기록(route)마다 크기·길이, 남은 공간, recordd의 녹화 상태
@@ -44,7 +42,6 @@ from .bev_stream import bev_frames, bev_layout
 from .calibration_control import CalibrationControl
 from .driving_models import DrivingModels
 from .lane_change import LaneChangeControl
-from .lateral_nn_models import LateralNnModels
 from .learner_monitor import LearnerMonitor, LocalizationReader
 from .panda_update import PandaUpdate
 from .param_store import ParamStore
@@ -64,10 +61,6 @@ class PandaFlashRequest(BaseModel):
 
 class CalibrationSourceRequest(BaseModel):
     use_flow: bool
-
-
-class LateralNnRequest(BaseModel):
-    model: str
 
 
 class DrivingModelRequest(BaseModel):
@@ -95,7 +88,6 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
     lane_change = LaneChangeControl(store)
     panda = PandaUpdate()
     assets = StaticAssets()
-    lateral_nn = LateralNnModels()
     driving_models = DrivingModels()
     recordings = Recordings()
 
@@ -139,7 +131,7 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
 
     @application.get("/api/params")
     def get_params() -> Dict[str, Any]:
-        return {**store.snapshot(), "runtime": learners.runtime_facts()}
+        return store.snapshot()
 
     @application.patch("/api/params/{group}")
     def patch_params(group: str, patch: ParamPatch) -> Dict[str, Any]:
@@ -176,21 +168,6 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
     def set_driving_model(request: DrivingModelRequest) -> Dict[str, Any]:
         driving_models.select(request.model)
         return driving_model_status()
-
-    # 학습 토크 모델 카드: controlsd가 도는지는 학습 상태의 신선도로 보고, 페이지는 runtime(lateral_nn_loaded)으로
-    # 파라미터 안내를 갱신한다. 학습 상태는 응답마다 한 번 읽는다.
-    def lateral_nn_status() -> Dict[str, Any]:
-        learner = learners.status()
-        return {**lateral_nn.status(controlsd_running=not learner["stale"]), "runtime": learner["runtime"]}
-
-    @application.get("/api/lateral_nn")
-    def get_lateral_nn() -> Dict[str, Any]:
-        return lateral_nn_status()
-
-    @application.post("/api/lateral_nn")
-    def set_lateral_nn(request: LateralNnRequest) -> Dict[str, Any]:
-        lateral_nn.select(request.model)
-        return lateral_nn_status()
 
     @application.get("/api/lane_change")
     def get_lane_change() -> Dict[str, Any]:

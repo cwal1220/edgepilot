@@ -1,6 +1,5 @@
 #include "controls/lateral_controller.h"
 
-#include "common/model_output.h"
 #include "common/utils_math.h"
 #include "common/utils_time.h"
 
@@ -14,17 +13,8 @@ namespace {
 // 거드는 것으로 본다.
 constexpr float kHeldTurnPlanTolerance = 0.25f;
 
-// 학습한 토크 모델 피드포워드를 섞는 무게의 틱당 변화(100 Hz에서 1초 램프)
-constexpr float kNnBlendStep = 0.01f;
-// 학습 데이터는 3 m/s 위만 썼다(nnlc csvdata.usable_mask). 그 아래에서는 선형 피드포워드로 돌아간다.
-constexpr float kNnMinSpeedMps = 3.0f;
 // 연이은 계획을 섞는 틱 수(50 ms, update_target_blend)
 constexpr int kTargetBlendTicks = 5;
-// 모델이 읽는 가장 먼 시각에 계획 나이 보정을 더해도 계획 격자 끝(model_t_idx(kLateralControlN - 1) = 2.5 s) 안이다
-static_assert(kLateralNnLatestS + kMaxPlanAgeCompS <= 10.0f * (kLateralControlN - 1) * (kLateralControlN - 1) /
-                                                              ((kTrajectorySize - 1.0f) * (kTrajectorySize - 1.0f)) +
-                                                          1e-4f,
-              "lateral NN inputs must stay inside the plan");
 
 // plan 나이: 근거 프레임 캡처 시각부터 now_ns까지. lag 보상과 staleness gate가 함께 쓴다. 타임스탬프가 없으면(테스트,
 // 초기값) 0으로 둔다.
@@ -78,7 +68,6 @@ LiveLateralParams LateralController::live_params() const {
 LateralControlOutput LateralController::update(const PathAvailability &path, const LateralTarget &target,
                                                const VehicleCanState &vehicle_state, double now_s, int frame,
                                                const PandaGateOutput &panda, uint64_t now_ns) {
-    nn_evaluated_ = false;
     // CLU 버튼으로 결합·해제한다. CANCEL로 해제했으면 제어 상태를 처음으로 돌린다.
     if (engagement_.on_button(vehicle_state.clu_button, now_s)) reset_control_state();
 
@@ -155,7 +144,6 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     road_bank_.update(kDtCtrlF, speed_mps, vehicle_state.lat_accel_mps2, vehicle_state.lat_accel_valid,
                       vehicle_state.yaw_rate_rad_s, yaw_rate_valid);
 
-    const CurvatureBounds nn_bounds = nn_angle_bounds(speed_mps, live);
     update_target_blend(target);
     bool curvature_limited = false;
     float plan_curvature = 0.0f;
@@ -164,13 +152,6 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
                                                                   yaw_rate_valid, live, &plan_curvature),
                                               live.vehicle_learned ? live.roll_rad : 0.0f, &curvature_limited);
     prev_desired_curvature_ = result.desired_curvature;
-    TorqueController::NnFeedforward nn;
-    nn.torque = lateral_nn_feedforward(target, vehicle_state, speed_mps, plan_age, steering, live, nn_bounds);
-    nn.weight = nn_weight_;
-    // 모델 입력은 85도 곡률에서 멈추므로 요청이 그 너머로 간 몫은 선형 피드포워드처럼 더한다(외삽하지 않는다)
-    nn.beyond_bound_lat_accel =
-        (result.desired_curvature - std::clamp(result.desired_curvature, nn_bounds.lo, nn_bounds.hi)) * speed_mps *
-        speed_mps;
 
     // 토크 제어기의 측정과 요청(조향하지 않는 틱에도 요청 버퍼와 저크 필터를 갱신한다)
     TorqueController::Input torque_in;
@@ -184,7 +165,7 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     torque_in.road_bank_lat_accel = road_bank_.lat_accel();
     torque_in.live = live;
     if (steering) {
-        steer(vehicle_state, torque_in, now_s, steering_pressed, curvature_limited, plan_curvature, nn, &result);
+        steer(vehicle_state, torque_in, now_s, steering_pressed, curvature_limited, plan_curvature, &result);
     } else {
         // 상류 LaC.reset(): 포화 시간을 지운다(PID는 토크 제어기가 비활성 틱에 지운다)
         sat_time_ = 0.0f;
@@ -304,9 +285,8 @@ float LateralController::laneless_min_lookahead(const LateralTarget &target, flo
     float lookahead = min_lookahead_curvature(target, speed_mps, plan_age_s, delay, lookahead_m);
     const TargetBlend &blend = target_blend_;
     if (blend.weight < 1.0f) {
-        const float previous = min_lookahead_curvature(blend.previous, speed_mps,
-                                                       plan_age_s + blend.previous_extra_age_s, previous_delay,
-                                                       lookahead_m);
+        const float previous = min_lookahead_curvature(
+            blend.previous, speed_mps, plan_age_s + blend.previous_extra_age_s, previous_delay, lookahead_m);
         if (std::isfinite(previous)) lookahead = previous + blend.weight * (lookahead - previous);
     }
     LookaheadHistory &history = lookahead_history_;
@@ -324,21 +304,6 @@ float LateralController::laneless_min_lookahead(const LateralTarget &target, flo
     return plain + (1.0f - keep) * (lookahead - plain);
 }
 
-LateralController::CurvatureBounds LateralController::nn_angle_bounds(float speed_mps, const LiveLateralParams &live) {
-    const SteeringParams &control_params = config_.steering_params;
-    const float max_angle_deg = control_params.avoid_lkas_fault_max_angle_deg;
-    // 조향을 쉬는 틱도 묶는다: 그때 쌓은 이력을 모델이 다시 조향한 뒤 0.2초(k7_hev_v3·v4의 창) 동안 읽는다. 85도 위에서
-    // 계획 쪽으로 거드는 운전자와도 조향을 이어가므로 운전자가 핸들을 돌려도 묶는다. 속도가 NaN이면 범위도 NaN이고
-    // std::clamp는 값을 그대로 둔다.
-    const VehicleModel model = VehicleModel::make(control_params, live);
-    const float left = model.curvature_at_angle(speed_mps, max_angle_deg);
-    const float right = model.curvature_at_angle(speed_mps, -max_angle_deg);
-    CurvatureBounds bounds;
-    bounds.lo = std::min(left, right);
-    bounds.hi = std::max(left, right);
-    return bounds;
-}
-
 // 토크 제어기의 진단값을 결과에 옮긴다.
 void LateralController::copy_torque_state(LateralControlOutput *result) const {
     result->actual_curvature = torque_controller_.actual_curvature();
@@ -347,67 +312,12 @@ void LateralController::copy_torque_state(LateralControlOutput *result) const {
     result->curvature_error = result->desired_curvature - result->actual_curvature;
     result->normalized_output = torque_controller_.normalized_output();
     result->feedforward = torque_controller_.feedforward();
-    result->friction_torque = torque_controller_.friction_torque();
-    result->nn_feedforward_used = torque_controller_.nn_feedforward_used();
-}
-
-// 실행 중 다른 모델로 갈아 끼울 때(웹 콘솔 고르기)는 이력과 섞기 무게를 둔다: 이력은 모델과 상관없는 목표
-// 궤적이라, 피드포워드는 선형으로 떨어졌다 다시 오르지 않고 두 모델 출력의 차이만큼만 움직인다.
-void LateralController::set_lateral_nn(std::shared_ptr<const LateralNnModel> model) {
-    const bool swap = lateral_nn_ && model && model->loaded();
-    lateral_nn_ = model && model->loaded() ? std::move(model) : nullptr;
-    if (swap) return;
-    nn_inputs_.reset();
-    nn_weight_ = 0.0f;
-}
-
-// 학습한 토크 모델의 입력은 목표 궤적이다(학습은 v3이 실제 궤적, v4가 이 운용 입력이다. docs/lateral-nn.md).
-// - la(δ): 계획 곡률(MPC 궤적을 계획 나이만큼 앞으로 보간) × v². PID가 따르는 요청과 같은 횡가속·곡률 상한
-//   (limit_curvature)으로 묶고, 85도가 내는 곡률(nn_angle_bounds)에서도 멈춘다(학습 범위 밖으로 외삽하지 않게. 그 너머
-//   몫은 update가 선형으로 더한다). 계획이 NaN이면 그 틱은 모델도 NaN이라 선형 피드포워드를 쓴다.
-//   조향각(δ): 그 곡률을 차량 모델로 뒤집은 각도(학습 SR·강성·영점).
-// - roll: 편경사 추정 / g(학습 데이터와 같은 추정기). long: ESP12 종가속.
-float LateralController::lateral_nn_feedforward(const LateralTarget &target, const VehicleCanState &vehicle_state,
-                                                float speed_mps, float plan_age_s, bool steering,
-                                                const LiveLateralParams &live, const CurvatureBounds &bounds) {
-    if (!lateral_nn_) return NAN;
-    const float speed = std::isfinite(speed_mps) ? std::max(speed_mps, 0.0f) : 0.0f;
-    const float age = clamp_float(plan_age_s, 0.0f, kMaxPlanAgeCompS);
-    const float roll_rad = live.vehicle_learned ? live.roll_rad : 0.0f;
-    const TargetBlend &blend = target_blend_;
-    const auto curvature_at = [&](float delta_s) {
-        float curvature = interp_lateral(delta_s + age, target.curvatures);
-        if (blend.weight < 1.0f) {
-            const float previous =
-                interp_lateral(delta_s + age + blend.previous_extra_age_s, blend.previous.curvatures);
-            if (std::isfinite(previous) && std::isfinite(curvature))
-                curvature = previous + blend.weight * (curvature - previous);
-        }
-        if (!std::isfinite(curvature)) return NAN;
-        return limit_curvature(speed, std::clamp(curvature, bounds.lo, bounds.hi), roll_rad);
-    };
-    const float speed_sq = speed * speed;
-    const AngleMap angle = VehicleModel::make(config_.steering_params, live).angle_map(speed);
-    const auto la_at = [&](float delta_s) { return curvature_at(delta_s) * speed_sq; };
-    const auto angle_at = [&](float delta_s) { return angle(curvature_at(delta_s)); };
-    nn_inputs_.push(la_at(0.0f), angle_at(0.0f));
-    // 켜고 끌 때, 그리고 조향을 시작할 때 피드포워드가 건너뛰지 않게 1초에 걸쳐 섞는다(설정은 주행 중에도 바뀐다).
-    // 학습에서 뺀 순간(desire가 있거나 깜빡이가 켜진 차선 변경·회전, nnlc csvdata)에는 선형으로 돌아간다.
-    const bool trained_situation =
-        target.desire == Desire::None && !vehicle_state.left_blinker && !vehicle_state.right_blinker;
-    const bool wanted = steering && config_.steering_params.nn_feedforward && target.valid && speed > kNnMinSpeedMps &&
-                        trained_situation;
-    nn_weight_ = clamp_float(nn_weight_ + (wanted ? kNnBlendStep : -kNnBlendStep), 0.0f, 1.0f);
-    if (!steering || !target.valid || nn_weight_ <= 0.0f) return NAN;
-    nn_evaluated_ = true;
-    return nn_inputs_.evaluate(*lateral_nn_, speed, road_bank_.lat_accel() / 9.81f, vehicle_state.long_accel_mps2,
-                               la_at, angle_at);
 }
 
 // 조향 중: 토크를 계산하고 85도 고장 회피와 Panda 한계를 적용한 뒤 포화를 본다.
 void LateralController::steer(const VehicleCanState &vehicle_state, const TorqueController::Input &torque_in,
                               double now_s, bool steering_pressed, bool curvature_limited, float plan_curvature,
-                              const TorqueController::NnFeedforward &nn, LateralControlOutput *result) {
+                              LateralControlOutput *result) {
     const SteeringParams &control_params = config_.steering_params;
     const float speed_mps = torque_in.speed_mps;
     // 85도 위에서는 적분기를 얼린다. 120 ms 끊기(large_angle_rest)는 요청을 끄는 프레임에 토크를 레이트 한계 없이 바로
@@ -424,7 +334,7 @@ void LateralController::steer(const VehicleCanState &vehicle_state, const Torque
     in.active = true;
     in.steering_pressed = steering_pressed;
     in.steer_limited_by_safety = steer_limited_by_safety_ || above_fault_angle;
-    const int raw_torque = torque_controller_.update(in, control_params, nn);
+    const int raw_torque = torque_controller_.update(in, control_params);
     // 토크 제어기 출력이 이미 steer_torque_max(torque_output_limit)에서 묶인다
     result->desired_torque = cut ? 0 : raw_torque;
     copy_torque_state(result);
