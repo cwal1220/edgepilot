@@ -22,7 +22,7 @@ flowchart TB
         plan["MPC curvatures<br>+ desired history"] --> inputs["25 or 33 inputs<br>la, roll, long accel<br>angle in v3"]
         vm["inverse vehicle model<br>live SR, stiffness, zero"] --> inputs
         inputs --> nn["lateral NN<br>3 nets, 32×32 tanh"]
-        nn --> blend["blend with linear FF<br>1 s ramp<br>+ friction, gain in curves"]
+        nn --> blend["blend with linear FF<br>1 s ramp<br>+ friction in curves"]
         blend --> pid["feed-forward + PID<br>lateral-accel space"]
     end
     file --> nn
@@ -107,11 +107,11 @@ leaves out: the feed-forward ramps to the linear one over 1 s.
     learned roll) and the curvature limit (`limit_curvature`, shared with
     `clip_curvature`).
   - It is also held to the curvature 85° gives (`nn_angle_bounds`), with
-    the hands on the wheel too. Since 2026-12-05 steering continues above
-    85°, also with a driver who turns the wheel the way of the plan, but
-    the training data has no steering beyond it: under 45° there are
-    thousands of seconds at 11–36 km/h, at 45–85° under a minute, and
-    above 85° none.
+    the hands on the wheel and while steering rests too. Since 2026-12-05
+    steering continues above 85°, also with a driver who turns the wheel the
+    way of the plan, but the training data has almost none beyond it: under
+    45° there are thousands of seconds at 11–36 km/h, at 45–85° under a
+    minute, and above 85° under a second.
   - The part of the PID request beyond that curvature is added to the
     model's output with the linear slope
     (`NnFeedforward::beyond_bound_lat_accel`), so above 85° the
@@ -129,7 +129,7 @@ leaves out: the feed-forward ramps to the linear one over 1 s.
 - **Jerk:** the central difference of that trajectory over ±0.05 s.
 - **Steering angle at δ:** that curvature through the inverse vehicle model,
   with the live steer ratio, stiffness, angle zero and roll. At one speed it
-  is linear in curvature, so `TorqueController::angle_map` gives its gain and
+  is linear in curvature, so `VehicleModel::angle_map` gives its gain and
   offset once per tick. Training lateral acceleration was computed from the
   measured angle the same way.
 - **Roll:** the road-bank estimate divided by g, the same estimator the
@@ -177,12 +177,13 @@ and undo the model's smoothness. sunnypilot's NNLC has the same term as a
 model option (`friction_override`) for models with a weak friction response,
 and blends in its error response only at high lateral acceleration.
 
-Only a model trained without that share gets it: the file's
-`spec.friction_free` (nnlc `Spec.friction_free`; false when absent). Both
-models in `models/lateral_nn/`, `k7_hev_v3` and `k7_hev_v4`, are. A model that
-learned the torque that was sent, friction included, as the removed
-`k7_hev_v1` and `v2` did, runs alone: adding the term would count the friction
-twice.
+Every model gets it, because every model is trained without that share
+(nnlc `Spec.friction_free`, which the file still records as
+`spec.friction_free`): both models in `models/lateral_nn/`, `k7_hev_v3` and
+`k7_hev_v4`. The removed `k7_hev_v1` and `v2` learned the torque that was sent,
+friction included, and ran alone. The controller no longer reads the field, so
+a replay of the drives of 2026-10-16 with the `v2` they carry counts the
+friction twice.
 
 On the 2026-10-16 drive, the first with the model, the car reached 92–93 % of
 the desired lateral acceleration at curve entries, against 100–109 % with
@@ -360,12 +361,13 @@ From 2026-10-17 the shipped model was `k7_hev_v3` (`k7_hev_v4` since 11-27,
 as on the board since 10-18). `v3` is the same configuration trained on the
 same drives, but the friction share the controller adds in curves is taken
 out of the target (nnlc `friction_free`), so the model and that term do not
-overlap. The share is recomputed from the
-recorded desired and actual curvature with the controller's formula; on the
-10-16 route it matches the controller's own value
-(`replay_controls --dump`, field `fr`) within 0.7 raw on average. Held out
-by the same folds, against the torque that was sent (RMSE, and the bias in the
-curve's direction, raw):
+overlap. The share is recomputed from the recorded desired and actual curvature
+with the controller's formula and its request delay of that time, 0.55 s; on the
+10-16 route it matched the controller's own value (`replay_controls --dump`,
+field `fr`) within 0.7 raw on average. The controller has compared at 0.3 s
+since 2026-11-08, and nnlc uses 0.3 s for the next model. Held out by the same
+folds, against the torque that was sent (RMSE, and the bias in the curve's
+direction, raw):
 
 | Phase | v2 + curve friction | v3 + curve friction |
 | --- | ---: | ---: |
@@ -439,6 +441,14 @@ Before these, the nets alone took 82 µs a tick.
   path delay at 0.39–0.47 s. The two are separate here: the PID compares against
   the delayed request as before, and the model reads the plan at its own
   offsets.
+- **Friction delay:** `v3` and `v4` learned with the friction share taken out
+  at October's 0.55 s delay, but the controller has compared against 0.3 s
+  (`torque_compare_delay`) since 2026-11-08. Open loop on four December
+  drives, `v4` plus the friction is 11 raw stronger than the sent torque at
+  curve entries and 18 weaker at exits. A retrain at 0.3 s leaves 5 and 6 but
+  does not hold the lane better: in closed-loop replay of 14 drives the
+  lane-centre RMS is the same (11.5 cm), and the car reaches 85 % of the
+  desired lateral acceleration at curve entries against 87 %.
 - **Future speed:** training's future lateral acceleration used the speed at
   each future point; the runtime uses the current speed. This matters only
   when braking hard into a curve (0.1 % of samples, output change up to 0.11).

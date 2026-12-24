@@ -155,7 +155,7 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     road_bank_.update(kDtCtrlF, speed_mps, vehicle_state.lat_accel_mps2, vehicle_state.lat_accel_valid,
                       vehicle_state.yaw_rate_rad_s, yaw_rate_valid);
 
-    const CurvatureBounds nn_bounds = nn_angle_bounds(speed_mps, steering, live);
+    const CurvatureBounds nn_bounds = nn_angle_bounds(speed_mps, live);
     update_target_blend(target);
     bool curvature_limited = false;
     float plan_curvature = 0.0f;
@@ -167,7 +167,6 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     TorqueController::NnFeedforward nn;
     nn.torque = lateral_nn_feedforward(target, vehicle_state, speed_mps, plan_age, steering, live, nn_bounds);
     nn.weight = nn_weight_;
-    nn.curve_friction = lateral_nn_ && lateral_nn_->spec().friction_free;
     // 모델 입력은 85도 곡률에서 멈추므로 요청이 그 너머로 간 몫은 선형 피드포워드처럼 더한다(외삽하지 않는다)
     nn.beyond_bound_lat_accel =
         (result.desired_curvature - std::clamp(result.desired_curvature, nn_bounds.lo, nn_bounds.hi)) * speed_mps *
@@ -325,18 +324,16 @@ float LateralController::laneless_min_lookahead(const LateralTarget &target, flo
     return plain + (1.0f - keep) * (lookahead - plain);
 }
 
-LateralController::CurvatureBounds LateralController::nn_angle_bounds(float speed_mps, bool steering,
-                                                                      const LiveLateralParams &live) {
+LateralController::CurvatureBounds LateralController::nn_angle_bounds(float speed_mps, const LiveLateralParams &live) {
     const SteeringParams &control_params = config_.steering_params;
     const float max_angle_deg = control_params.avoid_lkas_fault_max_angle_deg;
-    CurvatureBounds bounds;
-    // 조향 중이면 바퀴 속도가 유효하다(낡으면 vehicle_state_stale로 조향하지 않는다). 운전자가 핸들을 돌려도 묶는다:
-    // 85도 위에서 계획 쪽으로 거드는 운전자와도 조향을 이어가므로, 묶지 않으면 그때 학습 밖으로 외삽한다.
-    if (!steering) return bounds;
+    // 조향을 쉬는 틱도 묶는다: 그때 쌓은 이력을 모델이 다시 조향한 뒤 0.2초(k7_hev_v3·v4의 창) 동안 읽는다. 85도 위에서
+    // 계획 쪽으로 거드는 운전자와도 조향을 이어가므로 운전자가 핸들을 돌려도 묶는다. 속도가 NaN이면 범위도 NaN이고
+    // std::clamp는 값을 그대로 둔다.
     const VehicleModel model = VehicleModel::make(control_params, live);
     const float left = model.curvature_at_angle(speed_mps, max_angle_deg);
     const float right = model.curvature_at_angle(speed_mps, -max_angle_deg);
-    bounds.active = true;
+    CurvatureBounds bounds;
     bounds.lo = std::min(left, right);
     bounds.hi = std::max(left, right);
     return bounds;
@@ -366,8 +363,8 @@ void LateralController::set_lateral_nn(std::shared_ptr<const LateralNnModel> mod
 
 // 학습한 토크 모델의 입력은 목표 궤적이다(학습은 v3이 실제 궤적, v4가 이 운용 입력이다. docs/lateral-nn.md).
 // - la(δ): 계획 곡률(MPC 궤적을 계획 나이만큼 앞으로 보간) × v². PID가 따르는 요청과 같은 횡가속·곡률 상한
-//   (limit_curvature)으로 묶고, 조향 중이면 85도가 내는 곡률(nn_angle_bounds)에서도 멈춘다(학습 범위 밖으로 외삽하지
-//   않게. 그 너머 몫은 update가 선형으로 더한다). 계획이 NaN이면 그 틱은 모델도 NaN이라 선형 피드포워드를 쓴다.
+//   (limit_curvature)으로 묶고, 85도가 내는 곡률(nn_angle_bounds)에서도 멈춘다(학습 범위 밖으로 외삽하지 않게. 그 너머
+//   몫은 update가 선형으로 더한다). 계획이 NaN이면 그 틱은 모델도 NaN이라 선형 피드포워드를 쓴다.
 //   조향각(δ): 그 곡률을 차량 모델로 뒤집은 각도(학습 SR·강성·영점).
 // - roll: 편경사 추정 / g(학습 데이터와 같은 추정기). long: ESP12 종가속.
 float LateralController::lateral_nn_feedforward(const LateralTarget &target, const VehicleCanState &vehicle_state,

@@ -36,11 +36,10 @@ TorqueController::Input torque_in(bool active, float speed_mps, float curvature,
 }
 
 // 학습한 토크 모델의 피드포워드와 섞는 법
-TorqueController::NnFeedforward nn_ff(float torque, float weight = 1.0f, bool curve_friction = true) {
+TorqueController::NnFeedforward nn_ff(float torque, float weight = 1.0f) {
     TorqueController::NnFeedforward nn;
     nn.torque = torque;
     nn.weight = weight;
-    nn.curve_friction = curve_friction;
     return nn;
 }
 
@@ -64,19 +63,6 @@ std::shared_ptr<LateralNnModel> repository_model() {
     auto model = std::make_shared<LateralNnModel>();
     std::string error;
     EXPECT_TRUE(model->load(kModelPath, &error)) << error;
-    return model;
-}
-
-// 레포 모델에서 friction_free만 거짓으로 바꾼 것: 보낸 토크를 그대로 배운 모델 자리(예전 k7_hev_v1, v2)
-std::shared_ptr<LateralNnModel> model_with_friction_in_target() {
-    std::string text = read_text_file(kModelPath);
-    const std::string from = "\"friction_free\": true";
-    const size_t at = text.find(from);
-    EXPECT_NE(at, std::string::npos);
-    if (at != std::string::npos) text.replace(at, from.size(), "\"friction_free\": false");
-    auto model = std::make_shared<LateralNnModel>();
-    std::string error;
-    EXPECT_TRUE(model->load_text(text, &error)) << error;
     return model;
 }
 
@@ -430,7 +416,7 @@ TEST(LateralController, ModelInputsStopAtTheFaultAngle) {
         float request;
         float feedforward;
     };
-    const auto run = [&](float curvature, int driver_torque) {
+    const auto run = [&](float curvature, int driver_torque, int resting_ticks = 0) {
         LateralControllerConfig config;
         config.force_engaged = true;
         config.steering_params.nn_feedforward = true;
@@ -441,6 +427,7 @@ TEST(LateralController, ModelInputsStopAtTheFaultAngle) {
             const double t = 1.0 + 0.01 * i;
             VehicleCanState vehicle = ready_vehicle(t, speed_kph);
             vehicle.driver_torque = driver_torque;
+            vehicle.steer_fault_temporary = i < resting_ticks;  // MDPS 고장 동안은 조향을 쉰다
             result = controller.update(usable_path(), curve_target(curvature, speed_kph), vehicle, t, i);
         }
         EXPECT_TRUE(result.nn_feedforward_used);
@@ -459,6 +446,8 @@ TEST(LateralController, ModelInputsStopAtTheFaultAngle) {
                     0.01f)
             << "85도 너머 몫은 선형 기울기로 더한다";
     }
+    EXPECT_EQ(run(3.0f * cap, 0, 149).inputs, run(3.0f * cap, 0).inputs)
+        << "쉬는 동안 쌓은 이력도 묶는다: 다시 조향한 첫 틱의 입력이 계속 조향한 것과 같다";
 }
 
 TEST(LateralController, SlowSpeedFallsBackToLinear) {
@@ -592,23 +581,6 @@ TEST(LateralController, SwappingModelsKeepsTheBlend) {
     EXPECT_FALSE(tick(swapped, ++i).nn_feedforward_used) << "모델을 빼면 바로 선형";
 }
 
-TEST(LateralNnModel, ReadsWhetherTheTargetIsFrictionFree) {
-    // friction_free는 v3에서 더한 항목이라 없으면 거짓이다(그 전 모델은 보낸 토크를 그대로 배웠다)
-    EXPECT_TRUE(repository_model()->spec().friction_free);
-    EXPECT_FALSE(model_with_friction_in_target()->spec().friction_free);
-    LateralNnModel tiny;
-    std::string error;
-    ASSERT_TRUE(tiny.load_text(tiny_model(1.0f), &error)) << error;
-    EXPECT_FALSE(tiny.spec().friction_free) << "항목이 없으면 거짓";
-    std::string text = read_text_file(kModelPath);
-    const size_t at = text.find("\"friction_free\": true");
-    ASSERT_NE(at, std::string::npos);
-    text.replace(at, 21, "\"friction_free\": 1");
-    LateralNnModel model;
-    EXPECT_FALSE(model.load_text(text, &error));
-    EXPECT_NE(error.find("friction_free"), std::string::npos) << error;
-}
-
 TEST(LateralNnModel, LoadsFilesWithTheRemovedCurveGain) {
     // curve_gain(2026-10-18~11-27의 곡선 이득)은 지웠다. 보드에 남은 그때 파일도 그대로 읽고 그 값은 쓰지 않는다
     std::string text = tiny_model(1.0f);
@@ -618,26 +590,8 @@ TEST(LateralNnModel, LoadsFilesWithTheRemovedCurveGain) {
     EXPECT_TRUE(model.load_text(text, &error)) << error;
 }
 
-TEST(TorqueController, CurveFrictionOnlyForFrictionFreeModels) {
-    // 곡선(20 m/s, 곡률 0.002 = 0.8 m/s²)에서 마찰 계수가 바꾸는 피드포워드 몫: 마찰을 빼고 배운 모델에만 더한다
-    const auto share = [](bool curve_friction) {
-        const auto ff = [&](float friction) {
-            SteeringParams params;
-            params.torque_friction = friction;
-            TorqueController controller;
-            for (int i = 0; i < 50; ++i)
-                controller.update(torque_in(true, 20.0f, 0.002f, -3.0f, 0.3f, 0.1f), params,
-                                  nn_ff(0.2f, 1.0f, curve_friction));
-            return controller.feedforward();
-        };
-        return ff(0.2f) - ff(0.0f);
-    };
-    EXPECT_NE(share(true), 0.0f);
-    EXPECT_NEAR(share(false), 0.0f, 1e-6f) << "선형 몫을 모델로 바꾸는 계산의 반올림만 남는다";
-}
-
-TEST(LateralController, AddsCurveFrictionByTheModelsTarget) {
-    // 마찰 몫을 빼고 배운 모델(v3)에는 곡선 마찰을 더하고, 보낸 토크를 그대로 배운 모델에는 더하지 않는다
+TEST(LateralController, AddsCurveFrictionToTheModel) {
+    // 마찰 몫을 빼고 배운 레포 모델에는 곡선 마찰을 더한다
     const auto ff = [](const std::shared_ptr<LateralNnModel> &model, float friction) {
         LateralControllerConfig config;
         config.force_engaged = true;
@@ -654,10 +608,8 @@ TEST(LateralController, AddsCurveFrictionByTheModelsTarget) {
         EXPECT_TRUE(result.nn_feedforward_used);
         return result.feedforward;
     };
-    const auto friction_free = repository_model();
-    const auto sent_torque = model_with_friction_in_target();
-    EXPECT_GT(std::fabs(ff(friction_free, 0.2f) - ff(friction_free, 0.0f)), 1e-3f);
-    EXPECT_FLOAT_EQ(ff(sent_torque, 0.2f), ff(sent_torque, 0.0f));
+    const auto model = repository_model();
+    EXPECT_GT(std::fabs(ff(model, 0.2f) - ff(model, 0.0f)), 1e-3f);
 }
 
 }  // namespace

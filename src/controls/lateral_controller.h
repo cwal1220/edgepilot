@@ -142,9 +142,8 @@ public:
 private:
     // update의 단계들(순서대로 부른다). 설명은 정의에 있다.
     PathAvailability debounce_path(const PathAvailability &path, double now_s);
-    // 곡률 범위: 학습한 토크 모델 입력을 [lo, hi]로 묶는다. 묶지 않으면 active가 거짓이고 lo·hi는 곡률 상한이다.
+    // 곡률 범위: 학습한 토크 모델 입력을 [lo, hi]로 묶는다.
     struct CurvatureBounds {
-        bool active = false;
         float lo = -kMaxCurvature;
         float hi = kMaxCurvature;
     };
@@ -172,10 +171,10 @@ private:
     // Laneless 모드일 때만 부르며, 그 밖의 틱에는 requested_curvature가 이력(lookahead_history_)을 비운다.
     float laneless_min_lookahead(const LateralTarget &target, float speed_mps, float plan_age_s, float delay,
                                  float previous_delay, float plain);
-    // 조향 중이면(운전자가 핸들을 돌려도) 학습한 토크 모델의 입력을 85도(avoid_lkas_fault_max_angle_deg)가 내는
-    // 곡률 안으로 묶는다. 학습 데이터에는 그보다 큰 각도가 없어 외삽을 막는다. PID 목표는 묶지 않고, 그 너머 몫은
+    // 학습한 토크 모델의 입력을 묶는 곡률 범위: 85도(avoid_lkas_fault_max_angle_deg)가 내는 곡률이고, 조향을 쉬는
+    // 틱에도 같다. 학습 데이터에는 그보다 큰 각도가 없어 외삽을 막는다. PID 목표는 묶지 않고, 그 너머 몫은
     // 피드포워드에 선형으로 더한다(NnFeedforward::beyond_bound_lat_accel).
-    CurvatureBounds nn_angle_bounds(float speed_mps, bool steering, const LiveLateralParams &live);
+    CurvatureBounds nn_angle_bounds(float speed_mps, const LiveLateralParams &live);
     // 조향 중인 틱의 토크. torque_in은 update가 채운 토크 제어기 입력(조향 여부·핸들 조작·안전 한계는 여기서 정한다).
     void steer(const VehicleCanState &vehicle_state, const TorqueController::Input &torque_in, double now_s,
                bool steering_pressed, bool curvature_limited, float plan_curvature,
