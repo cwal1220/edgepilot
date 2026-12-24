@@ -1,4 +1,4 @@
-// GPS 모듈의 NMEA(gps/nmea.h): 체크섬, 0.1초 묶음을 GpsLocation으로 모으기(위치를 잡은 묶음과 못 잡은 묶음, 묶음
+// GPS 모듈의 NMEA(gps/nmea.h): 체크섬, 1초 묶음을 GpsLocation으로 모으기(위치를 잡은 묶음과 못 잡은 묶음, 묶음
 // 가르기), GPS 시각으로 시스템 시계를 옮길지. 문장은 ATGM336H가 실제로 낸 모양을 따른다.
 
 #include "gps/nmea.h"
@@ -51,7 +51,7 @@ TEST(Nmea, FixEpochFillsTheLocation) {
     EXPECT_FALSE(assembler.add(kGst, 1150, &fix));
     ASSERT_TRUE(assembler.flush(&fix));
     EXPECT_FALSE(assembler.pending());
-    EXPECT_EQ(fix.timestamp_ns, 1000u) << "묶음 첫 바이트를 받은 시각";
+    EXPECT_EQ(fix.timestamp_ns, 1000u) << "묶음 첫 줄을 받은 시각";
     EXPECT_EQ(fix.fix_unix_ms, kFixUnixMs);
     EXPECT_EQ(fix.source, kGpsSourceNmea);
     EXPECT_EQ(fix.flags, kGpsSpeedValid | kGpsCourseValid | kGpsAltitudeValid);

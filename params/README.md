@@ -361,34 +361,38 @@ and the absolute cap on the final desired curvature, openpilot's `0.2 1/m`
 
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
-| `avoid_lkas_fault_enabled` | true | bool | | Uses the large-steering-angle fault avoidance. Measured on the K7 YG HEV (2026-09-18): when the steer request stays on above 85° for 0.98-1.12 s, the MDPS sets ToiFlt/FailState whatever the torque. Above 85° the torque is still output in full for 89 frames. On the next frame the steer request goes off for 120 ms without ToiFlt and the torque drops straight to 0 in that frame; then the request comes back on, above 85° too, the torque rises again from 0, and it counts again. The Panda allows a drop straight to 0, and the MDPS stops assisting within 10-20 ms of the request going off anyway. Ramping the torque down to 0 by `steer_delta_down` before the cut, as until 2026-12-07, left about 31 % of the wanted torque above 85° (drives 2026-12-05/06); dropping it at the cut gives about 44 %. The torque cannot be kept through the cut: at a standstill on 2026-12-07, with 50 still sent while the request was off, the MDPS set ToiFlt 52-64 ms after the request went off (14 of 14). During the cut steering goes on with the torque held at 0, so the torque controller keeps its state; the HUD shows nothing. The same holds while waiting at a stop, and a request newly turned on above 85° (engaging, after an MDPS fault) also waits until it has been off for 120 ms. Measured at a standstill on 2026-12-05 (wheel at 170-235°, zero torque): the MDPS timer runs down about 9 times as fast while the request is off as it builds up while it is on. After 0.89 s on, a 100 ms cut let the next 0.89 s pass without a fault (13 of 13 or more), while a 70 ms cut faulted about 750 ms after the request came back (3 of 3) and a 50 ms cut 550-650 ms after (4 of 4). Turning the request off also cleared a fault within about 120 ms with the wheel still above 85°. If the driver turned the wheel during that stay away from the plan (steering detected), the cut request is not raised again: it stays off until the angle comes below 15° and the hands leave the wheel (carrotpilot's release condition), and the HUD shows STEERING PAUSED. It does not push a driver who is straightening the wheel out of a turn. It also comes back below 120°, above 85° too, once the planned curvature has matched the wheel's curvature (same side, within 25%) for 1 s, as when the driver holds a ramp; above 120° (junctions, U-turns) the driver often unwinds against a plan that matched. A driver turning the wheel further the way the plan wants (driver torque on the side of the angle, plan at least 75% of the wheel's curvature) helps and does not pause it. Off, upstream hyundai `carcontroller.py`'s `common_fault_avoidance` is used: above 85°, after 89 frames of request it cuts 2 frames (ToiFlt on, torque unchanged) and counts again. On the K7 a request cut with ToiFlt faulted about 100 ms after it came back (2026-10-03 within 3-14 ms of a 2-frame cut, 4 of 4; 2026-12-05 after 50 and 100 ms cuts, 16 of 16). Do not turn it off. |
+| `avoid_lkas_fault_enabled` | true | bool | | Uses the large-steering-angle fault avoidance. Measured on the K7 YG HEV (2026-09-18): when the steer request stays on above 85° for 0.98-1.12 s, the MDPS sets ToiFlt/FailState whatever the torque. Above 85° the torque is still output in full for 88 frames. On the next frame the steer request goes off for 120 ms without ToiFlt and the torque drops straight to 0 in that frame; then the request comes back on, above 85° too, the torque rises again from 0, and it counts again. The Panda allows a drop straight to 0, and the MDPS stops assisting within 10-20 ms of the request going off anyway. Ramping the torque down to 0 by `steer_delta_down` before the cut, as until 2026-12-07, left about 31 % of the wanted torque above 85° (drives 2026-12-05/06); dropping it at the cut gives about 44 %. The torque cannot be kept through the cut: at a standstill on 2026-12-07, with 50 still sent while the request was off, the MDPS set ToiFlt 52-64 ms after the request went off (14 of 14). During the cut steering goes on with the torque held at 0, so the torque controller keeps its state; the HUD shows nothing. The same holds while waiting at a stop, and a request newly turned on above 85° (engaging, after an MDPS fault) also waits until it has been off for 120 ms. Measured at a standstill on 2026-12-05 (wheel at 170-235°, zero torque): the MDPS timer runs down about 9 times as fast while the request is off as it builds up while it is on. After 0.89 s on, a 100 ms cut let the next 0.89 s pass without a fault (13 of 13 or more), while a 70 ms cut faulted about 750 ms after the request came back (3 of 3) and a 50 ms cut 550-650 ms after (4 of 4). Turning the request off also cleared a fault within about 120 ms with the wheel still above 85°. If the driver turned the wheel during that stay away from the plan (steering detected), the cut request is not raised again: it stays off until the angle comes below 15° and the hands leave the wheel (carrotpilot's release condition), and the HUD shows STEERING PAUSED. It does not push a driver who is straightening the wheel out of a turn. It also comes back below 120°, above 85° too, once the planned curvature has matched the wheel's curvature (same side, within 25%) for 1 s, as when the driver holds a ramp; above 120° (junctions, U-turns) the driver often unwinds against a plan that matched. A driver turning the wheel further the way the plan wants (driver torque on the side of the angle, plan at least 75% of the wheel's curvature) helps and does not pause it. Off, upstream hyundai `carcontroller.py`'s `common_fault_avoidance` is used: above 85°, after 89 frames of request it cuts 2 frames (ToiFlt on, torque unchanged) and counts again. On the K7 a request cut with ToiFlt faulted about 100 ms after it came back (2026-10-03 within 3-14 ms of a 2-frame cut, 4 of 4; 2026-12-05 after 50 and 100 ms cuts, 16 of 16). Do not turn it off. |
 
-With the avoidance on, the steer request moves between these states (the
-request is off from the start when it would begin above 85°):
+With the avoidance on, the steer request moves between these states. A
+request that would begin above 85° starts at once if it has been off for
+120 ms, and otherwise waits out the rest of the 120 ms:
 
 ```mermaid
 stateDiagram-v2
     state "request on" as on
-    state "above 85°<br>torque to 0" as above
+    state "above 85°<br>request on, full torque" as above
     state "request off 120 ms<br>no ToiFlt" as off
     state "request off<br>driver took over" as held
     [*] --> on
     on --> above: angle over 85°
     above --> on: back under 85°
-    above --> off: 89 frames
+    above --> off: 88 frames
     off --> above: 120 ms,<br>still over 85°
     off --> on: under 85°
-    above --> held: 89 frames, driver turned<br>the wheel off the plan
+    above --> held: 88 frames, driver turned<br>the wheel off the plan
+    off --> held: driver turned the wheel<br>off the plan during the cut
     held --> on: under 15° and hands off, or<br>plan matches the wheel 1 s under 120°
 ```
 
-The MDPS fault limit is a code constant (`SteeringParams`): the request is held
-for up to 89 frames above 85°, 9 frames before the measured fault floor of 98
-frames. It is the same value as upstream hyundai `carcontroller.py`'s
-`MAX_ANGLE` and `MAX_ANGLE_FRAMES`. The length of the request cut with the
-avoidance off (2 frames) is also a code constant, the same as upstream
-`MAX_ANGLE_CONSECUTIVE_FRAMES`. If a case is found where the fault comes
-earlier, lower this constant.
+The MDPS fault limit is a code constant (`SteeringParams`,
+`avoid_lkas_fault_max_frames` 89): with the avoidance on, the request stays on
+for 88 frames above 85°, 10 fewer than the measured fault floor of 98, and goes
+off on the frame the count reaches 89. It is the same value as upstream hyundai
+`carcontroller.py`'s `MAX_ANGLE` and `MAX_ANGLE_FRAMES`; upstream (the avoidance
+off) cuts once the count passes it, after 89 frames. The length of the request
+cut with the avoidance off (2 frames) is also a code constant, the same as
+upstream `MAX_ANGLE_CONSECUTIVE_FRAMES`. If a case is found where the fault
+comes earlier, lower this constant.
 
 When steering starts again, after this pause or any other, the torque
 controller sends only the feed-forward for the compare delay

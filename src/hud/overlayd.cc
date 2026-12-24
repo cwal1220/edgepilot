@@ -44,7 +44,7 @@ void on_test_sound_signal(int) { ++g_test_sound_requests; }
 constexpr int kOutW = MaixDisplay::kWidth;
 constexpr int kOutH = MaixDisplay::kHeight;
 constexpr uint64_t kStateFreshNs = 2'000'000'000ULL;
-// GPS는 1초마다 와서(첫 바이트 시각이 찍혀 0.3초쯤 늦게 닿는다) 한 묶음을 놓쳐도 아이콘이 깜빡이지 않게 넉넉히
+// GPS는 1초마다 와서 한 묶음을 놓쳐도 아이콘이 깜빡이지 않게 넉넉히
 constexpr uint64_t kGpsFreshNs = 3'000'000'000ULL;
 // 오버레이(HUD 그림, CPU)는 새 모델 출력이 오면 곧바로(20 Hz) 다시 그린다. 모델이 멈춰도 속도·알림이
 // 따라가도록 지난번에 그린 지 100 ms가 지나면 그린다. 영상은 하드웨어 레이어라 카메라 프레임마다 올린다.

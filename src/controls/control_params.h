@@ -42,10 +42,10 @@ struct SteeringParams {
     // MAX_ANGLE·MAX_ANGLE_FRAMES와 같은 값이고, 상류처럼 차량 상수라 파일에서 읽지 않는다.
     float avoid_lkas_fault_max_angle_deg = 85.0f;
     int avoid_lkas_fault_max_frames = 89;
-    // avoid_lkas_fault_enabled를 켠 경우: 85도 위에서 요청을 max_frames 낸 뒤 ToiFlt 없이 끄는 프레임 수. 끈 뒤에는
-    // 85도 위에서도 다시 켜고 조향한다. K7 MDPS의 85도 타이머는 요청을 끈 동안 켠 동안의 약 9배 빠르기로 줄어,
-    // 0.89초 켠 뒤 100 ms 끄면 처음으로 돌아갔다(2026-12-05 정차 실측: 100 ms 13번 이상 통과, 70 ms는 750 ms 뒤·
-    // 50 ms는 550~650 ms 뒤 고장). 120 ms는 그 100 ms에 여유를 둔 값이다. 차량 상수라 파일에서 읽지 않는다.
+    // avoid_lkas_fault_enabled를 켠 경우: 85도 위에서 요청을 max_frames - 1(88) 프레임 낸 뒤 ToiFlt 없이 끄는 프레임
+    // 수. 끈 뒤에는 85도 위에서도 다시 켜고 조향한다. K7 MDPS의 85도 타이머는 요청을 끈 동안 켠 동안의 약 9배
+    // 빠르기로 줄어, 0.89초 켠 뒤 100 ms 끄면 처음으로 돌아갔다(2026-12-05 정차 실측: 100 ms 13번 이상 통과, 70 ms는
+    // 750 ms 뒤·50 ms는 550~650 ms 뒤 고장). 120 ms는 그 100 ms에 여유를 둔 값이다. 차량 상수라 파일에서 읽지 않는다.
     int avoid_lkas_fault_off_frames = 12;
     // 토크 컨트롤러가 내는 최대 토크(MDPS raw, 100~384). MDPS마다 LKAS 요청을 따르는 최대가 다르다. K7 MDPS는 출력
     // 토크(MDPS12 CR_Mdps_OutTq)가 명령 270~290에서 약 10.4로 차고 384까지 더 오르지 않는다(2026-12-08 산길 주행,

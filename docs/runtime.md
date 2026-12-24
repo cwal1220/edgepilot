@@ -261,8 +261,9 @@ The processes are described in the order data passes through them.
 ### `gpsd`
 
 - reads the GPS module's NMEA on UART2 (`/dev/ttyS2`, 115200 8N1;
-  `EDGEPILOT_GPS_PORT`): GGA, RMC and GST, as saved in the module's flash
-- publishes ten fixes a second to `/dev/shm/edgepilot_gps_location`, a burst
+  `EDGEPILOT_GPS_PORT`): GGA, RMC and GST as saved in the module's flash
+  (it also sends GSA, GSV and its antenna state, which `gpsd` skips)
+- publishes one fix a second to `/dev/shm/edgepilot_gps_location`, a burst
   without a fix too (`kGpsNoFix`), the only process that writes it; `recordd`
   records each as a `GpsLocation` record and `overlayd` shows it. No control
   reads it ([GPS](gps.md))

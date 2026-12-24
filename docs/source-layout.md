@@ -504,6 +504,7 @@ Library `gps`, process `gpsd`.
   (for `recordd` and `overlayd`), and sets the system clock and RTC from a fix
   ([GPS](gps.md)).
 - `nmea.*`: NMEA checksums, the module's one-second burst of GGA, RMC and GST
+  (the satellite lists and antenna state in it are skipped)
   as one `GpsLocation` (`NmeaAssembler`), and when to step the clock
   (`gps_clock_step`); host-tested by `gtest_nmea`.
 
@@ -611,11 +612,11 @@ Libraries `hud_state`, `hud` and `alert_tones`, and on the board
     driver's torque, alerts (including the lane-change nudge and the
     large-angle pause), TPMS and camera calibration cards with the board state
     card above TPMS and the learned values card above calibration (white while
-    control uses them), a recording/Wi-Fi status pill (and the network card a
-    tap opens; a long press turns recording on or off), and chips that appear
-    only when something needs attention (panda, storage). The numbers no other
-    card shows sit in a diagnostics card that a tap on the left column shows or
-    hides.
+    control uses them), a status pill with recording, OBD, GPS and Wi-Fi (and
+    the network and GPS cards a tap opens; a long press turns recording on or
+    off), and chips that appear only when something needs attention (panda,
+    storage). The numbers no other card shows sit in a diagnostics card that a
+    tap on the left column shows or hides.
   - **Which file draws what.** `hud_renderer` lays out the frame and the top
     and bottom-edge widgets, `hud_scene` draws the road scene (ribbons, lead
     chevron, lane position), `hud_cards` the cards, and `hud_draw.h` holds what

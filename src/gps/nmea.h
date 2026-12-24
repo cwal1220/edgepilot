@@ -1,10 +1,10 @@
 #pragma once
 
 // UART GPS 모듈(ATGM336H-5N31, CASIC 펌웨어 URANUS5)이 내는 NMEA 0183 문장을 GpsLocation으로 모은다. 모듈은 플래시에
-// 저장한 설정대로 0.1초마다 GGA·RMC·GST를 한 묶음으로 낸다(보드 → 모듈 선은 끊어 보드는 명령을 보내지 않는다). 묶음 하나가
-// GpsLocation 하나다: 위치를 잡았는지·위치·속도·방향·날짜는 RMC, 고도는 GGA, 위치 오차(1σ)는 GST에서. 묶음은 시각
-// 필드가 아니라 도착으로 가른다(위치를 못 잡으면 시각 필드도 빈다): 이미 받은 종류의 문장이 다시 오거나, gpsd가 줄이
-// 끊긴 것을 보면(flush) 한 묶음이 끝난다.
+// 저장한 설정대로 1초마다 GGA·RMC·GST(와 수신 진단용 GSA·GSV·안테나 TXT, 여기서는 넘긴다)를 한 묶음으로 낸다(보드 →
+// 모듈 선은 끊어 보드는 명령을 보내지 않는다). 묶음 하나가 GpsLocation 하나다: 위치를 잡았는지·위치·속도·방향·날짜는
+// RMC, 고도는 GGA, 위치 오차(1σ)는 GST에서. 묶음은 시각 필드가 아니라 도착으로 가른다(위치를 못 잡으면 시각 필드도
+// 빈다): 이미 받은 종류의 문장이 다시 오거나, gpsd가 줄이 끊긴 것을 보면(flush) 한 묶음이 끝난다.
 
 #include "common/ipc_messages.h"
 
@@ -21,8 +21,9 @@ bool nmea_fields(const std::string &line, std::vector<std::string> *fields);
 
 class NmeaAssembler {
 public:
-    // 한 줄과 그 첫 바이트를 받은 시각(CLOCK_BOOTTIME). 이 묶음에서 이미 받은 종류의 문장이면 그 앞까지를 한 묶음으로
-    // out에 내고 true(이 줄은 다음 묶음의 첫 줄이 된다). 체크섬이 틀린 줄은 bad_lines에 세고, 모르는 문장은 넘긴다.
+    // 한 줄과 그 첫 바이트를 받은 시각(CLOCK_BOOTTIME, 보드 UART는 묶음을 끝에 한 번에 넘긴다). 이 묶음에서 이미 받은
+    // 종류의 문장이면 그 앞까지를 한 묶음으로 out에 내고 true(이 줄은 다음 묶음의 첫 줄이 된다). 체크섬이 틀린 줄은
+    // bad_lines에 세고, 모르는 문장은 넘긴다.
     bool add(const std::string &line, uint64_t received_ns, GpsLocation *out);
     // 모은 문장이 있으면 한 묶음으로 out에 내고 true.
     bool flush(GpsLocation *out);
@@ -42,6 +43,6 @@ private:
 bool gps_time_valid(const GpsLocation &fix);
 
 // 업스트림 timed.py처럼 GPS 시각으로 시스템 시계를 옮길지 정한다: gps_time_valid인 묶음이 지금 시계(realtime_ns,
-// Unix ns)와 kGpsClockStepNs 넘게 다를 때. 옮길 시각(Unix ns)을 target_ns에 둔다. 묶음 첫 바이트를 받은 때(fix.timestamp_ns)를 측정 시각으로 보므로 시계는 모듈의 출력 지연만큼
-// 늦다(PPS 선이 없어 잴 수 없다).
+// Unix ns)와 kGpsClockStepNs 넘게 다를 때. 옮길 시각(Unix ns)을 target_ns에 둔다. 묶음을 받은 때(fix.timestamp_ns)를
+// 측정 시각으로 보므로 시계는 모듈의 출력 지연과 묶음 길이만큼 늦다(PPS 선이 없어 잴 수 없다).
 bool gps_clock_step(const GpsLocation &fix, uint64_t boot_now_ns, int64_t realtime_ns, int64_t *target_ns);

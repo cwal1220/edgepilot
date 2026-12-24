@@ -277,7 +277,7 @@ flowchart TB
    SET press. A failing gate shows its reason on the HUD.
 2. **Controller limits** cap the curvature at openpilot's `0.2 1/m` with a jerk
    limit, rate-limit the torque, and above 85° of wheel angle cut the steer
-   request for 120 ms every 0.89 s, before the MDPS's fault timer runs out.
+   request for 120 ms after each 0.88 s, before the MDPS's fault timer runs out.
 3. **`EDGEPILOT_PANDA_TX`** is the final transmit switch; the controller never
    transmits on its own. On the MaixCAM2 the manager starts `pandad` only
    with `EDGEPILOT_ENABLE_PANDA=1`. `obdd`'s turn-signal requests take the OBD

@@ -48,8 +48,7 @@ FRAME_INDEX_RECORD = np.dtype([
 FRAME_KEYFRAME = 1  # FRAME_INDEX_RECORD flags 비트(recording_format.h kFrameIndexKeyframe)
 DECODE_CHUNK_BYTES = 1 << 20  # 영상을 디코더에 이만큼씩 넣는다
 
-# ControlState: 자연 정렬이고 packing pragma가 없다. 멤버가 모두
-# 4/8바이트라 끝의 8바이트 패딩 말고는 패딩이 없다.
+# ControlState: 자연 정렬이고 packing pragma가 없다. 멤버가 모두 4/8바이트라 필드 사이에 패딩이 없다.
 CONTROL_STATE = np.dtype([
     ("timestamp_ns", "<u8"),
     ("enabled", "<u4"), ("engaged", "<u4"), ("active", "<u4"),
@@ -78,9 +77,10 @@ CONTROL_STATE = np.dtype([
     ("ego_speed_kph", "<f4"),
     ("steer_torque_limit", "<i4"),  # 컨트롤러 출력 한계(MDPS raw). 0 = 2026-12-09 전 녹화(한계 384)
 ])
-CONTROL_STATE_SIZE = (CONTROL_STATE.itemsize + 7) // 8 * 8  # C++ 구조체는 8바이트 정렬이라 꼬리 패딩이 붙는다
+CONTROL_STATE_SIZE = (CONTROL_STATE.itemsize + 7) // 8 * 8  # C++ 구조체는 8바이트 정렬(지금은 240이라 꼬리 패딩 없음)
 
-# PandaState(pandad, 2 Hz): 판다 연결·안전 상태와 누적 오류 수(ipc_messages.h). ControlState처럼 꼬리 패딩이 붙는다.
+# PandaState(pandad, 2 Hz): 판다 연결·안전 상태와 누적 오류 수(ipc_messages.h). 8바이트 정렬이라 꼬리 패딩이
+# 붙는다(92 → 96).
 PANDA_STATE = np.dtype([("timestamp_ns", "<u8")] + [(name, "<u4") for name in (
     "connected", "comms_healthy", "tx_enabled", "controls_allowed", "ignition_line", "ignition_can", "safety_mode",
     "safety_param", "panda_type", "can_rx_errs", "can_send_errs", "can_fwd_errs", "blocked_msg_cnt", "heartbeat_lost",
@@ -386,7 +386,8 @@ def record_index(path: Path, data: bytes) -> np.ndarray:
         return np.zeros(0, RECORD_INDEX)
     magic, version, header_size = struct.unpack_from("<8sII", data, 0)
     if magic != EVENT_LOG_MAGIC or not OLDEST_READABLE_VERSION <= version <= RECORDING_VERSION:
-        raise ValueError(f"{path}: event log is {magic!r} v{version}, not v{OLDEST_READABLE_VERSION}-v{RECORDING_VERSION}")
+        raise ValueError(
+            f"{path}: event log is {magic!r} v{version}, not v{OLDEST_READABLE_VERSION}-v{RECORDING_VERSION}")
     rows = []
     offset, end = header_size, len(data)
     while offset + EVENT_RECORD_HEADER.size <= end:
@@ -399,9 +400,9 @@ def record_index(path: Path, data: bytes) -> np.ndarray:
     return np.array(rows, RECORD_INDEX)
 
 
-# GpsLocation: GPS 측정 하나(gpsd). 위치는 WGS84 도, timestamp_ns는 보드가 받은 시각(BOOTTIME, 모듈은 0.1초 묶음의 첫
-# 바이트), fix_unix_ms는 소스의 측정 시각(UTC, 모르면 0)이다. flags는 GPS_*_VALID, GPS_SIMULATED, GPS_NO_FIX(위치를 못
-# 잡은 묶음: 모듈은 이것도 0.1초마다 남긴다), source는 GPS_SOURCE_*.
+# GpsLocation: GPS 측정 하나(gpsd). 위치는 WGS84 도, timestamp_ns는 보드가 받은 시각(BOOTTIME, 모듈은 1초 묶음의 첫
+# 줄), fix_unix_ms는 소스의 측정 시각(UTC, 모르면 0)이다. flags는 GPS_*_VALID, GPS_SIMULATED, GPS_NO_FIX(위치를 못
+# 잡은 묶음: 모듈은 이것도 1초마다 남긴다), source는 GPS_SOURCE_*.
 GPS_LOCATION = np.dtype([
     ("timestamp_ns", "<u8"), ("fix_unix_ms", "<i8"), ("latitude_deg", "<f8"), ("longitude_deg", "<f8"),
     ("altitude_m", "<f4"), ("horizontal_accuracy_m", "<f4"), ("vertical_accuracy_m", "<f4"),
@@ -417,7 +418,7 @@ GPS_SOURCE_PHONE = 0  # 옛 아이폰 앱(2026-12-10에 뺐다): 그 전 v15 녹
 GPS_SOURCE_NMEA = 1  # UART의 NMEA GPS 모듈(ATGM336H)
 
 
-# 고정 크기 상태 레코드: 타입 -> (dtype, 페이로드 크기). ControlState 페이로드는 C++ 꼬리 패딩만큼 dtype보다 길다.
+# 고정 크기 상태 레코드: 타입 -> (dtype, 페이로드 크기). 페이로드는 C++ 꼬리 패딩만큼 dtype보다 길 수 있다(PandaState).
 STATE_RECORDS = {
     RECORD_MODEL_STATE: (MODEL_STATE, MODEL_STATE.itemsize),
     RECORD_CONTROL_STATE: (CONTROL_STATE, CONTROL_STATE_SIZE),

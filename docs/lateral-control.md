@@ -38,7 +38,7 @@ Each rule, where it lives, and where its evidence is:
 | After a pause the error is ignored for the compare delay (0.3 s) | `TorqueController::update` | [Steering angle and LKAS fault protection](../params/README.md#steering-angle-and-lkas-fault-protection) |
 | Lower gain and a friction dead zone on slow straights | `lateral_torque.cc` | [Low-speed wheel shake](../params/README.md#low-speed-wheel-shake) |
 | Friction compensation stays in curves under the learned feed-forward | `lateral_torque.cc` | [Lateral NN](lateral-nn.md) |
-| Above 85° the steer request is cut for 120 ms every 0.89 s, or rests in a turn the driver took over | `angle_fault_guard.*` | [Large steering angles](#large-steering-angles) |
+| Above 85° the steer request is cut for 120 ms after each 0.88 s, or rests in a turn the driver took over | `angle_fault_guard.*` | [Large steering angles](#large-steering-angles) |
 | A blinker turn is a turn; one lane change per blinker | `desire_helper.cc` | [Lane changes and turns](#lane-changes-and-turns) |
 | The turn signal stays on through a lane change | `desire_helper.cc`, `src/obd/` | [Turn signal](#turn-signal) |
 | Lost inputs pause steering, warn after 0.5 s and disengage after 3 s | `engagement.h` | [Interrupted inputs](#interrupted-inputs) |
@@ -313,8 +313,8 @@ faulted at the moment the request came back. The standstill test of
 2026-12-05 traced that fault to the ToiFlt bit set during the cut: without
 it, a cut of 100 ms or more let the MDPS take the request again. So the 83°
 target limit went, and above 85° steering now goes on with a 120 ms cut
-every 0.89 s. During the cut the torque controller keeps running with its
-output held at 0. Resting it instead would clear it, and after each cut it
+after each 0.88 s on. During the cut the torque controller keeps running with
+its output held at 0. Resting it instead would clear it, and after each cut it
 would give only feed-forward for the delay time. Until 2026-12-07 the torque
 was ramped down to 0 before each cut, which left about 31 % of the wanted
 torque above 85°; it now drops to 0 in the frame the request goes off. A
@@ -368,10 +368,11 @@ the plan for more than 0.3 s in total:
 With no angle limit, the resumes at 120–180° and above 180° were pushed
 against in 18 of 46 and 34 of 105 cases, against 11 of 57 under 120°.
 
-Above 85° the torque is kept as long as the down rate limit can still bring
-it to 0 by the frame the request goes off: at full torque about 0.35 s as it
-was, then 0.55 s down. Until 2026-10-03 it was a linear ramp to 0 over
-0.69 s.
+Above 85° the torque is kept in full until the frame the request goes off,
+and drops to 0 in that frame. From 2026-10-03 to 2026-12-07 it was kept only
+while the down rate limit could still bring it to 0 by that frame (about
+0.35 s at full torque, then 0.55 s down), and before that it was a linear
+ramp to 0 over 0.69 s.
 
 ### Lane changes and turns
 

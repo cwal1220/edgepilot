@@ -612,7 +612,7 @@ struct LocalizationState {
 };
 static_assert(sizeof(LocalizationState) == 128, "LocalizationState layout is shared with the recording reader");
 
-// GPS 측정 하나. gpsd가 GPS 모듈의 0.1초 묶음마다(gps/nmea.h) 발행하고 recordd가 RecordType::GpsLocation으로 그대로
+// GPS 측정 하나. gpsd가 GPS 모듈의 1초 묶음마다(gps/nmea.h) 발행하고 recordd가 RecordType::GpsLocation으로 그대로
 // 남긴다. overlayd가 HUD에 보이고 제어에는 쓰지 않는다. 위치는 WGS84다. 위치를 못 잡은 묶음도 kGpsNoFix로 낸다(업스트림
 // gpsLocationExternal이 hasFix=false로 내듯이).
 constexpr uint32_t kGpsSpeedValid = 1U << 0;     // speed_mps를 쓸 수 있다(정확도는 옛 폰 레코드에만 있다)
@@ -627,7 +627,7 @@ constexpr uint32_t kGpsSourcePhone = 0;  // 옛 아이폰 앱(2026-12-10에 뺐�
 constexpr uint32_t kGpsSourceNmea = 1;   // UART의 NMEA GPS 모듈(ATGM336H, gps/nmea.h)
 
 struct GpsLocation {
-    uint64_t timestamp_ns = 0;  // CLOCK_BOOTTIME, 보드가 받은 시각(모듈은 묶음 첫 바이트)
+    uint64_t timestamp_ns = 0;  // CLOCK_BOOTTIME, 보드가 받은 시각(모듈은 묶음의 첫 줄을 받은 때)
     int64_t fix_unix_ms = 0;    // 소스의 측정 시각(UTC, Unix ms). 모듈이 아직 시각을 모르면 0
     double latitude_deg = 0.0;
     double longitude_deg = 0.0;
