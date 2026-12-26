@@ -291,6 +291,10 @@ The processes are described in the order data passes through them.
   turns a lamp off by itself once the tester present stops)
 - opens the extended session and lights the lamp when asked, keeps the session
   with a tester present every 1.5 s, and gives the lamp back and returns to the
+- starts and stops that service with `obd_enabled` in
+  [`display.json`](../params/README.md#displayjson), the web console's OBD
+  switch: once when `obdd` starts, and within 1 s of a change. Before it stops
+  the service it gives a lit lamp back
   default session when the request ends, the control state is older than
   0.5 s, or it stops. A refused request is asked again after 1 s
 - writes `/dev/shm/edgepilot_obd.json` every second and on a change (the link,

@@ -1,10 +1,13 @@
 // obdd: OBD-II 포트의 ELM327(블루투스)을 맡아 차의 진단 서버를 쓰는 기능을 돌린다. ELM327은 한 번에 한 연결만
-// 받으므로 OBD 기능은 모두 여기서 한다. ELM327 링크는 edgepilot-elm327.service가 /dev/rfcomm0으로 열어 둔다.
+// 받으므로 OBD 기능은 모두 여기서 한다. ELM327 링크는 edgepilot-elm327.service가 /dev/rfcomm0으로 열어 두고, 여기서는
+// 웹 기기 설정의 스위치(display.json obd_enabled)에 맞춰 그 서비스를 켜고 끈다: ELM327이 없는 동안 서비스가 15초마다
+// 10초씩 찾느라 같은 칩을 쓰는 Wi-Fi가 75에서 10 Mbit/s로 떨어진다(2026-12-26).
 // 지금 기능은 방향지시등 하나다: controlsd가 켜 달라는 쪽(ControlState hud_flags 18·19)을 통합 게이트웨이에
 // 켠다(obd/gateway_lamp.h). 제어 상태가 낡거나 끝날 때는 등을 돌려주고, 링크가 끊기면 게이트웨이가 TesterPresent가
 // 끊겨 스스로 끈다. 상태는 /dev/shm/edgepilot_obd.json에 낸다(웹 콘솔 차선 변경 카드가 읽는다. 끝나면 쓰지 않아
 // 낡은 것으로 보인다).
 #include "common/build_version.h"
+#include "common/device_settings.h"
 #include "common/ipc_channels.h"
 #include "common/ipc_messages.h"
 #include "common/utils_file.h"
@@ -19,6 +22,8 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -90,8 +95,17 @@ private:
     int fd_ = -1;
 };
 
-// link: ready(맞춰 둠), absent(포트 없음: 시동 꺼짐·서비스 없음), no_answer(포트는 있는데 ELM327이 답하지 않음),
-// lost(끊김). blinker는 방향지시등: wanted·lamp는 -1 왼쪽, 1 오른쪽, 0 없음, refused_*는 마지막 거절(코드, monotonic
+// 블루투스 링크 서비스를 켜거나 끈다. 멈추라고 한 서비스는 다시 뜨지 않지만 부팅하면 뜨므로, obdd가 시작할 때마다
+// 다시 맞춘다. 서비스를 설치하지 않은 보드(install_elm327.sh)에서는 systemctl이 오류 한 줄을 남기고 만다.
+void set_link_service(bool on) {
+    const std::string command =
+        std::string("systemctl --no-block ") + (on ? "start" : "stop") + " edgepilot-elm327.service";
+    const int result = std::system(command.c_str());
+    std::fprintf(stderr, "obdd: OBD %s%s\n", on ? "on" : "off", result == 0 ? "" : " (systemctl failed)");
+}
+
+// link: off(웹 콘솔에서 끔), ready(맞춰 둠), absent(포트 없음: 시동 꺼짐·서비스 없음), no_answer(포트는 있는데 ELM327이
+// 답하지 않음), lost(끊김). blinker는 방향지시등: wanted·lamp는 -1 왼쪽, 1 오른쪽, 0 없음, refused_*는 마지막 거절(코드, monotonic
 // 시각).
 std::string status_json(const char *link, int wanted, int lamp, int refused_nrc, uint64_t refused_ns, uint64_t now_ns) {
     char text[256];
@@ -120,6 +134,9 @@ int main() {
     Subscription<ControlState> control;
     Elm327Port port;
     GatewayLamp lamp([&port](const std::string &command, std::string *reply) { return port.exchange(command, reply); });
+    DeviceSettingsFile settings_file;
+    DeviceSettings settings;
+    std::optional<bool> enabled;  // 링크 서비스에 마지막으로 맞춘 스위치
     const char *link = "absent";
     int refused_nrc = 0, lamp_nrc = 0;
     uint64_t refused_ns = 0, next_open_ns = 0, status_ns = 0;
@@ -131,7 +148,16 @@ int main() {
         // (overlayd와 같다)
         uint64_t now_ns = monotonic_now_ns();
         const int wanted = attached ? wanted_side(control.latest(), now_ns) : 0;
-        if (!port.is_open() && now_ns >= next_open_ns) {
+        settings_file.poll(now_ns, &settings);
+        if (enabled != settings.obd_enabled) {
+            enabled = settings.obd_enabled;
+            if (port.is_open()) lamp.release();
+            port.close();
+            lamp.reset();
+            set_link_service(*enabled);
+            link = *enabled ? "absent" : "off";
+        }
+        if (*enabled && !port.is_open() && now_ns >= next_open_ns) {
             const bool opened = port.open(port_path);
             if (opened && lamp.setup()) {
                 link = "ready";

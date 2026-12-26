@@ -23,12 +23,12 @@ LANE_CHANGE_REQUEST_PATH = "/dev/shm/edgepilot_lane_change_request"
 SIDES = ("left", "right")
 # 명령을 막는 이유 코드. 페이지가 lane_change.reason.<코드> 문구로 보인다.
 REASONS = ("control_stale", "inactive", "fault", "paused", "changing", "signalling", "slow", "late")
-# obdd(src/obd/obdd.cc)가 1초마다(바뀌면 곧바로) 쓰는 상태. link는 ELM327 링크로 ready·absent·no_answer·lost다
+# obdd(src/obd/obdd.cc)가 1초마다(바뀌면 곧바로) 쓰는 상태. link는 ELM327 링크로 off(기기 설정에서 끔)·ready·absent·no_answer·lost다
 # (check_web_console.py가 obdd와 대조한다). 파일이 없거나 낡으면 none(obdd가 돌지 않는다)으로 보인다. 페이지가
 # lane_change.blinker.<link> 문구로 보인다.
 OBD_STATUS_PATH = "/dev/shm/edgepilot_obd.json"
 OBD_STATUS_MAX_AGE_S = 4.5  # 답하지 않는 ELM327에 ATZ를 보내고 기다리는 3초 동안은 쓰지 못해 4.1초까지 묵는다
-OBD_LINKS = ("none", "ready", "absent", "no_answer", "lost")
+OBD_LINKS = ("none", "off", "ready", "absent", "no_answer", "lost")
 REFUSAL_SHOWN_S = 30.0  # 게이트웨이 거절을 이만큼 보인다
 MAX_COMMAND_AGE_S = 2.0  # 페이지가 본 상태에서 명령이 도착하기까지(상태는 0.5초마다 읽는다)
 MIN_SPEED_GROUP, MIN_SPEED_KEY = "steering", "lane_change_min_speed_kph"

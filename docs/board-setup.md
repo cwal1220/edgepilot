@@ -212,6 +212,11 @@ scripts/install_elm327.sh <address> root@<board-ip>
 - `rfcomm -r` opens the TTY raw. A default TTY echoes what it receives: a
   freshly powered dongle's start-up banner came back to it as a command, and
   its error replies looped between the two at 7 KB in 2 s.
+- **It shares a chip with Wi-Fi.** While the dongle does not answer, each try
+  pages it for 10 s, and Wi-Fi falls from about 75 to 10 Mbit/s until the next
+  5 s pause (measured on 2026-12-26). The OBD switch on the web console's Device
+  settings tab stops the service (`obd_enabled`,
+  [`obdd`](runtime.md#obdd)).
 - The dongle takes one host at a time: while the board holds it, a phone or
   computer cannot connect.
 - `scripts/install_elm327.sh --remove root@<board-ip>` removes the service.

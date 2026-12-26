@@ -5,5 +5,5 @@ add_edgepilot_library(obd gateway_lamp.cc)
 
 if(EDGEPILOT_BUILD_RUNTIME)
   add_executable(obdd obdd.cc)
-  configure_board_target(obdd common obd)
+  configure_board_target(obdd common obd utils_json)
 endif()

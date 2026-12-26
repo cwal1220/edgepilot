@@ -176,7 +176,7 @@ atomically: to a temporary file, synced, then renamed over the old one.
 | `steering.json` | web console: Steering and Vehicle tabs | `controlsd`; `locationd` reads `steer_actuator_delay` once at start | within 1 s: `controlsd` checks both files every second |
 | `adaptive_cruise.json` | web console: Vision cruise tab | `controlsd` | as `steering.json` |
 | `recording.json` | web console: Recording tab; `overlayd` on a long press of the HUD's status pill | `recordd` | `enabled` within 250 ms; `bitrate_bps` when `recordd` next starts |
-| `display.json` | web console: Device settings tab; `calibration_use_flow` from the Vehicle tab's calibration card | `overlayd` (backlight, alert volume), `modeld` (camera mount, calibration source) | within 1 s |
+| `display.json` | web console: Device settings tab; `calibration_use_flow` from the Vehicle tab's calibration card | `overlayd` (backlight, alert volume), `modeld` (camera mount, calibration source), `obdd` (OBD connection) | within 1 s |
 | `driving_model.json` | web console: Steering tab's driving model card | `manager.py`, `recordd` | within 1 s: the manager restarts `modeld` with the chosen model, and `recordd` so that the next route records it ([Start the runtime](runtime.md#start-the-runtime)) |
 | `driving_model_running.json` | `manager.py` | `recordd` | the model `modeld` was given, its sha256 and why; every route gets a copy |
 | `calibration.json` | `modeld` | `modeld`, at start | the runtime's own state, see below |
@@ -299,7 +299,7 @@ press. A value is written as soon as it is changed.
 | Vehicle | `#vehicle` | the steering values that belong to the car rather than to the controller, the learners' trend and the camera calibration |
 | Vision cruise | `#adaptive_cruise` | `adaptive_cruise.json` |
 | Recording | `#recording` | `recording.json`, and the recording files card: the routes on the SD card with their length and size, the free space, and deleting the selected routes |
-| Device settings | `#display` | backlight, sound and camera mount from `display.json`, and the Panda firmware card |
+| Device settings | `#display` | backlight, sound, camera mount and OBD connection from `display.json`, and the Panda firmware card |
 | BEV | `#bev` | the model's view from above, drawn in the browser |
 
 What each tab writes:
@@ -354,11 +354,11 @@ pose or flow (`calibration_use_flow`); it refuses both while engaged.
 
 ### Device settings tab
 
-The tab edits the backlight, the alert volume and the camera mount in
-`display.json`. Its Panda firmware card shows the Panda's link and firmware,
-and asks `pandad` to flash the installed image (`EDGEPILOT_PANDA_FIRMWARE`)
-only while the car is parked, or at any time for a Panda stuck in its
-bootstub ([Panda firmware](../firmware/panda/README.md)).
+The tab edits the backlight, the alert volume, the camera mount and the OBD
+connection in `display.json`. Its Panda firmware card shows the Panda's link and
+firmware, and asks `pandad` to flash the installed image
+(`EDGEPILOT_PANDA_FIRMWARE`) only while the car is parked, or at any time for a
+Panda stuck in its bootstub ([Panda firmware](../firmware/panda/README.md)).
 
 ### BEV tab
 

@@ -165,7 +165,7 @@ What each process links:
 | Process | Folder | Libraries | Other |
 | --- | --- | --- | --- |
 | `camerad` | `src/camera` | `common` | `maixcam2_media` |
-| `obdd` | `src/obd` | `common`, `obd` | |
+| `obdd` | `src/obd` | `common`, `obd`, `utils_json` | |
 | `controlsd` | `src/controls` | `common`, `control_core`, `planning`, `controls` | |
 | `imud` | `src/localization` | `common` | |
 | `locationd` | `src/localization` | `common`, `localization` | |
@@ -274,8 +274,9 @@ Libraries `common` and `utils_json`, and the object library `build_version`.
   `view_from_calib` matrix onto the display, using the target's real width and
   the same 4:3 preview crop as the video layer.
 - `device_settings.h`: the web device settings (`params/display.json`) the
-  runtime reads. `modeld` (camera mount, calibration source) and `overlayd`
-  (alert volume) poll it from their main loops.
+  runtime reads. `modeld` (camera mount, calibration source), `overlayd`
+  (backlight, alert sounds) and `obdd` (OBD connection) poll it from their main
+  loops.
 - `build_version.h`: `edgepilot_version()`, the `git describe` that
   `cmake/build_version.cmake` stamps into every board binary on each build, the
   marker the web console finds it by, and `log_build_version`, the first log
@@ -332,7 +333,8 @@ every OBD-II feature lives here and runs in `obdd`.
   setup, reading a reply, and the session and lamp state for the side asked
   for (refusals asked again after 1 s). No I/O, so the host tests build it.
 - `obdd.cc`: talks to the ELM327 on its RFCOMM tty, reads the asked side from
-  `controlState` and writes the status file ([`obdd`](runtime.md#obdd)).
+  `controlState`, writes the status file and turns the Bluetooth link on and off
+  ([`obdd`](runtime.md#obdd)).
 
 ### `src/controls`
 

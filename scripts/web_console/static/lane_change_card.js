@@ -14,7 +14,7 @@ const TEXT = {
   right: {button: "lane_change.right", requested: "lane_change.requested_right", waiting: "lane_change.waiting_right",
           signalling: "lane_change.signalling_right", changing: "lane_change.changing_right"},
 };
-const BLINKER_TONES = {ready: "good", none: "muted", absent: "muted"};
+const BLINKER_TONES = {ready: "good", none: "muted", off: "muted", absent: "muted"};
 
 // obdd의 ELM327 링크, 또는 최근 게이트웨이 거절(0x22면 주행 중이라 거절한 것)
 function blinkerBadge(blinker) {

@@ -1,7 +1,7 @@
 #pragma once
 
-// 웹 기기 설정(params/display.json) 중 런타임이 읽는 값. modeld(카메라 장착, 보정 출처)와 overlayd(백라이트,
-// 알림음)가 각자 메인 루프에서 poll()을 부른다. 1초에 한 번만 stat하고 파일이 바뀌었을 때만 다시 읽는다.
+// 웹 기기 설정(params/display.json) 중 런타임이 읽는 값. modeld(카메라 장착, 보정 출처), overlayd(백라이트, 알림음),
+// obdd(OBD 연결)가 각자 메인 루프에서 poll()을 부른다. 1초에 한 번만 stat하고 파일이 바뀌었을 때만 다시 읽는다.
 
 #include "common/model_output.h"
 #include "common/utils_file.h"
@@ -22,6 +22,7 @@ struct DeviceSettings {
     float brightness_percent = NAN;
     float alert_volume_percent = NAN;  // 없으면 NAN(시작 크기 유지)
     bool lane_change_sound = true;     // 차선 변경이 시작될 때의 알림음(overlayd)
+    bool obd_enabled = true;           // OBD 포트의 블루투스 ELM327에 붙는다(obdd)
     float camera_offset_m = 0.0f;      // 가상 카메라를 오른쪽(+)으로: 차가 왼쪽으로 간다
     float camera_height_m = kModelHeight;
     // 워프 보정의 pitch·yaw를 광류 추정에서 가져온다(쓸 만할 때만, 아니면 모델 포즈 보정). 결합 중에 바뀌면
@@ -42,6 +43,7 @@ inline constexpr JsonBoolField<DeviceSettings> kDeviceSettingsBools[] = {
     {"enabled", &DeviceSettings::display_enabled},
     {"calibration_use_flow", &DeviceSettings::calibration_use_flow},
     {"lane_change_sound", &DeviceSettings::lane_change_sound},
+    {"obd_enabled", &DeviceSettings::obd_enabled},
 };
 
 // 표의 허용 범위로 자른다(환경 변수로 받은 값 등).
