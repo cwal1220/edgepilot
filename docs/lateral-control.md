@@ -33,6 +33,7 @@ Each rule, where it lives, and where its evidence is:
 | The lane MPC starts from 25 % measured curvature | `kMeasuredCurvatureSeed` | [Lane MPC](#lane-mpc) |
 | The lane MPC's rotation radius is the camera lever, capped at 1.5 m | `car_specs.h` | [Pose correction](closed-loop-replay.md#pose-correction) |
 | The lane MPC's heading weight falls from 1 to 0.15 between 5 and 10 m/s | `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
+| With `lane_keeping_law`, a fitted law and the inverse of the steering plant steer above 30 km/h in steady lane following | `lane_keeping_law.*`, `share_with_lane_keeping`, `inverse_torque` | [Lane keeping law](#lane-keeping-law) |
 | The path is read 0.2 s beyond the learned delay, the lane path only at speed (none at 50 km/h, all from 80; a mixed path by its share) | `path_read_lead`, `drive_helpers.h` | [Read lead](#read-lead) |
 | The request moves from one plan to the next over 50 ms | `LateralController::update_target_blend` | [Request between plans](#request-between-plans) |
 | Below 30 km/h the model path's request is low-passed on straights (0.25 s up to 20 km/h) | `LateralController::smooth_slow_model_path` | [Slow model-path command](#slow-model-path-command) |
@@ -299,6 +300,137 @@ offset of 0.375 m).
 
 **Path weight** is a setting; see `lane_path_weight` in
 [Vehicle model and delay](../params/README.md#vehicle-model-and-delay).
+
+### Lane keeping law
+
+With `lane_keeping_law` on, Lane mode above 30 km/h is steered by a fitted
+law (`LaneKeepingLaw`) and the inverse of the steering plant
+(`TorqueController::inverse_torque`) instead of the lane MPC and the torque
+PID. It is off by default: on 2026-12-27 it had only been judged in replay
+and in simulation, not driven.
+
+**Why.** The MPC decides from one frame. The wheel follows a request about
+0.27 s later and the car's path the wheel 0.11 s later, so for about 0.4 s
+the MPC asks again for what is already on its way, and it takes a push from
+the road for a heading error. Its weights, leads, delays and the line filter
+together had 1 % left to give in replay. A linear law that sees only the
+present frame was no better; one that also sees the last second of frames,
+wheel angle and yaw rate and its latest requests was.
+
+**The law.** The request (lateral acceleration) is a weighted sum of 72
+values and a constant: the lane's centre at 12 times ahead, and at five of
+them in six older frames; the requests sent in the last 0.25 s; the wheel;
+the push (yaw rate beyond what the wheel explains 0.11 s before); and slow
+means of the offset, the wheel and the push over 1, 3 and 8 s. One set of
+weights holds up to 52 km/h and one from 60; between them the two requests
+are mixed. The law looks back by itself, so it reads the lines as the model
+gives them, not the [filtered ones](lane-line-filter.md). The slow mean of
+the offset runs only while the law steers: kept while the MPC steered, it
+held the car 10 to 13 cm off for some seconds after 3 of 38 crossings.
+
+**The torque.** The steering plant was measured on 2026-12-24: 384 raw moves
+the wheel's lateral acceleration by 1.8 m/s² at 28 km/h to 4.9 at 115, with
+25 % of it plus 3 raw as friction, and the wheel drifts by −0.11 m/s² and
+0.71 of the road's bank. `inverse_torque` gives the torque that the request
+needs, with 0.84 of that force (fitted with the weights), adds the wheel's
+lag and the friction for a changing request, and corrects the rest with a
+limited P and an I term. In replay the wheel follows a request after 0.17 to
+0.29 s, where the PID takes 0.25 to 0.35.
+
+**The gain at low speed.** With a strong P term the wheel rings at 2 to 3 Hz
+below 50 km/h, much as it did before 2026-10-15
+([Low-speed wheel shake](../params/README.md#low-speed-wheel-shake)); the
+plant above does not show it. On four steering models fitted to the bumps of
+2026-12-02 (0.076 to 0.101° per raw, 2.8 to 3.5 Hz, 110 to 140 ms) a gain of
+3.5 kept the wheel ringing after a bump and 2.0 let it settle as fast as the
+PID does. The low-speed set has 1.74. While the car follows its lane at 35 to
+50 km/h, the wheel settles 1.3 s after a bump, and with the PID after 1.6 to
+4.2 s. The price is about half of the benefit below 60 km/h: with 3.5 the
+sway fell by 16 to 19 % there.
+
+**When it steers.** After 3 s of steady lane following it comes in over 1 s.
+Its share is full from 35 km/h, with the lane's centre within 0.2 m of the
+car over the next 0.45 s, and below 2.2 m/s², and falls to none at 30 km/h,
+0.4 m and 2.7 m/s². Outside these limits, in a lane change, under the
+driver's hand and on the model path the MPC and the PID take over within
+0.5 s, and so they do when the law is switched off or Laneless mode is chosen
+while it steers. `controlState.hud_flags` bit 20 marks the ticks in which it
+steers; lagd does not learn from them and keeps the delay it has saved, so
+switch the law on only after lagd has settled.
+
+**Handing over.** Both sides run all the time, and the integral of the one
+that does not steer follows the torque that is sent, with a time constant of
+0.5 s (the inverse) or 30 s (the PID). Left alone, the PID's integral wound
+up on an error it could not remove: after two minutes on the law at 45 km/h
+the hand-back pushed a simulated car 17 to 26 cm aside, now 3 at most. With
+2 s instead of 30 it took up the extra torque of a bend entry and pushed the
+car aside after the bend, once to 158 cm from the centre (57 with 30 s, 61
+with the PID alone). In the 15 s after 1220 hand-backs in 54 recorded drives
+the car strays over 20 cm further than with the PID alone in 2, and less far
+in 1; with 2 s it was 11 and 4.
+
+**Broken frames.** What the law has seen stays in its memory for a second
+and in its means for longer. A request above 5 m/s², or one that is not a
+number, comes from a broken frame or input, or from a bend far beyond the
+law's limits: the law forgets everything and the MPC steers from that frame
+on. On the 54 recorded drives no request passed that limit while the law
+steered. With random faults in 4000 simulated drives (invalid numbers,
+dropped frames, wrong lines, faint lines, the driver's hand, switching,
+stops) the car left the lane as often and as far as with the law off (by more
+than 1 m in 1371 and 1369 of them).
+
+**How it was judged.** The weights come from 30 drives (2026-11-03 to 12-25):
+fits by gradient through a model of the torque path on several variants of
+the steering plant, then the best mixture of the fits in this code, with the
+bumps above. The table is from 23 other drives (2026-10-29 to 12-26), each
+replayed with the measured plant and with a slower one fitted to the
+recordings. MPC and PID → the law; bold = better on the 95 % interval over
+drives:
+
+| Measure | 30–60 km/h, straight | 30–60 km/h, bends | 60+ km/h, straight | 60+ km/h, bends |
+| --- | ---: | ---: | ---: | ---: |
+| Distance from the lane's centre, RMS (cm) | **4.5 → 4.4 (−2 %)** | 7.1 → 7.3 (+2 %) | 4.3 → 4.0 (−6 %) | **8.0 → 6.5 (−19 %)** |
+| Sway, 1.7 to 6 s, RMS (cm) | **1.62 → 1.47 (−9 %)** | **2.84 → 2.61 (−8 %)** | **1.56 → 1.36 (−13 %)** | **2.83 → 2.47 (−13 %)** |
+| Lateral acceleration, 0.3 to 0.7 Hz (m/s²) | **0.0229 → 0.0208 (−9 %)** | 0.0392 → 0.0384 (−2 %) | **0.0327 → 0.0271 (−17 %)** | **0.0469 → 0.0407 (−14 %)** |
+| Lateral acceleration, 0.7 to 2 Hz (m/s²) | 0.0149 → 0.0155 (+4 %) | 0.0205 → 0.0214 (+5 %) | 0.0307 → 0.0311 (+1 %) | **0.0379 → 0.0374 (−1 %)** |
+| Lateral jerk below 0.6 Hz (m/s³) | **0.090 → 0.082 (−9 %)** | 0.188 → 0.189 (+0 %) | **0.111 → 0.098 (−11 %)** | 0.197 → 0.197 (−0 %) |
+| Wheel, 0.7 to 2 Hz (°) | 0.138 → 0.139 (+1 %) | 0.187 → 0.192 (+3 %) | **0.132 → 0.111 (−16 %)** | **0.171 → 0.144 (−16 %)** |
+| Torque, 0.7 to 5 Hz (raw) | **4.4 → 3.6 (−17 %)** | **6.9 → 5.9 (−14 %)** | **7.0 → 6.0 (−14 %)** | **10.1 → 8.7 (−15 %)** |
+
+- **Below 60 km/h** the 0.7 to 2 Hz lateral acceleration rises by 4 to 5 %
+  (0.0006 to 0.0009 m/s²). In bends the distance from the centre is 2 % more,
+  4 % on the 30 drives of the fit, about 0.3 cm.
+- **The wheel at 1.5 to 2.5 Hz** on straights moves 3 % more at 40 to 52 km/h
+  and 9 to 11 % more at 52 to 80 (0.045° to 0.050°).
+- **Fast torque:** at 5 to 15 Hz the sent torque doubles below 60 km/h, to
+  2.4 to 2.9 raw, what the PID sends above 80, and rises by a third to a half
+  above. The wheel moves 0.01° more.
+- **The largest distance** grew most in a bend at 38 km/h and 1.6 m/s², from
+  72 to 87 cm (93 with the slower plant).
+- **Marks set beforehand and missed:** 10 % less sway and distance in three of
+  the four columns (sway in two, distance in one), 10 % less sway on the
+  drives of the fit too (6 to 14 %), nothing surely 3 % worse, no drive's
+  largest distance 15 cm larger, the wheel at 1.5 to 2.5 Hz at most 3 and 5 %
+  worse below and above 60 km/h, and no more simulated windows off the road
+  (3 of 520 against 2).
+- **A second replay** with tools of its own (18 drives, 11 of them the same)
+  found 5 to 11 % less sway and 15 to 20 % less torque at 0.7 to 5 Hz.
+- **Lane changes** settle as before (within 0.1 s).
+- **Another car:** with the plant's force off by 15 %, its lag by 25 %, its
+  friction by 30 %, the motor 25 ms or the frame 30 ms later, the gains stay
+  the same. The plant has been confirmed on the road only above 60 km/h.
+- **On recorded images** (a simulator that shifts the camera's view with the
+  car) the lateral acceleration at 0.3 to 0.7 Hz fell by 13 % at 30 to 60 km/h
+  and by 24 % above, the wheel's movement by 11 and 13 % and the distance from
+  the centre by 3 and 4 % (within the noise of 50 and 44 windows). The car
+  strayed over 1.5 m from the recorded path in 15 of 2190 runs, in 13 without
+  the law; the difference is one S-bend at 33 km/h with the motor at its
+  limit. After 209 crossings without lines it finds the centre as before.
+- **Tried and left out:** the MPC started from where the car will be when the
+  request takes effect (7 to 15 % less lateral acceleration, no less sway);
+  a stronger pull to the centre at 30 to 60 km/h (15 % less distance, 9 % more
+  slow jerk in bends); handing over before a hard bend ahead (above 60 km/h
+  and 1.6 m/s² the law keeps to 10.5 cm RMS, the MPC to 13.6).
 
 ### Read lead
 

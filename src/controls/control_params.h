@@ -93,6 +93,10 @@ struct SteeringParams {
     // Lane 모드 MPC의 경로(횡위치) 가중치. 상류 0.9.4 PATH_COST는 1이다. 올리면 곡선 안쪽 치우침이 줄고 횡저크가
     // 는다(params/README.md의 lane_path_weight). Laneless 모드에서는 왼쪽 포켓에서만 쓴다.
     float lane_path_weight = 3.0f;
+    // Lane 모드에서 30 km/h 위의 차로 유지를 MPC와 PID 대신 차로 유지 법칙(planning/lane_keeping_law)과 핸들 플랜트의
+    // 역(TorqueController::inverse_torque)이 맡는다. 차선 변경, 모델 경로, 급커브에서는 켜도 MPC와 PID가 조향한다
+    // (params/README.md의 lane_keeping_law).
+    bool lane_keeping_law = false;
     float min_steer_speed_mps = 0.5f;
     // 경로 모드. false면 Lane 모드로 차선 확률이 높으면 차선 중심 경로를 섞고 낮으면 모델 경로만 쓴다. true면
     // Laneless 모드로 openpilot 메인처럼 모델 경로만 쓴다(get_curvature_from_plan).

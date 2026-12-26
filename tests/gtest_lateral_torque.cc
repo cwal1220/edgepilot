@@ -527,4 +527,206 @@ TEST(LateralTorque, NonFiniteInputsGiveZeroTorque) {
     EXPECT_NE(torque.update(torque_in(true, 20.0f, 0.001f, 1.0f, params.steer_actuator_delay), params), 0);
 }
 
+// 설정을 켜도 차로 유지 법칙의 몫이 0이면 토크는 끈 것과 같다
+TEST(LateralTorque, LaneKeepingShareZeroIsThePid) {
+    SteeringParams on, off;
+    on.lane_keeping_law = true;
+    TorqueController a, b;
+    for (int i = 0; i < 1000; ++i) {
+        const float t = 0.01f * static_cast<float>(i);
+        const TorqueController::Input in =
+            torque_in(i % 400 > 30, 20.0f, 0.002f * std::sin(1.3f * t), -10.0f * std::sin(1.3f * t - 0.4f), 0.3f);
+        ASSERT_EQ(a.update(in, on), b.update(in, off)) << i;
+    }
+}
+
+// 이 속도에서 횡가속 accel(오른쪽이 +)을 만드는 조향각(도)
+float angle_for(const SteeringParams &params, const LiveLateralParams &live, float v, float accel) {
+    const VehicleModel model = VehicleModel::make(params, live);
+    const float at_one = model.curvature_at_angle(v, 1.0f) - model.curvature_at_angle(v, 0.0f);
+    return (accel / (v * v) - model.curvature_at_angle(v, 0.0f)) / at_one;
+}
+
+// 법칙이 다 맡은 채 요청과 핸들이 seconds 동안 이어진 뒤의 토크(raw, 오른쪽이 +). 핸들은 요청보다 short만큼 덜 돌아
+// 있다. in의 나머지는 부르는 쪽이 정한다.
+struct Steady {
+    float kph = 80.0f, request = 0.0f, slope = 0.0f, short_of = 0.0f, seconds = 1.0f;
+    float roll_rad = 0.0f, bank = 0.0f;
+    bool pressed = false;
+};
+float inverse_raw(const Steady &s, TorqueController *torque = nullptr, float share = 1.0f) {
+    SteeringParams params;
+    params.lane_keeping_law = true;
+    params.angle_offset_deg = 0.0f;
+    params.torque_lat_accel_offset = 0.0f;
+    TorqueController own;
+    if (torque == nullptr) torque = &own;
+    LiveLateralParams live;
+    live.vehicle_learned = s.roll_rad != 0.0f;
+    live.steer_ratio = params.steer_ratio;
+    live.roll_rad = s.roll_rad;
+    const float v = s.kph / 3.6f;
+    const int ticks = static_cast<int>(std::lround(s.seconds * 100.0f));
+    for (int i = 1 - ticks; i <= 0; ++i) {
+        const float request = s.request + s.slope * 0.01f * static_cast<float>(i);
+        TorqueController::Input in =
+            torque_in(true, v, request / (v * v), angle_for(params, live, v, request - s.short_of), 0.3f, s.bank, live);
+        in.steering_pressed = s.pressed;
+        in.lane_keeping_share = share;
+        torque->update(in, params);
+    }
+    return static_cast<float>(kTorqueOutputSign * kHyundaiSteerMax) * torque->normalized_output();
+}
+
+// 핸들 플랜트의 역(inverse_torque)은 요청대로 핸들을 두는 데 드는 토크를 낸다. 80 km/h에서 384 raw는 3.28 m/s²(잰 3.9의
+// 0.84배)이고, 핸들은 -0.11 m/s² 쪽으로, 도로 기울기에는 그 0.71배만큼 쏠린다. 40 km/h에서는 2.18 m/s²다.
+TEST(LateralTorque, InverseTorqueCarriesTheLoad) {
+    EXPECT_NEAR(inverse_raw({80.0f, 1.0f}), 384.0f * (1.0f + 0.11f) / 3.276f, 2.0f);
+    EXPECT_NEAR(inverse_raw({80.0f, -1.0f}), 384.0f * (-1.0f + 0.11f) / 3.276f, 2.0f);
+    EXPECT_NEAR(inverse_raw({40.0f, 0.5f}), 384.0f * (0.5f + 0.11f) / 2.184f, 2.0f);
+    Steady banked{80.0f, 1.0f};
+    banked.roll_rad = 0.03f;
+    EXPECT_NEAR(inverse_raw(banked) - inverse_raw({80.0f, 1.0f}), -384.0f * 0.71f * 0.03f * 9.81f / 3.276f, 2.0f);
+    Steady estimated{80.0f, 1.0f};  // 학습 롤이 없으면 편경사 추정(-g·sin(기울기))을 쓴다
+    estimated.bank = -0.03f * 9.81f;
+    EXPECT_NEAR(inverse_raw(estimated), inverse_raw(banked), 2.0f);
+    const std::pair<float, float> plant[] = {{28.0f, 1.8f}, {50.0f, 3.4f}, {60.0f, 3.6f}, {70.0f, 3.8f},
+                                             {90.0f, 4.3f}, {99.0f, 4.5f}, {115.0f, 4.9f}};
+    for (const auto &[kph, accel] : plant)
+        EXPECT_NEAR(inverse_raw({kph, 0.5f}) - inverse_raw({kph, 0.0f}), 384.0f * 0.5f / (0.84f * accel), 1.0f) << kph;
+}
+
+// 요청이 늘고 있으면 핸들의 늦음과 마찰만큼 미리 더 낸다. 남은 오차에는 비례 토크를 더하고(이득은 저속과 고속이
+// 다르다), 오래 남으면 적분항이 조금씩 지운다. 운전자가 핸들을 쥔 동안에는 적분하지 않는다.
+TEST(LateralTorque, InverseTorqueCorrectsTheWheel) {
+    for (const auto &[kph, more] : {std::pair{40.0f, 39.4f}, std::pair{80.0f, 13.1f}}) {
+        Steady rising{kph, 1.0f, 0.3f};
+        rising.short_of = 0.08f * 0.3f;  // 비교하는 요청은 0.08초 전 것이라 오차는 0이다
+        EXPECT_NEAR(inverse_raw(rising) - inverse_raw({kph, 1.0f}), more, 2.0f) << kph;
+    }
+
+    const auto extra = [](float kph, float seconds, bool pressed) {
+        Steady s{kph, 1.0f};
+        s.short_of = 0.05f;
+        s.seconds = seconds;
+        s.pressed = pressed;
+        const float steady = inverse_raw({kph, 1.0f});
+        return (inverse_raw(s) - steady) / (steady - inverse_raw({kph, 0.0f})) / 0.05f;
+    };
+    const float low = extra(40.0f, 0.5f, false), high = extra(80.0f, 0.5f, false);
+    EXPECT_NEAR(low, 1.74f, 0.15f);
+    EXPECT_NEAR(high, 3.8f, 0.25f);
+    EXPECT_NEAR(extra(52.0f, 0.5f, false), low, 0.1f) << "52 km/h까지는 저속 벌";
+    EXPECT_NEAR(extra(40.0f, 20.5f, false) - low, 20.0f * 0.07f, 0.3f) << "적분항";
+    EXPECT_NEAR(extra(80.0f, 20.5f, false) - high, 20.0f * 0.22f, 0.5f) << "적분항";
+    EXPECT_NEAR(extra(80.0f, 20.5f, true), high, 0.2f) << "운전자가 쥔 동안";
+}
+
+// 비례항에는 한계가 있어, 요청과 크게 어긋난 핸들(운전자의 손)과 힘껏 싸우지 않는다
+TEST(LateralTorque, InverseTorqueDoesNotFightALargeError) {
+    for (const float kph : {40.0f, 90.0f}) {
+        Steady held{kph};
+        held.pressed = true;
+        held.short_of = 1.0f;
+        const float torque = inverse_raw(held);
+        EXPECT_GT(torque, 38.0f) << "제자리로 되돌리려는 토크는 낸다";
+        EXPECT_LT(torque, 135.0f);
+        held.short_of = 2.0f;
+        EXPECT_NEAR(inverse_raw(held), torque, 1.0f) << "두 배로 어긋나도 더 세게 밀지 않는다";
+    }
+}
+
+// 쉬는 쪽의 적분항은 나가는 토크를 따라간다. 그래서 법칙이 넘겨받을 때도, 법칙이 2분 동안 지우지 못한 오차를 안고
+// 있다가 PID에 돌려줄 때도 토크가 뛰지 않는다. PID가 혼자 적분하게 두면 그동안 쌓인 만큼 차를 옆으로 민다.
+TEST(LateralTorque, HandingOverDoesNotStepTheTorque) {
+    for (const float kph : {45.0f, 90.0f}) {
+        Steady s{kph, 0.3f};
+        s.short_of = 0.05f;
+        TorqueController torque;
+        s.seconds = 5.0f;
+        const float pid = inverse_raw(s, &torque, 0.0f);
+        s.seconds = 0.01f;
+        EXPECT_NEAR(inverse_raw(s, &torque, 1.0f), pid, 3.0f) << kph;
+        s.seconds = 120.0f;
+        const float law = inverse_raw(s, &torque, 1.0f);
+        s.seconds = 0.01f;
+        EXPECT_NEAR(inverse_raw(s, &torque, 0.0f), law, 20.0f) << kph;
+    }
+}
+
+// 법칙이 커브로 들어가며 낸 토크는 PID의 적분항에 쌓이지 않는다: 커브에서 돌려받고 직선으로 나온 PID의 토크는 내내
+// PID가 조향한 것과 같다. 쌓이면 직선에서 차를 커브 안쪽으로 민다.
+TEST(LateralTorque, ABendOnTheLawDoesNotChargeThePid) {
+    SteeringParams params;
+    params.lane_keeping_law = true;
+    params.angle_offset_deg = 0.0f;
+    params.torque_lat_accel_offset = 0.0f;
+    const float v = 40.0f / 3.6f;
+    // t초의 요청(m/s²): 1초에 직선에서 1.3 m/s²까지 들어가 2초를 돌고 1초에 나온다
+    const auto request = [](float t) { return 1.3f * std::clamp(std::min(t - 1.0f, 5.0f - t), 0.0f, 1.0f); };
+    TorqueController handed_back, pid;
+    for (int i = 0; i < 700; ++i) {
+        const float t = 0.01f * static_cast<float>(i);
+        // 핸들은 요청을 0.17초 늦게 따른다
+        TorqueController::Input in = torque_in(true, v, request(t) / (v * v),
+                                               angle_for(params, LiveLateralParams{}, v, request(t - 0.17f)), 0.3f);
+        pid.update(in, params);
+        in.lane_keeping_share = t < 3.0f ? 1.0f : 0.0f;
+        handed_back.update(in, params);
+    }
+    EXPECT_NEAR(kHyundaiSteerMax * handed_back.normalized_output(), kHyundaiSteerMax * pid.normalized_output(), 20.0f);
+}
+
+// 몫이 일부일 때도 두 적분항이 함께 남은 오차를 지운다: 30~35 km/h에서 몫이 작다고 적분이 멈추지 않는다
+TEST(LateralTorque, APartialShareStillRemovesAStandingError) {
+    Steady s{31.0f, 0.3f};
+    s.short_of = 0.1f;
+    const auto added = [&s](float share) {
+        s.seconds = 1.0f;
+        const float start = inverse_raw(s, nullptr, share);
+        s.seconds = 21.0f;
+        return inverse_raw(s, nullptr, share) - start;
+    };
+    const float pid = added(0.0f), law = added(1.0f);
+    for (const float share : {0.02f, 0.1f, 0.2f}) EXPECT_GT(added(share), 0.8f * std::min(pid, law)) << share;
+}
+
+// 조향을 쉬면 역의 적분항도 지운다: 다시 시작한 토크는 새로 만든 제어기와 같다
+TEST(LateralTorque, InverseTorqueStartsAfreshAfterAPause) {
+    SteeringParams params;
+    params.lane_keeping_law = true;
+    Steady s{80.0f, 0.5f};
+    s.short_of = 0.1f;
+    s.seconds = 20.0f;
+    TorqueController used, fresh;
+    inverse_raw(s, &used);
+    const float v = s.kph / 3.6f;
+    for (TorqueController *torque : {&used, &fresh})
+        for (int i = 0; i < 200; ++i) torque->update(torque_in(false, v, 0.0f, 0.0f, 0.3f), params);
+    s.seconds = 0.5f;
+    EXPECT_NEAR(inverse_raw(s, &used), inverse_raw(s, &fresh), 0.5f);
+}
+
+// 조향하는 도중에 설정을 꺼도 남은 몫만큼은 섞어, 토크가 PID 쪽으로 한 번에 넘어가지 않는다(몫은 플래너가 0.5초에 걸쳐
+// 줄인다)
+TEST(LateralTorque, SwitchingTheLaneKeepingLawOffKeepsItsShare) {
+    SteeringParams on, off;
+    on.lane_keeping_law = true;
+    TorqueController a, b;
+    TorqueController::Input in = torque_in(true, 20.0f, 0.001f, 0.0f, 0.3f);
+    in.lane_keeping_share = 1.0f;
+    for (int i = 0; i < 100; ++i) {
+        a.update(in, on);
+        b.update(in, on);
+    }
+    TorqueController none = a, all = a;
+    in.lane_keeping_share = 0.7f;
+    EXPECT_EQ(a.update(in, on), b.update(in, off));
+    in.lane_keeping_share = 0.0f;
+    none.update(in, on);
+    in.lane_keeping_share = 1.0f;
+    all.update(in, on);
+    EXPECT_NEAR(b.normalized_output(), 0.3f * none.normalized_output() + 0.7f * all.normalized_output(), 1e-5f);
+}
+
 }  // namespace

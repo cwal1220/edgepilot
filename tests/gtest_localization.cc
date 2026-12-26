@@ -397,6 +397,12 @@ TEST(Localization, LagdTakesPressedAndSaturatedFromControlsd) {
         << "학습기 판정이 있으면 컨트롤러 판정(설정 문턱)은 보지 않는다";
 }
 
+// 차로 유지 법칙이 조향하는 동안에는 지연을 배우지 않는다: 그 토크는 요청을 PID보다 일찍 따른다
+TEST(Localization, LagdSkipsTheLaneKeepingLaw) {
+    EXPECT_GT(run_pipeline(0.1, 0.3, 30.0, kHudFlagLagInputs).last.lag_points, 100u);
+    EXPECT_EQ(run_pipeline(0.1, 0.3, 30.0, kHudFlagLagInputs | kHudFlagLaneKeeping).last.lag_points, 0u);
+}
+
 // 정차 중 모델이 가짜 움직임(2026-09-29 책상: 전진 15 m/s, 요 −0.25 rad/s)을 내도, CAN 차속이
 // 0이면 카메라를 쓰지 않아 자세가 IMU 중력 기울기에 머물고 입력도 정상으로 남는다.
 // 차속을 모를 때(부팅 직후)도 카메라를 쓰지 않는다.

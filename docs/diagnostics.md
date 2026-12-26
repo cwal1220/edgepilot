@@ -68,8 +68,9 @@ Columns include the recorded and re-planned desired curvature, the MPC's own
 `controlsd` does it: the plan's age counts from the frame's capture time, which
 includes the model's latency, and the delay and roll are the ones the recorded
 `LearnerState` says were in use (`steer_actuator_delay` for routes that predate
-its `plan_delay_s`), plus the [read lead](lateral-control.md#read-lead). The
-options are listed in
+its `plan_delay_s`), plus the [read lead](lateral-control.md#read-lead). It is
+the MPC's request also with `lane_keeping_law` on; `replay_controls` runs the
+law too. The options are listed in
 [Diagnostic tools](../diagnostics/README.md#tools). `--laneless` and `--lane`
 re-plan the same route both ways without editing `params/steering.json`, and
 lane changes run only with `--vehicle`.
@@ -98,12 +99,12 @@ per tick: the state, the torque and curvature, the
 HUD flags, the wheel angle, the driver torque, the torque controller's
 feed-forward, the tick time and the frames sent. It also reports how often
 engaged, active and desire agree with the recorded `ControlState`, and warns
-when, while both steer, the path source (`Laneless`) differs in more than 10 %
-of the ticks: the route's `params/` copy is taken when the route starts, so a
-setting changed while driving is not in it. A route engaged before recording
-started needs `--force-engaged`. The cruise state is estimated from the
-driver's SET/RES, so to look at the cruise, start the replay before that
-session begins.
+when, while both steer, the path source (`Laneless`) or the lane keeping law's
+part differs in more than 10 % of the ticks: the route's `params/` copy is
+taken when the route starts, so a setting changed while driving is not in it.
+A route engaged before recording started needs `--force-engaged`. The cruise
+state is estimated from the driver's SET/RES, so to look at the cruise, start
+the replay before that session begins.
 
 ```sh
 R=<route>; ./build-host/bin/replay_controls --steering $R/params/steering.json \
@@ -128,7 +129,7 @@ flowchart LR
 
 | Tool | Output compared | Used for |
 | --- | --- | --- |
-| `replay_planner --exact` | every `LateralTarget` field as `%a` hex floats | planner refactors |
+| `replay_planner --exact` | the plan as `%a` hex floats ([fields left out](../diagnostics/README.md#tools)) | planner refactors |
 | `replay_controls --dump` | the dump and the digest | controlsd refactors |
 | `hud_snapshot` | the `EDGEARGB` frames, within one compiler | HUD refactors ([HUD snapshots](#hud-snapshots)) |
 

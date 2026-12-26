@@ -381,7 +381,7 @@ Libraries `control_core` and `controls`, process `controlsd`.
   `LateralTarget`, the planner-to-controller interface, and
   `PathAvailability`, the steering-usability gate (reach and point count)
   that `control_holds.*` reduces `modelState` to. There is no path geometry;
-  curvature comes from the MPC.
+  curvature comes from the MPC and, where it steers, the lane keeping law.
 - `adaptive_cruise.*`, `departure_alert.*`: vision cruise setpoint control and
   departure alerting ([Lead flow](lead-flow.md),
   [Departure alerts](departure-alerts.md)).
@@ -447,6 +447,11 @@ Library `planning`.
 - `lane_line_filter.*`: smooths the two ego lane lines over time for the
   planner: the last filtered lines moved by the car's own motion, blended with
   the new frame. See [Lane-line filter](lane-line-filter.md).
+- `lane_keeping_law.*`: the fitted steering law of Lane mode above 30 km/h:
+  the request as a weighted sum of the last second of lane lines, wheel and
+  yaw rate and of the latest requests, with the weights as constants. The
+  planner decides when it steers. See
+  [Lane keeping law](lateral-control.md#lane-keeping-law).
 - `desire_helper.*`: the openpilot desire_helper port the planner runs each
   model frame: lane change states (`LaneChangeState`), the
   blinker/torque/road-edge gates (upstream's blind-spot gate is left out: the

@@ -250,7 +250,7 @@ The processes are described in the order data passes through them.
   2026-10-19 to 2026-11-30 carry only the controller's pressed decision at
   `steering_pressed_threshold` (bit 13, bit 15 marks it), which it uses there;
   older ones fall back to a 150 driver-torque threshold and the instant output
-  limit
+  limit. The moments the lane keeping law steers are left out too (bit 20)
 - publishes `LocalizationState` to `/dev/shm/edgepilot_localization`; with no
   IMU input it publishes nothing and waits
 - saves the lagd estimate to `params/live_delay.json` every 60 s and on exit,
@@ -505,7 +505,7 @@ flowchart TB
 `modeld`, `overlayd` and `recordd` check the slot's seqlock after they read it,
 and drop a frame that `camerad` overwrote meanwhile.
 
-The lateral plan has a single producer: the lateral MPC inside `controlsd`.
+The lateral plan has a single producer: the lateral planner inside `controlsd`.
 `modelState` carries perception output only.
 
 ### Shared-memory topics

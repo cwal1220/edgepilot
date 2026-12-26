@@ -4,8 +4,10 @@
 
 #include "car/car_specs.h"
 #include "common/ipc_messages.h"
+#include "common/utils_math.h"
 #include "controls/control_params.h"
 #include "planning/desire_helper.h"
+#include "planning/lane_keeping_law.h"
 #include "planning/lane_line_filter.h"
 #include "planning/lateral_mpc.h"
 
@@ -30,6 +32,12 @@ constexpr double kFallbackEnterProbability = 0.3;
 constexpr double kFallbackImmediateProbability = 0.15;
 constexpr int kFallbackEnterFrames = 6;  // 0.3초
 constexpr double kFallbackExitProbability = 0.4;
+// 차로 유지 법칙이 조향에 들고 나는 빠르기(1/s), 들기 전에 기다리는 프레임 수, 조향하는 동안 넘을 수 없는 요청(m/s²,
+// docs/lateral-control.md의 Lane keeping law)
+constexpr double kLaneKeepingInRatePerS = 1.0;
+constexpr double kLaneKeepingOutRatePerS = 2.0;
+constexpr int kLaneKeepingQuietFrames = 60;  // 3초
+constexpr double kLaneKeepingMaxRequestMps2 = 5.0;
 
 // 차선 점의 앞 거리(openpilot X_IDXS 격자, 모델이 쓰는 float 값)
 const std::array<double, kTrajectorySize> &lane_x_grid() {
@@ -109,7 +117,11 @@ public:
             right[i] = model.lanes[2][i].y;
         }
         compute_lane_t(plan_x.data(), lane_t.data());
-        for (int i = 0; i < kTrajectorySize; ++i) lane_t_[i] = lane_t[i];
+        for (int i = 0; i < kTrajectorySize; ++i) {
+            lane_t_[i] = lane_t[i];
+            seen_left_y_[i] = left[i];
+            seen_right_y_[i] = right[i];
+        }
         left_filter_.update(t_s, lane_x.data(), left.data(), v_ego, curvature, left.data());
         right_filter_.update(t_s, lane_x.data(), right.data(), v_ego, curvature, right.data());
         for (int i = 0; i < kTrajectorySize; ++i) {
@@ -211,22 +223,28 @@ public:
         return laneless_share_ * std::clamp((v_ego * 3.6 - split_.laneless_min_kph) / kLanelessFadeInKph, 0.0, 1.0);
     }
 
+    // 차선 경로를 만드는 선. MPC는 시간 필터를 거친 선(Filtered)을, 차로 유지 법칙은 모델이 낸 선 그대로(Seen)를 쓴다:
+    // 법칙은 지난 프레임을 스스로 보므로 거른 선은 늦기만 하다.
+    enum class Lines { Filtered, Seen };
+
     std::array<std::array<double, 3>, kTrajectorySize> lane_path(
-        const std::array<double, kTrajectorySize> &path_t,
-        std::array<std::array<double, 3>, kTrajectorySize> path) const {
+        const std::array<double, kTrajectorySize> &path_t, std::array<std::array<double, 3>, kTrajectorySize> path,
+        Lines lines = Lines::Filtered) const {
+        const auto &left_y = lines == Lines::Filtered ? left_y_ : seen_left_y_;
+        const auto &right_y = lines == Lines::Filtered ? right_y_ : seen_right_y_;
         const double half_width = std::min(kMaxLaneWidthM, lane_width_) * 0.5;
         const double denominator = left_prob_eff_ + right_prob_eff_ + 0.0001;
         const double split_half_width = 0.5 * split_reference_width();
 
         std::array<double, kTrajectorySize> lane_path_y{};
         for (int i = 0; i < kTrajectorySize; ++i) {
-            const double from_left = left_y_[i] + half_width;
-            const double from_right = right_y_[i] - half_width;
+            const double from_left = left_y[i] + half_width;
+            const double from_right = right_y[i] - half_width;
             double y = (left_prob_eff_ * from_left + right_prob_eff_ * from_right) / denominator;
             // 갈라짐 붙이기: 붙인 선에서 기준 폭의 절반인 곳으로 가중만큼 옮긴다
             if (split_weight_ > 0.0) {
                 const double anchor =
-                    split_anchor_side_ > 0 ? right_y_[i] - split_half_width : left_y_[i] + split_half_width;
+                    split_anchor_side_ > 0 ? right_y[i] - split_half_width : left_y[i] + split_half_width;
                 y += split_weight_ * (anchor - y);
             }
             lane_path_y[i] = y;
@@ -448,6 +466,9 @@ private:
     std::array<double, kTrajectorySize> lane_t_{};
     std::array<double, kTrajectorySize> left_y_{};
     std::array<double, kTrajectorySize> right_y_{};
+    // 시간 필터를 거치기 전의 선
+    std::array<double, kTrajectorySize> seen_left_y_{};
+    std::array<double, kTrajectorySize> seen_right_y_{};
     FirstOrderFilter lane_width_estimate_{3.7, 9.95};
     FirstOrderFilter lane_width_certainty_{1.0, 0.95};
     double left_prob_ = 0.0;
@@ -533,6 +554,21 @@ MpcReferences mpc_references(const std::array<std::array<double, 3>, kTrajectory
     return references;
 }
 
+// 차로 유지 법칙이 보는 차로 가운데: 차선 경로를 차속 x 앞 시각의 거리에서 읽는다.
+std::array<double, kLaneKeepingTimesS.size()> lane_middle(
+    const std::array<std::array<double, 3>, kTrajectorySize> &path, double v_ego) {
+    std::array<double, kTrajectorySize> x{}, y{};
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        x[i] = path[i][0];
+        y[i] = path[i][1];
+    }
+    make_monotonic(x.data(), x.size());
+    std::array<double, kLaneKeepingTimesS.size()> middle{};
+    for (size_t i = 0; i < middle.size(); ++i)
+        middle[i] = interp(v_ego * kLaneKeepingTimesS[i], x.data(), y.data(), x.size());
+    return middle;
+}
+
 }  // namespace
 
 LaneSplitConfig lane_split_config(const SteeringParams &steering) {
@@ -552,13 +588,13 @@ struct LateralPlanner::Impl {
         desire_params.lane_change_min_speed_mps = steering.lane_change_min_speed_kph / 3.6;
         desire_helper.update_params(desire_params);
         laneless_mode = steering.laneless_mode;
+        lane_keeping_on = steering.lane_keeping_law;
         lane_planner.set_split(lane_split_config(steering));
     }
 
     LateralTarget update(const ModelState &model, const VehicleCanState &vehicle, const LateralPlannerInput &in) {
         const float v_ego = in.v_ego, measured_curvature = in.measured_curvature;
         const bool lat_active = in.lat_active, steering_pressed = in.steering_pressed;
-        LateralTarget target;
         lane_planner.parse(model, v_ego, measured_curvature);
         update_desire(model, vehicle, v_ego, lat_active, steering_pressed, in.lane_change_request);
         std::array<std::array<double, 3>, kTrajectorySize> path{};
@@ -569,6 +605,15 @@ struct LateralPlanner::Impl {
         }
 
         lane_planner.update_probabilities(v_ego, desire_helper.fresh_blinker());
+        LateralTarget target = plan_target(model, path_t, path, v_ego, measured_curvature);
+        share_with_lane_keeping(path_t, path, in, &target);
+        return target;
+    }
+
+    // MPC와 모델 경로가 내는 목표. 차로 유지 법칙의 몫은 update가 붙인다.
+    LateralTarget plan_target(const ModelState &model, const std::array<double, kTrajectorySize> &path_t,
+                              const std::array<std::array<double, 3>, kTrajectorySize> &path, float v_ego,
+                              float measured_curvature) {
         // Laneless 모드는 upstream_target으로 끝난다. 왼쪽 포켓이 갈라지는 동안만 아래 Lane 모드 계산으로 차선 경로를
         // 그 몫만큼 섞는다(LaneSplitConfig::laneless).
         bool use_model_path = true;
@@ -600,6 +645,7 @@ struct LateralPlanner::Impl {
         }
 
         const double lane_weight = laneless_mode ? 1.0 - model_weight : use_model_path ? 0.0 : lane_planner.d_prob();
+        LateralTarget target;
         finish_target(model, model_weight >= 1.0 || invalid_count < 2, use_model_path, lane_weight, references.y[1],
                       &target);
         for (int i = 0; i < kLateralControlN; ++i) {
@@ -618,6 +664,53 @@ struct LateralPlanner::Impl {
             target.target_y_m = mix(target.target_y_m, model_target.target_y_m);
         }
         return target;
+    }
+
+    // 차로 유지 법칙(planning/lane_keeping_law, 설정 lane_keeping_law)의 요청과 그것이 조향할 몫을 정한다. 법칙은
+    // 차로를 조용히 따라갈 때만 맡고, 나머지(저속, 차선 변경, 운전자의 손, 모델 경로, 가운데에서 멀 때, 급커브)는
+    // 늘 옆에서 도는 MPC가 맡는다.
+    void share_with_lane_keeping(const std::array<double, kTrajectorySize> &path_t,
+                                 const std::array<std::array<double, 3>, kTrajectorySize> &path,
+                                 const LateralPlannerInput &in, LateralTarget *target) {
+        // 조향하는 도중에 설정을 끄거나 Laneless 모드로 바꿔도 다른 때처럼 0.5초에 걸쳐 돌려준 뒤에 쉰다
+        const bool wanted = lane_keeping_on && !laneless_mode;
+        if (!wanted && lane_keeping.share <= 0.0) {
+            lane_keeping = LaneKeeping();
+            return;
+        }
+        const float speed_sq = in.v_ego * in.v_ego;
+        LaneKeepingInput law;
+        law.middle = lane_middle(lane_planner.lane_path(path_t, path, LanePlanner::Lines::Seen), in.v_ego);
+        law.v_ego = in.v_ego;
+        law.wheel_lat_accel = in.measured_curvature * speed_sq;
+        law.yaw_lat_accel = in.yaw_curvature * speed_sq;
+        law.desired_lat_accel = in.desired_curvature * speed_sq;
+
+        const LaneChangeState lane_change = desire_helper.lane_change_state();
+        const bool away = !wanted || lane_change == LaneChangeState::Starting ||
+                          lane_change == LaneChangeState::Finishing || !in.lat_active || in.steering_pressed ||
+                          plan_mix > 0.0;
+        const auto offset = static_cast<float>(std::fabs(lane_keeping_offset(law.middle)));
+        const float lat_accel = std::max(std::fabs(in.desired_curvature), std::fabs(in.measured_curvature)) * speed_sq;
+        const float near = interp(offset, {0.2f, 0.4f}, {1.0f, 0.0f});
+        const float mild = interp(lat_accel, {2.2f, 2.7f}, {1.0f, 0.0f});
+        const float fast = interp(in.v_ego * 3.6f, {30.0f, 35.0f}, {0.0f, 1.0f});
+        lane_keeping.quiet_frames = !away && near > 0.0f && mild > 0.0f ? lane_keeping.quiet_frames + 1 : 0;
+        const double goal = lane_keeping.quiet_frames > kLaneKeepingQuietFrames ? fast * near * mild : 0.0;
+        lane_keeping.share = std::clamp(goal, lane_keeping.share - kLaneKeepingOutRatePerS * kDtMdl,
+                                        lane_keeping.share + kLaneKeepingInRatePerS * kDtMdl);
+
+        law.steering = lane_keeping.share > 0.0;
+        const double request = lane_keeping.law.update(law);
+        if (!law.steering) return;
+        // 이보다 큰 요청이나 NaN은 프레임이나 입력이 깨졌거나 법칙이 맡을 수 없는 급커브다. 깨진 값은 법칙의 지난 값과
+        // 느린 평균에 남으므로 모두 버리고 새로 모으며, 이 프레임부터 MPC가 맡는다.
+        if (!(std::fabs(request) <= kLaneKeepingMaxRequestMps2)) {
+            lane_keeping = LaneKeeping();
+            return;
+        }
+        target->lane_keeping_share = static_cast<float>(lane_keeping.share);
+        target->lane_keeping_curvature = static_cast<float>(request) / std::max(1.0f, speed_sq);
     }
 
     // 모델 프레임의 차선 변경 확률·차선·경계로 desire를 갱신하고, 변경 중이면 가까운 차선선을 뺀다.
@@ -731,7 +824,7 @@ struct LateralPlanner::Impl {
         target->blinker_request = desire_helper.blinker_request();
     }
 
-    // laneless 모드 = openpilot 메인의 get_curvature_from_plan. 왼쪽 포켓이 갈라지는 동안만 update가 차선 경로를
+    // laneless 모드 = openpilot 메인의 get_curvature_from_plan. 왼쪽 포켓이 갈라지는 동안만 plan_target이 차선 경로를
     // 섞는다(LaneSplitConfig::laneless). 차선·MPC·경로 오프셋 없이
     // 모델 plan의 yaw와 yaw rate를 그대로 목표로 넘긴다. 컨트롤러의 lag_adjusted_curvature가
     // 같은 식 2·ψ(t_d)/(v·t_d) − ψ̇(0)/v를 t_d = 조향 지연 + 실측 plan 나이 + 읽기 앞섬에서 적용한다
@@ -778,6 +871,13 @@ struct LateralPlanner::Impl {
 
     LanePlanner lane_planner;
     LateralMpc mpc;
+    bool lane_keeping_on = false;  // SteeringParams::lane_keeping_law
+    struct LaneKeeping {
+        LaneKeepingLaw law;
+        double share = 0.0;    // 법칙이 조향하는 몫(0~1)
+        int quiet_frames = 0;  // 법칙이 맡지 못하는 때가 끝난 뒤 지난 프레임 수
+    };
+    LaneKeeping lane_keeping;
     // 다음 사이클의 초기 curvature. 나머지 초기 상태는 자차 기준 0이다.
     double initial_curvature = 0.0;
     double lane_path_weight = 3.0;

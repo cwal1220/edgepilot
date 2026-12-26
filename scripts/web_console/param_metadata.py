@@ -79,6 +79,7 @@ VEHICLE_TAB: Dict[str, Any] = {
 # - 크루즈 값은 크루즈를 끄면 세션이 없어 쓰이지 않고(AdaptiveCruiseController::update_session), 조향을 끄면 조향이
 #   동작하지 않아 버튼을 보내지 않는다(controls_ready, pace_buttons).
 STEERING_OFF = when("enabled", False, "steering_off")
+LANELESS = when("laneless_mode", True, "laneless")
 LANE_MODE = when("laneless_mode", False, "lane_mode")
 # 깜빡이 쪽 갈라짐 따르기는 끝 차로 붙이기(lane_split_anchor)의 일부라, 그것을 끄면 쓰이지 않는다.
 SPLIT_OFF = when("lane_split_anchor", False, "lane_split_off")
@@ -114,6 +115,7 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
                                           unused=(STEERING_OFF,)),
         "angle_offset_deg": number("vehicle_model", "°", 0.01, -10, 10, tab="vehicle", learned=True),
         "lane_path_weight": number("lane_position", "", 0.1, 0.5, 10, unused=(STEERING_OFF,)),
+        "lane_keeping_law": toggle("lane_position", unused=(STEERING_OFF, LANELESS)),
         "lane_split_anchor": toggle("lane_position", unused=(STEERING_OFF,)),
         "lane_split_follow_blinker": toggle("lane_position", unused=(STEERING_OFF, SPLIT_OFF)),
         "min_steer_speed_mps": number("basics", "m/s", 0.1, 0, 5, unused=(STEERING_OFF,)),

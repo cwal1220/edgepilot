@@ -69,6 +69,12 @@ inline float path_read_lead(const LateralTarget &target, float speed_mps, float 
     return lead_s + target.lane_d_prob * (lane_lead_s - lead_s);
 }
 
+// 차로 유지 법칙(planning/lane_keeping_law)의 가중치와 그 토크(TorqueController::inverse_torque)의 이득은 저속과
+// 고속에서 따로 맞춘 두 벌이다. 저속 벌은 52 km/h까지, 고속 벌은 60 km/h부터 쓰고 그 사이는 섞는다. 고속 벌의 몫(0~1).
+inline float lane_keeping_high_speed_share(float speed_mps) {
+    return interp(speed_mps * 3.6f, {52.0f, 60.0f}, {0.0f, 1.0f});
+}
+
 // 계획을 steer_actuator_delay_s + plan 나이만큼 앞에서 읽은 곡률. 목표 곡률을 낼 때는 경로 지연에 path_read_lead를 더해
 // 넘긴다. 상류에선 modeld의 action.desiredCurvature 자리다.
 inline float lag_adjusted_curvature(const LateralTarget &target, float speed_mps, float plan_age_s,

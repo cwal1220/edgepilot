@@ -16,8 +16,10 @@ struct VehicleCanState;
 struct LateralPlannerInput {
     float v_ego = 0.0f;               // 거른 vEgo(m/s)
     float measured_curvature = 0.0f;  // 실제 곡률(1/m)
-    bool lat_active = false;          // 지금 조향하는가(상류 latActive). 차선 변경 판단(DesireHelper)에 쓴다
-    bool steering_pressed = false;    // 컨트롤러가 거른 운전자 조향. 차선 변경 판단에 쓴다
+    float yaw_curvature = 0.0f;       // 요레이트로 잰 곡률. 요레이트가 없으면 measured_curvature와 같다
+    float desired_curvature = 0.0f;   // 낸 목표 곡률. 조향하지 않으면 잰 곡률을 따른다
+    bool lat_active = false;          // 지금 조향하는가(상류 latActive). 차선 변경과 차로 유지 법칙의 판단에 쓴다
+    bool steering_pressed = false;    // 컨트롤러가 거른 운전자 조향. 쓰는 곳은 lat_active와 같다
     int lane_change_request = 0;      // 웹 콘솔의 차선 변경 명령(-1 왼쪽, 1 오른쪽). 이 프레임에만 준다
 };
 

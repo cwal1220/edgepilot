@@ -7,6 +7,7 @@
 #include "car/hyundai_can.h"
 #include "common/utils_math.h"
 #include "common/utils_time.h"  // kDtCtrlF
+#include "controls/drive_helpers.h"
 
 namespace {
 
@@ -34,6 +35,47 @@ constexpr float kStraightKpOffSpeedMps = 15.0f;
 constexpr float kStraightCurvature = 0.003f;
 constexpr float kTurnCurvature = 0.008f;
 constexpr float kGravity = 9.81f;
+
+// 차로 유지 법칙의 토크(inverse_torque)가 되돌리는 핸들 플랜트. 토크 384(raw)가 만드는 조향각의 횡가속(m/s²)은 속도에
+// 따라 다르고, 도로 기울기의 0.71배와 -0.11 m/s²가 더해지며, 마찰은 횡가속의 25 %와 토크 3이다(2026-12-24 녹화에서
+// 쟀다, docs/lateral-control.md의 Lane keeping law). 힘은 잰 것의 0.84배로 본다: 법칙과 함께 맞춘 값이다.
+float plant_lat_accel(float speed_mps) {
+    return 0.84f * interp(speed_mps * 3.6f, {28.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f, 90.0f, 99.0f, 115.0f},
+                          {1.8f, 2.6f, 3.4f, 3.6f, 3.8f, 3.9f, 4.3f, 4.5f, 4.9f});
+}
+constexpr float kPlantRoll = 0.71f;
+constexpr float kPlantOffset = -0.11f;
+constexpr float kPlantFrictionShare = 0.25f;
+constexpr float kPlantFrictionTorque = 3.0f / static_cast<float>(kHyundaiSteerMax);
+
+// inverse_torque의 이득. 저속과 고속 벌을 lane_keeping_high_speed_share로 섞는다. 저속의 kp가 2를 넘으면 요철 뒤에
+// 핸들이 2~3 Hz로 떤다(docs/lateral-control.md의 Lane keeping law).
+struct InverseGains {
+    float kp;        // 오차 이득
+    float ki;        // 적분 이득(1/s)
+    float lead_s;    // 미리 더하는 핸들의 늦음(s)
+    float friction;  // 미리 더하는 마찰의 몫
+    float p_limit;   // 비례항의 한계(m/s²). 운전자의 손과 싸우지 않게 한다
+};
+constexpr InverseGains kInverseLowSpeed = {1.74f, 0.07f, 0.177f, 0.58f, 0.42f};
+constexpr InverseGains kInverseHighSpeed = {3.8f, 0.22f, 0.15f, 0.22f, 0.75f};
+constexpr float kInverseSlopeFilterS = 0.015f;      // 요청 기울기의 저역통과(s)
+constexpr float kInverseFrictionSlope = 0.2f;       // 마찰을 다 더하는 요청 기울기(m/s³)
+constexpr int kInverseCompareTicks = 8;             // 지금 핸들과 비교하는 요청의 나이(틱)
+constexpr float kInverseIntegralErrorLimit = 0.3f;  // 적분기가 보는 오차의 한계(m/s²)
+constexpr float kInverseIntegralLimit = 0.6f;       // 적분항의 한계(m/s²)
+// PID와 역의 적분항은 상대가 조향하는 몫만큼 나가는 토크를 이 시정수(s)로 따라간다. PID는 천천히 따라간다: 2초로 두면
+// 커브로 들어갈 때의 토크까지 쌓여, 돌려받은 뒤 차를 옆으로 민다(docs/lateral-control.md의 Lane keeping law).
+constexpr float kInverseFollowS = 0.5f;
+constexpr float kPidFollowS = 30.0f;
+
+InverseGains inverse_gains(float speed_mps) {
+    const float high = lane_keeping_high_speed_share(speed_mps);
+    const auto mix = [high](float low_speed, float high_speed) { return low_speed + high * (high_speed - low_speed); };
+    const InverseGains &a = kInverseLowSpeed, &b = kInverseHighSpeed;
+    return {mix(a.kp, b.kp), mix(a.ki, b.ki), mix(a.lead_s, b.lead_s), mix(a.friction, b.friction),
+            mix(a.p_limit, b.p_limit)};
+}
 
 // openpilot KP_INTERP. 마지막 점만 파라미터라 interp를 펼쳐 쓴다.
 float scheduled_kp(float speed_mps, float kp_top) {
@@ -80,12 +122,11 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     lat_accel_request_[request_head_] = std::isfinite(desired_lat_accel) ? desired_lat_accel : 0.0f;
     // 상류: delay_frames = int(clip(lat_delay / dt + 1, 1, buffer_len))
     const int delay_frames = clamp_int(static_cast<int>(in.lat_delay_s / kDtCtrlF) + 1, 1, kRequestBufferLen);
-    const auto at = [this](int back) { return (request_head_ - back + 2 * kRequestBufferLen) % kRequestBufferLen; };
-    const float expected_lat_accel = lat_accel_request_[at(delay_frames - 1)];
+    const float expected_lat_accel = request_before(delay_frames - 1);
 
     const int lookahead_back = clamp_int(delay_frames - 1 - kJerkLookaheadFrames, 1, kRequestBufferLen - 2);
     const float raw_jerk =
-        (lat_accel_request_[at(lookahead_back - 1)] - lat_accel_request_[at(lookahead_back + 1)]) / (2.0f * kDtCtrlF);
+        (request_before(lookahead_back - 1) - request_before(lookahead_back + 1)) / (2.0f * kDtCtrlF);
     jerk_filtered_ += kJerkFilterAlpha * (raw_jerk - jerk_filtered_);
 
     // 오차는 횡가속도만으로 낸다. 저속 보강은 LOW_SPEED_Y 곡률항이 아니라
@@ -104,6 +145,7 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
         feedforward_ = 0.0f;
         active_ticks_ = 0;
         ignores_error_ = true;
+        inverse_i_ = 0.0f;
         return 0;
     }
     // 조향을 다시 시작한 뒤 지연 틱 수 동안 비교 대상은 쉬는 동안 버퍼에 넣은 요청(측정 곡률, LateralController)이라
@@ -161,16 +203,59 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     // 출력과 적분기는 MDPS가 실제로 따르는 토크(steer_torque_max)에서 묶는다. 정규화는 384 기준 그대로라 한계는
     // 1 이하다(torque_output_limit).
     const float output_limit = torque_output_limit(params);
-    const float output_lat_accel = pid_update(control_error, feedforward, freeze_integrator, kp, params.torque_ki,
-                                              tuning.lat_accel_factor * output_limit);
+    const float accel_limit = tuning.lat_accel_factor * output_limit;
+    const float pid_i = i_;
+    const float output_lat_accel =
+        pid_update(control_error, feedforward, freeze_integrator, kp, params.torque_ki, accel_limit);
     // opendbc torque_from_lateral_accel_linear
-    const float output_torque = output_lat_accel / tuning.lat_accel_factor;
+    const float pid_torque = output_lat_accel / tuning.lat_accel_factor;
+    float output_torque = pid_torque;
+    // 끈 뒤에도 돌려주는 동안(몫이 남아 있는 동안)은 섞는다
+    const float share = in.lane_keeping_share;
+    if (params.lane_keeping_law || share > 0.0f) {
+        const float inverse = inverse_torque(in, params, actual_lat_accel, freeze_integrator, output_limit, pid_torque);
+        output_torque += share * (inverse - pid_torque);
+        // PID는 자기 몫만큼만 스스로 적분한다. 법칙의 몫까지 적분하면 자신이 지우지 못하는 오차가 쌓인다
+        if (share > 0.0f)
+            i_ = clamp_float(
+                pid_i + (1.0f - share) * (i_ - pid_i) +
+                    kDtCtrlF / (kPidFollowS + kDtCtrlF) * (output_torque - pid_torque) * tuning.lat_accel_factor,
+                -accel_limit, accel_limit);
+    }
 
     normalized_output_ =
         clamp_float(static_cast<float>(kTorqueOutputSign) * output_torque, -output_limit, output_limit);
     feedforward_ = feedforward;
     // 상류 carcontroller int(round(torque * STEER_MAX)): 파이썬 round는 반올림 짝수다
     return static_cast<int>(std::nearbyint(normalized_output_ * static_cast<float>(kHyundaiSteerMax)));
+}
+
+float TorqueController::inverse_torque(const Input &in, const SteeringParams &params, float actual_lat_accel,
+                                       bool freeze_integrator, float limit, float pid_torque) {
+    const InverseGains gains = inverse_gains(in.speed_mps);
+    const float plant = plant_lat_accel(in.speed_mps);
+    const float slope = (request_before(0) - request_before(2)) / (2.0f * kDtCtrlF);
+    inverse_slope_ += kDtCtrlF / (kInverseSlopeFilterS + kDtCtrlF) * (slope - inverse_slope_);
+    const float road_lat_accel = in.live.vehicle_learned         ? in.live.roll_rad * kGravity
+                                 : params.live_bank_compensation ? -in.road_bank_lat_accel
+                                                                 : 0.0f;
+    const float load = request_before(0) - kPlantRoll * road_lat_accel - kPlantOffset;
+    const float friction = (kPlantFrictionShare * std::fabs(load) + kPlantFrictionTorque * plant) * gains.friction *
+                           clamp_float(inverse_slope_ / kInverseFrictionSlope, -1.0f, 1.0f);
+    const float feedforward = load + gains.lead_s * inverse_slope_ + friction;
+    const float error = ignores_error_ ? 0.0f : request_before(kInverseCompareTicks) - actual_lat_accel;
+    if (!freeze_integrator) {
+        const float seen = clamp_float(error, -kInverseIntegralErrorLimit, kInverseIntegralErrorLimit);
+        inverse_i_ =
+            clamp_float(inverse_i_ + gains.ki * kDtCtrlF * seen, -kInverseIntegralLimit, kInverseIntegralLimit);
+    }
+    const float correction = clamp_float(gains.kp * error, -gains.p_limit, gains.p_limit) + inverse_i_;
+    const float torque = clamp_float((feedforward + correction) / plant, -limit, limit);
+    // PID의 몫만큼 그 토크를 따라가, 넘겨받는 순간 토크가 뛰지 않는다
+    inverse_i_ = clamp_float(inverse_i_ + kDtCtrlF / (kInverseFollowS + kDtCtrlF) * (1.0f - in.lane_keeping_share) *
+                                              (pid_torque - torque) * plant,
+                             -kInverseIntegralLimit, kInverseIntegralLimit);
+    return torque;
 }
 
 // 상류 VM.update_params(max(x, 0.1), max(sr, 0.1)). 강성 배율은 타이어 계수에 곱해진다.

@@ -432,7 +432,7 @@ struct PandaState {
 };
 
 // ---- ControlState::hud_flags 비트 ----
-// 이름과 달리 HUD만 읽지 않는다: 제어 상태를 한 비트씩 싣는 자리라 lagd(13~15), 재생 도구, 웹 콘솔, 주행 요약
+// 이름과 달리 HUD만 읽지 않는다: 제어 상태를 한 비트씩 싣는 자리라 lagd(13~17, 20), 재생 도구, 웹 콘솔, 주행 요약
 // 도구도 읽는다. 녹화와 Python·JS 읽기 코드가 이 필드 이름과 비트 번호를 쓰므로 이름은 그대로 둔다.
 constexpr uint32_t kHudFlagLaneless = 1U << 0;
 constexpr uint32_t kHudFlagBrakeHold = 1U << 1;
@@ -462,6 +462,9 @@ constexpr uint32_t kHudFlagLearnerInputs = 1U << 17;
 // 마칠 때까지. obdd가 읽어 통합 게이트웨이로 켠다(2026-12-02 전 녹화에는 없다).
 constexpr uint32_t kHudFlagBlinkerRequestLeft = 1U << 18;
 constexpr uint32_t kHudFlagBlinkerRequestRight = 1U << 19;
+// 차로 유지 법칙(SteeringParams::lane_keeping_law)이 조향에 들어간 틱. lagd는 이때의 요청으로 지연을 배우지 않는다:
+// 법칙의 토크는 요청을 PID보다 일찍 따르고, 배운 지연은 MPC와 PID가 조향할 때 쓴다.
+constexpr uint32_t kHudFlagLaneKeeping = 1U << 20;
 
 struct ControlState {
     uint64_t timestamp_ns = 0;

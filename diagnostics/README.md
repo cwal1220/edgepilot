@@ -55,7 +55,7 @@ they exit with code 1 when a path is not an event file.
 | Tool | Usage | What it does |
 | --- | --- | --- |
 | `replay_closed_loop` | `[options] <out.csv\|-> <events.bin...>` | Replays the lateral control loop in closed loop, with the car's response simulated. The recorded ESP12 (corrected by the simulated car's drift) and lagd delay go in as controlsd gets them. `--lane-filter W` is the lane-line time filter's weight for the new measurement (1 turns it off, [Lane-line filter](../docs/lane-line-filter.md)). |
-| `replay_planner` | `[--laneless\|--lane] [--exact] [--vehicle] [--steering s.json] [--lane-filter W] <out.csv> <events.bin...>` | Re-runs `LateralPlanner` on the recorded `ModelState`/`ControlState` and writes the plan and the lag-adjusted desired curvature for each frame ([Lateral planner replay](../docs/diagnostics.md#lateral-planner-replay)). `--laneless`/`--lane` force a path mode, `--steering` loads a parameter file (the code defaults without it), `--vehicle` feeds the recorded blinkers, driver torque and active flag (lane changes need it), `--exact` writes every `LateralTarget` field bit for bit (`%a`), and `--lane-filter` is the lane-line filter's weight (1 turns it off) |
+| `replay_planner` | `[--laneless\|--lane] [--exact] [--vehicle] [--steering s.json] [--lane-filter W] <out.csv> <events.bin...>` | Re-runs `LateralPlanner` on the recorded `ModelState`/`ControlState` and writes the plan and the lag-adjusted desired curvature for each frame ([Lateral planner replay](../docs/diagnostics.md#lateral-planner-replay)). `--laneless`/`--lane` force a path mode, `--steering` loads a parameter file (the code defaults without it), `--vehicle` feeds the recorded blinkers, driver torque and active flag (lane changes need it), `--exact` writes the plan bit for bit (`%a`), without `blinker_request`, `model_psis` and the fields of the lane split and the lane keeping law, and `--lane-filter` is the lane-line filter's weight (1 turns it off) |
 | `replay_controls` | `[--steering s.json] [--cruise c.json] [--vehicle-json j] [--torque-cache c.bin] [--force-engaged] [--lane-filter W] [--dump out.txt] <events.bin...>` | Feeds a recording through the logic of one controlsd tick (`ControlsTick`) at 10 ms ticks, writes a digest of what it would send and compares it with the recorded `ControlState` ([Control tick replay](../docs/diagnostics.md#control-tick-replay)). `--vehicle-json` and `--torque-cache` restore the learners' saved state from the route's `params/`, `--force-engaged` engages without the button, and `--dump` writes a line per tick |
 | `replay_lateral_learners` | `[options] <events.bin...>` | Runs the paramsd and torqued learners on a recording and prints the learned values |
 | `replay_localization` | `[--steering s.json] [--lag-cache live_delay.json] <out.csv> <events.bin...>` | Feeds a recording, in time order, through the same code as the board's `locationd` (the pose Kalman filter and lagd), writes one CSV row per IMU batch, and at the end prints a yaw-rate comparison against the CAN, the lagd result and the board's recorded lagd state. Give the route's `params/steering.json` and `params/live_delay.json` to start lagd as `locationd` did; without them lagd starts from scratch. It needs a recording with IMU records |
@@ -132,8 +132,10 @@ units) and `bank` (the controller's road-bank estimate). For lane splits it has
 lane width), `dprob` (the lane path's share of the blend), `mp` (1 while the
 model path is used), `spw`, `sps` and `sref` (the split anchoring weight, its
 side, +1 right line and −1 left line, and the reference width, m) and `ty` (the
-target lateral position, m). Plant identification and how to read the score are
-in [Closed-loop replay](../docs/closed-loop-replay.md).
+target lateral position, m). `lk` is the share of the steering that the lane
+keeping law has (`lane_keeping_law` in `--steering`). Plant identification and
+how to read the score are in
+[Closed-loop replay](../docs/closed-loop-replay.md).
 
 ## `replay_lateral_learners`
 

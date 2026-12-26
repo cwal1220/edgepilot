@@ -1865,4 +1865,74 @@ TEST(LateralController, SoftDisableTimerKeepsCountingThroughOtherReasons) {
     EXPECT_NEAR(drive.t - start, kSoftDisableS, 0.05);
 }
 
+// 차로 유지 법칙의 요청은 5틱에 옮겨 가고, 몫만큼만 MPC의 요청을 대신한다. 처음에는 MPC의 요청에서 출발하고, 그 뒤에는
+// 섞어서 낸 요청이 아니라 법칙 쪽의 직전 요청에서 출발한다: 100틱에 온 요청은 3틱 만에 다음 요청으로 바뀌므로, 둘째는
+// 첫째가 60 %만 옮겨 간 곳에서 출발한다. 조향하지 않으면 쓰지 않는다.
+TEST(LateralController, LaneKeepingRequestReplacesItsShare) {
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    for (const float share : {1.0f, 0.25f}) {
+        LateralController controller(config), mpc_only(config);
+        double t = 1.0;
+        float law = 0.0f, start = 0.0f;
+        for (int frame = 0; frame < 115; ++frame, t += 0.01) {
+            const VehicleCanState vehicle = ready_vehicle(t);
+            LateralTarget target = replay_target();
+            const int plan_frame = frame < 100 ? 0 : frame < 103 ? 100 : 103;
+            target.capture_timestamp_ns = 1'000'000'000ULL + 10'000'000ULL * static_cast<uint64_t>(plan_frame);
+            if (frame == plan_frame) start = law;
+            if (frame >= 100) {
+                target.lane_keeping_share = share;
+                target.lane_keeping_curvature = plan_frame == 100 ? 0.0011f : 0.0009f;
+            }
+            const LateralControlOutput result = controller.update(replay_path(), target, vehicle, t, frame);
+            const float request = target.lane_keeping_curvature;
+            target.lane_keeping_share = 0.0f;
+            const float mpc = mpc_only.update(replay_path(), target, vehicle, t, frame).desired_curvature;
+            const float arrived = std::min(1.0f, static_cast<float>(frame - plan_frame + 1) / 5.0f);
+            law = frame < 100 ? mpc : start + arrived * (request - start);
+            EXPECT_NEAR(result.desired_curvature, (1.0f - share) * mpc + share * law, 1e-6f) << share << " " << frame;
+        }
+    }
+    LateralController idle(config);
+    VehicleCanState stopped = ready_vehicle();
+    stopped.wheel_speed_fl_kph = stopped.wheel_speed_fr_kph = 0.0f;
+    stopped.wheel_speed_rl_kph = stopped.wheel_speed_rr_kph = 0.0f;
+    LateralTarget target = replay_target();
+    target.lane_keeping_share = 1.0f;
+    target.lane_keeping_curvature = 0.01f;
+    const LateralControlOutput result = idle.update(replay_path(), target, stopped, 1.0, 0);
+    EXPECT_FALSE(result.lat_active);
+    EXPECT_NEAR(result.desired_curvature, result.actual_curvature, 1e-6f);
+}
+
+// 법칙의 몫은 토크 제어기까지 간다: 같은 요청과 몫을 준 TorqueController와 같은 토크를 내고, 몫이 1이면 PID와 다르다
+TEST(LateralController, LaneKeepingShareReachesTheTorque) {
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    float torque[3] = {};
+    for (const int law : {0, 1, 2}) {
+        LateralController controller(config);
+        TorqueController same;
+        TorqueController::Input in;
+        in.active = true;
+        in.yaw_rate_valid = true;
+        in.lat_delay_s = controller.torque_compare_delay_s();
+        in.lane_keeping_share = 0.5f * static_cast<float>(law);
+        LateralTarget target = replay_target();
+        target.lane_keeping_share = 0.5f * static_cast<float>(law);
+        target.lane_keeping_curvature = 0.001f;
+        double t = 1.0;
+        for (int frame = 0; frame < 50; ++frame, t += 0.01) {
+            const LateralControlOutput result = controller.update(replay_path(), target, ready_vehicle(t), t, frame);
+            in.speed_mps = result.control_speed_kph / 3.6f;
+            in.desired_curvature = result.desired_curvature;
+            same.update(in, config.steering_params);
+            torque[law] = result.normalized_output;
+            ASSERT_NEAR(torque[law], same.normalized_output(), 0.01f) << law << " " << frame;
+        }
+    }
+    EXPECT_GT(std::fabs(torque[2] - torque[0]), 0.03f);
+}
+
 }  // namespace

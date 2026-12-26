@@ -1,7 +1,7 @@
 #pragma once
 
-// LateralController의 틱 입력 둘: LateralPlanner(횡방향 MPC)가 만드는 횡방향 계획(LateralTarget, 생산자는 controlsd의
-// MPC 하나뿐이다)과 모델 plan의 조향 가용성(PathAvailability).
+// LateralController의 틱 입력 둘: LateralPlanner(횡방향 MPC와 차로 유지 법칙)가 만드는 횡방향 계획(LateralTarget,
+// 생산자는 controlsd의 플래너 하나뿐이다)과 모델 plan의 조향 가용성(PathAvailability).
 
 #include <cstdint>
 
@@ -58,6 +58,10 @@ struct LateralTarget {
     // 경로 노드의 방향각(rad)과 곡률(1/m). [0]이 지금이다.
     float psis[kLateralControlN] = {};
     float curvatures[kLateralControlN] = {};
+    // 차로 유지 법칙이 조향하는 몫(0~1)과 그 요청(1/m). 나머지 몫은 psis·curvatures가 낸다. 토크도 같은 몫만큼 핸들
+    // 플랜트의 역으로 낸다(TorqueController::inverse_torque).
+    float lane_keeping_share = 0.0f;
+    float lane_keeping_curvature = 0.0f;
     // Laneless 모드 계획(모델 plan의 방향각을 그대로 쓴 것)이면 참이고, model_psis에 모델 plan 방향각(rad)을 격자
     // 전체로 담는다. psis는 2.5 s까지라 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m)가 이것을 읽는다.
     // 앞 kLateralControlN개는 psis와 같다.

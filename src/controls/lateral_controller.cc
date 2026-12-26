@@ -164,6 +164,7 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     torque_in.yaw_rate_valid = yaw_rate_valid;
     torque_in.road_bank_lat_accel = road_bank_.lat_accel();
     torque_in.live = live;
+    torque_in.lane_keeping_share = target.lane_keeping_share;
     if (steering) {
         steer(vehicle_state, torque_in, now_s, steering_pressed, curvature_limited, plan_curvature, &result);
     } else {
@@ -227,6 +228,7 @@ void LateralController::update_target_blend(const LateralTarget &target) {
         blend.current = target;
         blend.have_current = true;
         blend.ticks = 0;
+        blend.start_curvature = lane_keeping_request_;
     } else {
         ++blend.ticks;
     }
@@ -270,6 +272,15 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
     // 쉬던 핸들의 곡률에 머물러 P가 핸들을 그쪽으로 민다.
     const bool smooth = steering && target.uses_model_path && !torque_controller_.ignores_error();
     requested_curvature = smooth_slow_model_path(smooth, speed_mps, requested_curvature);
+    // 차로 유지 법칙의 요청도 계획 사이를 50 ms에 걸쳐 옮겨 간다. 섞어서 낸 요청이 아니라 법칙 쪽의 직전 요청에서
+    // 출발한다: 몫이 일부일 때 섞은 요청에서 출발하면 계획마다 요청이 되돌아가 토크가 20 Hz로 튄다.
+    if (steering && target.lane_keeping_share > 0.0f) {
+        lane_keeping_request_ =
+            blend.start_curvature + blend.weight * (target.lane_keeping_curvature - blend.start_curvature);
+        requested_curvature += target.lane_keeping_share * (lane_keeping_request_ - requested_curvature);
+    } else {
+        lane_keeping_request_ = prev_desired_curvature_;
+    }
     *plan_curvature = requested_curvature;
     return requested_curvature;
 }

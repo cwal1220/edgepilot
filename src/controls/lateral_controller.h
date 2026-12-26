@@ -139,6 +139,7 @@ private:
         int ticks = 0;                      // 지금 계획이 온 뒤 지난 틱
         float weight = 1.0f;                // 지금 계획의 몫
         float previous_extra_age_s = 0.0f;  // 직전 계획이 지금 계획보다 먼저 찍힌 만큼(그 계획의 나이에 더한다)
+        float start_curvature = 0.0f;       // 지금 계획이 온 때의 lane_keeping_request_
     };
     // 틱마다 한 번, requested_curvature 앞에서 부른다.
     void update_target_blend(const LateralTarget &target);
@@ -153,7 +154,7 @@ private:
     // Laneless 모드일 때만 부르며, 그 밖의 틱에는 requested_curvature가 이력(lookahead_history_)을 비운다.
     float laneless_min_lookahead(const LateralTarget &target, float speed_mps, float plan_age_s, float delay,
                                  float previous_delay, float plain);
-    // 모델 경로 저속 직진의 명령 평활(requested_curvature의 마지막 단계). on은 모델 경로 계획으로 조향 중이고
+    // 모델 경로 저속 직진의 명령 평활(requested_curvature의 한 단계). on은 모델 경로 계획으로 조향 중이고
     // 토크 제어기가 오차를 쓰는 틱이고, plain은 앞 단계까지의 목표 곡률이다. 그 밖의 틱과 속도·곡률에서는 plain 그대로다.
     float smooth_slow_model_path(bool on, float speed_mps, float plain);
     // 조향 중인 틱의 토크. torque_in은 update가 채운 토크 제어기 입력(조향 여부·핸들 조작·안전 한계는 여기서 정한다).
@@ -218,6 +219,8 @@ private:
     LookaheadHistory lookahead_history_;
     // smooth_slow_model_path의 직전 출력(평활하지 않은 틱에는 그 틱의 목표 곡률)
     float slow_command_ = 0.0f;
+    // 차로 유지 법칙 쪽의 직전 요청. 법칙이 조향하지 않는 틱에는 직전에 낸 요청을 따라간다
+    float lane_keeping_request_ = 0.0f;
     LiveLateralParams live_{};
     bool live_vehicle_valid_ = true;
     float live_delay_s_ = 0.0f;

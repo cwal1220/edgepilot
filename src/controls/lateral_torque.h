@@ -68,6 +68,8 @@ public:
         float yaw_rate_rad_s = 0.0f;
         bool yaw_rate_valid = false;
         float road_bank_lat_accel = 0.0f;
+        // 차로 유지 법칙이 조향하는 몫(LateralTarget::lane_keeping_share). 이만큼의 토크를 inverse_torque가 낸다.
+        float lane_keeping_share = 0.0f;
         LiveLateralParams live{};
     };
 
@@ -105,6 +107,17 @@ private:
     // ±limit(= latAccelFactor, 상류 update_limits)로 묶인다. kp는 속도별 곡선에 저속 직선 배율을 곱한 값이다.
     float pid_update(float error, float feedforward, bool freeze_integrator, float kp, float ki, float limit);
 
+    // 핸들 플랜트의 역으로 낸 토크(정규화, 오른쪽이 +): 요청대로 핸들을 돌리는 데 드는 토크에, 핸들이 늦게 따라오는
+    // 만큼과 마찰을 미리 더하고 남은 오차를 PI로 지운다. 요청을 PID보다 0.06~0.1초 일찍 따르며, 차로 유지 법칙의
+    // 가중치와 함께 맞췄다.
+    float inverse_torque(const Input &in, const SteeringParams &params, float actual_lat_accel, bool freeze_integrator,
+                         float limit, float pid_torque);
+
+    // back 틱 전에 낸 요청(횡가속도, 0이면 이번 틱)
+    float request_before(int back) const {
+        return lat_accel_request_[(request_head_ - back + kRequestBufferLen) % kRequestBufferLen];
+    }
+
     // PID 항(횡가속도 공간). 비활성이면 지운다.
     float p_ = 0.0f;
     float i_ = 0.0f;
@@ -126,4 +139,7 @@ private:
     bool ignores_error_ = true;
     // 저크 선행 마찰용 1.2Hz 저역통과 상태
     float jerk_filtered_ = 0.0f;
+    // inverse_torque의 요청 기울기(m/s³)와 적분항(m/s²)
+    float inverse_slope_ = 0.0f;
+    float inverse_i_ = 0.0f;
 };

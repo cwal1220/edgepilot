@@ -11,6 +11,7 @@
 #include "controls/controls_tick.h"
 #include "controls/lane_change_request.h"
 #include "localization/lateral_lag.h"
+#include "planning/lateral_planner.h"
 
 #include <gtest/gtest.h>
 #include <stdlib.h>
@@ -29,9 +30,11 @@ struct K7Inputs {
     int cruise_button = 0;  // CLU11 CF_Clu_CruiseSwState(kCruiseButton*)
     bool door_open = false;
     float brake_stroke_mm = 0.0f;
-    bool wheel_speed = true;  // WHL_SPD11을 보낼지
-    int driver_torque = 0;    // MDPS12 CR_Mdps_StrColTq
-    int blinker = 0;          // CGW1 방향지시등(-1 왼쪽, 1 오른쪽)
+    bool wheel_speed = true;          // WHL_SPD11을 보낼지
+    int driver_torque = 0;            // MDPS12 CR_Mdps_StrColTq
+    int blinker = 0;                  // CGW1 방향지시등(-1 왼쪽, 1 오른쪽)
+    float steering_angle_deg = 0.0f;  // SAS11 SAS_Angle(왼쪽이 +)
+    float yaw_rate_deg_s = 0.0f;      // ESP12 YAW_RATE(왼쪽이 +)
 };
 
 void add_frame(CanBatch *batch, uint32_t address, uint8_t bus, const std::array<uint8_t, 8> &data,
@@ -55,13 +58,14 @@ CanBatch k7_batch(const K7Inputs &in, uint64_t now_ns) {
     set_signal_le(&d, 8, 9, static_cast<uint32_t>(std::lround(in.speed_kph * 2.0f)));
     add_frame(&batch, kHyundaiClu11Address, kPowertrainBus, d, 4);
     d = {};
+    set_signal_le(&d, 0, 16, static_cast<uint16_t>(std::lround(in.steering_angle_deg * 10.0f)));
     add_frame(&batch, kHyundaiSas11Address, kMdpsBus, d);
     d = {};
     set_signal_le(&d, 0, 11, static_cast<uint32_t>(1024 + in.driver_torque));
     add_frame(&batch, kHyundaiMdps12Address, kMdpsBus, d);
     d = {};
-    set_signal_le(&d, 0, 11, 1023);   // 횡가속 0
-    set_signal_le(&d, 40, 13, 4095);  // 요레이트 0
+    set_signal_le(&d, 0, 11, 1023);  // 횡가속 0
+    set_signal_le(&d, 40, 13, static_cast<uint32_t>(4095 + std::lround(in.yaw_rate_deg_s * 100.0f)));
     add_frame(&batch, kHyundaiEsp12Address, kPowertrainBus, d);
     if (in.wheel_speed) {
         d = {};
@@ -97,6 +101,15 @@ ModelState straight_model(uint64_t now_ns) {
     model.calibration.status = 1;
     for (int i = 0; i < kTrajectorySize; ++i) model.plan[i].x = 2.0f * static_cast<float>(i + 1);
     return model;
+}
+
+void add_lane_lines(ModelState *model) {
+    for (const int side : {1, 2}) {
+        model->lane_probabilities[side] = 0.95f;
+        model->lane_stds[side] = 0.05f;
+        for (int i = 0; i < kTrajectorySize; ++i) model->lanes[side][i].y = side == 1 ? -1.7f : 1.7f;
+    }
+    model->desire_state[0] = 1.0f;
 }
 
 PandaState panda_state(uint64_t now_ns, bool controls_allowed) {
@@ -516,6 +529,57 @@ TEST(ControlsTick, UsesTheNewPlanInTheSameTick) {
         tick.update(static_cast<double>(now_ns) * 1e-9, now_ns);
         ASSERT_TRUE(tick.target().valid) << frame;
         ASSERT_EQ(tick.target().capture_timestamp_ns, now_ns) << "프레임 " << frame << "의 플랜을 같은 틱에 써야 한다";
+    }
+}
+
+// 차로 유지 법칙(lane_keeping_law)은 Lane 모드에서 차선을 3초 따라간 뒤 조향에 들어가고 hud_flags 20이 켜진다(lagd와
+// 재생 도구가 읽는다). 플래너는 직전 틱의 결과(거른 속도, 잰 곡률 둘, 낸 목표 곡률, 조향 여부)를 받는다: 같은 값을 준
+// 플래너와 같은 계획을 낸다.
+TEST(ControlsTick, LaneKeepingLawSteersFromTheLastTick) {
+    for (const bool law : {true, false}) {
+        ControlParams params;
+        params.steering.lane_keeping_law = law;
+        params.steering.angle_offset_deg = 0.0f;
+        ControlsTick tick(params, false, {}, {});
+        LateralPlanner same(params.steering);
+        K7Inputs in;
+        in.speed_kph = 90.0f;
+        in.steering_angle_deg = 0.5f;
+        in.yaw_rate_deg_s = 0.3f;
+        uint64_t now_ns = 1'000'000'000ULL;
+        for (int i = 0; i < 700; ++i) {
+            now_ns += 10'000'000ULL;
+            const double now_s = static_cast<double>(now_ns) * 1e-9;
+            in.cruise_button = i >= 100 && i < 105 ? kCruiseButtonSet : 0;
+            tick.on_can_batch(k7_batch(in, now_ns), now_ns, now_s);
+            if (i % 5 == 0) {
+                ModelState model = straight_model(now_ns);
+                add_lane_lines(&model);
+                const LateralControlOutput &last = tick.result();
+                LateralPlannerInput planner_in;
+                planner_in.v_ego = last.control_speed_kph / 3.6f;
+                planner_in.measured_curvature = last.actual_curvature;
+                planner_in.yaw_curvature = last.actual_curvature_yaw;
+                planner_in.desired_curvature = last.desired_curvature;
+                planner_in.lat_active = last.lat_active;
+                planner_in.steering_pressed = last.steering_pressed;
+                const LateralTarget expected = same.update(model, VehicleCanState{}, planner_in);
+                tick.on_model(model);
+                ASSERT_EQ(tick.target().lane_keeping_share, expected.lane_keeping_share) << i;
+                ASSERT_EQ(tick.target().lane_keeping_curvature, expected.lane_keeping_curvature) << i;
+            }
+            tick.on_panda(panda_state(now_ns, true));
+            tick.on_localization(LocalizationRead{}, now_s);
+            const ControlState state = tick.update(now_s, now_ns);
+            const bool marked = (state.hud_flags & kHudFlagLaneKeeping) != 0;
+            ASSERT_EQ(marked, tick.result().lat_active && tick.target().lane_keeping_share > 0.0f) << i;
+            if (i < 400) {
+                ASSERT_FALSE(marked) << "3초를 기다린다";
+            }
+            if (i == 699) {
+                EXPECT_EQ(marked, law);
+            }
+        }
     }
 }
 

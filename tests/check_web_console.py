@@ -437,6 +437,13 @@ class ParamMetadataTest(unittest.TestCase):
         for tab, (sections, used) in tabs.items():
             self.assertEqual([name for name in sections if name not in used], [], f"{tab}: empty sections")
 
+    def test_every_switch_is_read_into_its_own_field(self):
+        """켜고 끄는 조향 설정은 로더 표(kSteeringBools)에 있고 이름이 같은 필드로 읽힌다."""
+        source = (ROOT / "src" / "controls" / "control_params.cc").read_text(encoding="utf-8")
+        params = json.loads((ROOT / "params" / "steering.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(re.findall(r'\{"(\w+)", &SteeringParams::\1\}', source)),
+                         {key for key, value in params.items() if isinstance(value, bool)})
+
     def test_conditions_name_real_options(self):
         """다른 항목 때문에 쓰이지 않는다는 안내(unused, param_metadata.when): 조건의 항목이 있고 자기 자신이 아니며,
         값은 그 항목이 가질 수 있는 것(켜고 끄는 항목은 bool, 숫자 항목은 범위 안의 수)이다. 문구가 두 언어에 다

@@ -143,6 +143,7 @@ ControlState ControlsTick::make_control_state(const DepartureAlertOutput &depart
                       (target.lane_change_direction > 0 ? kHudFlagLaneChangeRight : 0U) |
                       (result.large_angle_hold ? kHudFlagSteerPaused | kHudFlagSteerPausedByDriver : 0U) |
                       (result.vehicle_fresh && brake_lights_on(vehicle, now_s) ? kHudFlagBrakeLights : 0U) |
+                      (result.lat_active && target.lane_keeping_share > 0.0f ? kHudFlagLaneKeeping : 0U) |
                       (result.steering_pressed ? kHudFlagSteeringPressed : 0U) |
                       (result.lat_saturated ? kHudFlagLatSaturated : 0U) | kHudFlagLagInputs |
                       (learners_.steering_pressed() ? kHudFlagLearnerSteeringPressed : 0U) | kHudFlagLearnerInputs;
@@ -328,6 +329,8 @@ void ControlsTick::on_model(const ModelState &model) {
     LateralPlannerInput planner_in;
     planner_in.v_ego = std::max(0.0f, last_result_.control_speed_kph / 3.6f);
     planner_in.measured_curvature = last_result_.actual_curvature;
+    planner_in.yaw_curvature = last_result_.actual_curvature_yaw;
+    planner_in.desired_curvature = last_result_.desired_curvature;
     planner_in.lat_active = last_result_.lat_active;
     planner_in.steering_pressed = last_result_.steering_pressed;
     planner_in.lane_change_request = std::exchange(lane_change_request_, 0);

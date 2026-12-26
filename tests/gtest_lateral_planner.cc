@@ -5,12 +5,14 @@
 #include "common/model_output.h"
 #include "controls/control_params.h"
 #include "controls/drive_helpers.h"
+#include "planning/lane_keeping_law.h"
 #include "planning/lateral_planner.h"
 
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -873,6 +875,341 @@ TEST(LateralPlanner, LanelessFollowsALeftBlinkerIntoThePocket) {
     ignored.drive_to_pocket(left_blinker);
     EXPECT_FLOAT_EQ(ignored.share(), 1.0f);
     EXPECT_NEAR(ignored.with_anchor.target_y_m, 0.0f, 0.08f) << "끄면 깜빡이를 보지 않는다(Lane 모드와 같다)";
+}
+
+// 두 선이 또렷한 직선 차로의 프레임. 차로 가운데는 차에서 middle_y만큼 오른쪽에 있고, 앞으로 1 m마다 slope만큼 더
+// 오른쪽이다.
+ModelState clear_lane(float v, float middle_y = 0.0f, float slope = 0.0f) {
+    ModelState model{};
+    model.valid = 1;
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        const float ahead = v * model_t_idx(i), middle = middle_y + slope * model_x_idx(i);
+        model.plan[i] = {ahead, middle_y + slope * ahead, 0.0f};
+        model.lanes[1][i] = {middle - 1.75f, 0.0f};
+        model.lanes[2][i] = {middle + 1.75f, 0.0f};
+    }
+    for (int l = 0; l < 4; ++l) model.lane_stds[l] = 0.05f;
+    model.lane_probabilities[1] = model.lane_probabilities[2] = 0.95f;
+    model.desire_state[0] = 1.0f;
+    return model;
+}
+
+// 차로 유지 법칙은 차선을 따라 3초(60프레임)를 조용히 달린 뒤에 조향을 넘겨받고, 그 몫은 1초에 걸쳐 는다. 운전자의
+// 손, 차선 변경, 30 km/h 아래, 가운데에서 0.4 m 너머, 2.7 m/s²가 넘는 커브에서는 0.5초에 걸쳐 MPC에 돌려주고, 끝나면
+// 다시 3초를 기다린다(속도는 기다리지 않는다).
+TEST(LateralPlanner, LaneKeepingLawSteersOnlyInSteadyLaneFollowing) {
+    SteeringParams steering;
+    steering.lane_keeping_law = true;
+    const float v = 20.0f;
+    const VehicleCanState vehicle{};
+    // 충분히 달려 법칙이 다 맡은 플래너
+    const auto settled = [&](LateralPlanner *planner) {
+        LateralTarget r;
+        for (int i = 0; i < 120; ++i) r = planner->update(clear_lane(v), vehicle, steering_input(v));
+        EXPECT_EQ(r.lane_keeping_share, 1.0f);
+    };
+    // 플래너는 모델 경로에서 시작해 차선 확률이 찬 뒤 0.25초에 차선으로 넘어온다. 그 뒤부터 3초다.
+    LateralPlanner first(steering);
+    int started = -1;
+    for (int i = 0; i < 100; ++i) {
+        const float share = first.update(clear_lane(v), vehicle, steering_input(v)).lane_keeping_share;
+        if (started < 0 && share > 0.0f) started = i;
+        const float expected = started < 0 ? 0.0f : std::min(1.0f, 0.05f * static_cast<float>(i - started + 1));
+        EXPECT_NEAR(share, expected, 1e-5f) << i;
+    }
+    EXPECT_GE(started, 60);
+    EXPECT_LE(started, 75);
+
+    const auto expect_handed_back = [&](const char *what, const ModelState &model, const LateralPlannerInput &in,
+                                        bool waits_again) {
+        LateralPlanner planner(steering);
+        settled(&planner);
+        for (int i = 1; i <= 10; ++i) {
+            const float share = planner.update(model, vehicle, in).lane_keeping_share;
+            EXPECT_NEAR(share, 1.0f - 0.1f * static_cast<float>(i), 1e-5f) << what << i;
+        }
+        EXPECT_EQ(planner.update(model, vehicle, in).lane_keeping_share, 0.0f) << what;
+        LateralTarget r;
+        for (int i = 0; i < 60; ++i) r = planner.update(clear_lane(v), vehicle, steering_input(v));
+        EXPECT_EQ(r.lane_keeping_share == 0.0f, waits_again) << what << ": 3초";
+        for (int i = 0; i < 30; ++i) r = planner.update(clear_lane(v), vehicle, steering_input(v));
+        EXPECT_EQ(r.lane_keeping_share, 1.0f) << what << ": 다시 맡는다";
+    };
+    expect_handed_back("운전자의 손", clear_lane(v), steering_pushed_input(v), true);
+    LateralPlannerInput idle = steering_input(v);
+    idle.lat_active = false;
+    expect_handed_back("조향하지 않음", clear_lane(v), idle, true);
+    expect_handed_back("가운데에서 멀다", clear_lane(v, 0.6f), steering_input(v), true);
+    expect_handed_back("왼쪽으로 멀다", clear_lane(v, -0.6f), steering_input(v), true);
+    LateralPlannerInput bend = steering_input(v), turning_in = steering_input(v);
+    bend.measured_curvature = 2.8f / (v * v);
+    expect_handed_back("급커브", clear_lane(v), bend, true);
+    turning_in.desired_curvature = -2.8f / (v * v);
+    expect_handed_back("급커브로 들어가는 요청", clear_lane(v), turning_in, true);
+    expect_handed_back("저속", clear_lane(v), steering_input(25.0f / 3.6f), false);
+}
+
+// 플래너는 차로 가운데를 차속 x 앞 시각의 거리에서 읽고 곡률을 횡가속으로 바꿔 법칙에 주며, 법칙의 요청을 곡률로 되돌려
+// 낸다: 같은 값을 직접 준 법칙과 같다.
+TEST(LateralPlanner, LaneKeepingLawSeesTheLaneAhead) {
+    SteeringParams steering;
+    steering.lane_keeping_law = true;
+    const float offset = 0.05f, slope = 0.002f, wheel = 0.3f, yaw = 0.4f, desired = 0.2f;
+    for (const float v : {12.0f, 25.0f}) {
+        LateralPlanner planner(steering);
+        LaneKeepingLaw law;
+        LateralPlannerInput in = steering_input(v);
+        in.measured_curvature = wheel / (v * v);
+        in.yaw_curvature = yaw / (v * v);
+        in.desired_curvature = desired / (v * v);
+        LaneKeepingInput same;
+        for (size_t i = 0; i < same.middle.size(); ++i) same.middle[i] = offset + slope * v * kLaneKeepingTimesS[i];
+        same.v_ego = v;
+        same.wheel_lat_accel = wheel;
+        same.yaw_lat_accel = yaw;
+        same.desired_lat_accel = desired;
+        LateralTarget r;
+        for (int i = 0; i < 120; ++i) {
+            same.wheel_lat_accel =
+                wheel * std::cos(0.2f * static_cast<float>(i));  // 조향하기 전의 핸들도 기억해야 같다
+            in.measured_curvature = static_cast<float>(same.wheel_lat_accel) / (v * v);
+            r = planner.update(clear_lane(v, offset, slope), VehicleCanState{}, in);
+            same.steering = r.lane_keeping_share > 0.0f;
+            const double request = law.update(same);
+            if (same.steering) {
+                ASSERT_NEAR(r.lane_keeping_curvature * v * v, request, 1e-3) << i;
+            }
+        }
+        EXPECT_EQ(r.lane_keeping_share, 1.0f);
+    }
+
+    // 한쪽 선이 흐리거나 끝 차로가 갈라져도 MPC와 같은 차선 경로를 본다. 선이 앞으로 나란하면 그 경로의 옆 위치는
+    // 어디서나 target_y_m이다.
+    const float v = 20.0f;
+    ModelState edge = clear_lane(v);
+    edge.lane_probabilities[2] = 0.7f;
+    edge.lane_probabilities[3] = 0.9f;  // 오른쪽에 차로가 더 있다: 가장 왼쪽 차로
+    LateralPlanner planner(steering);
+    LaneKeepingLaw law;
+    LaneKeepingInput same;
+    same.v_ego = v;
+    LateralTarget r;
+    for (int i = 0; i < 160; ++i) {
+        if (i == 120)
+            for (auto &point : edge.lanes[1]) point.y -= 0.6f;  // 왼쪽 선이 바깥으로 간다
+        r = planner.update(edge, VehicleCanState{}, steering_input(v));
+        same.middle.fill(r.target_y_m);
+        same.steering = r.lane_keeping_share > 0.0f;
+        const double request = law.update(same);
+        if (same.steering) {
+            ASSERT_NEAR(r.lane_keeping_curvature * v * v, request, 1e-3) << i;
+        }
+    }
+    EXPECT_GT(r.lane_split_weight, 0.9f);
+    EXPECT_GT(r.lane_keeping_share, 0.9f);
+}
+
+// 차선이 흐려져 모델 경로로 넘어가면 법칙은 물러나고, 차선을 되찾아도 3초를 기다린다. 차선 변경도 끝나는 단계
+// (Finishing)까지 MPC가 맡고 그 뒤에 3초를 센다.
+TEST(LateralPlanner, LaneKeepingLawWaitsForTheLane) {
+    SteeringParams steering;
+    steering.lane_keeping_law = true;
+    const float v = 20.0f;
+    LateralPlanner planner(steering);
+    VehicleCanState vehicle{};
+    LateralTarget r;
+    // 법칙이 다시 맡을 때까지의 프레임 수
+    const auto frames_until_it_steers = [&] {
+        int frames = 0;
+        do {
+            r = planner.update(clear_lane(v), vehicle, steering_input(v));
+            ++frames;
+        } while (r.lane_keeping_share == 0.0f && frames < 200);
+        return frames;
+    };
+    for (int i = 0; i < 120; ++i) r = planner.update(clear_lane(v), vehicle, steering_input(v));
+    ASSERT_EQ(r.lane_keeping_share, 1.0f);
+    ModelState faint = clear_lane(v);
+    faint.lane_probabilities[1] = faint.lane_probabilities[2] = 0.05f;
+    for (int i = 0; i < 100; ++i) {
+        r = planner.update(faint, vehicle, steering_input(v));
+        if (i >= 30) {
+            ASSERT_TRUE(r.uses_model_path) << i;
+            ASSERT_EQ(r.lane_keeping_share, 0.0f) << i;
+        }
+    }
+    EXPECT_GT(frames_until_it_steers(), 60);
+
+    vehicle.left_blinker = true;
+    vehicle.driver_torque = 200;
+    ModelState changing = clear_lane(v);
+    changing.desire_state[0] = 0.1f;
+    changing.desire_state[3] = 0.9f;
+    for (int i = 0; i < 2; ++i) r = planner.update(changing, vehicle, steering_pushed_input(v));
+    ASSERT_EQ(r.lane_change_state, LaneChangeState::Starting);
+    for (int i = 0; i < 40; ++i) r = planner.update(changing, vehicle, steering_input(v));
+    vehicle.left_blinker = false;
+    vehicle.driver_torque = 0;
+    int finishing = 0;
+    while (r.lane_change_state != LaneChangeState::Off && finishing < 200) {
+        r = planner.update(clear_lane(v), vehicle, steering_input(v));
+        ASSERT_EQ(r.lane_keeping_share, 0.0f);
+        ++finishing;
+    }
+    ASSERT_GT(finishing, 5) << "끝나는 단계가 있다";
+    EXPECT_GE(frames_until_it_steers(), 60);
+}
+
+// 법칙이 다 맡는 때와 전혀 맡지 않는 때의 사이는 끊기지 않는다: 32.5 km/h, 가운데에서 0.3 m, 2.45 m/s²에서 절반이다
+TEST(LateralPlanner, LaneKeepingLawFadesAtItsEdges) {
+    SteeringParams steering;
+    steering.lane_keeping_law = true;
+    const VehicleCanState vehicle{};
+    const auto share = [&](float v, float middle_y, float lat_accel) {
+        LateralPlanner planner(steering);
+        LateralPlannerInput in = steering_input(v);
+        in.desired_curvature = in.measured_curvature = in.yaw_curvature = lat_accel / (v * v);
+        LateralTarget r;
+        for (int i = 0; i < 100; ++i) r = planner.update(clear_lane(v, middle_y), vehicle, in);
+        return r.lane_keeping_share;
+    };
+    EXPECT_NEAR(share(32.5f / 3.6f, 0.0f, 0.0f), 0.5f, 0.01f);
+    EXPECT_NEAR(share(20.0f, 0.3f, 0.0f), 0.5f, 0.01f);
+    EXPECT_NEAR(share(20.0f, 0.0f, -2.45f), 0.5f, 0.01f);
+}
+
+// 켜도 MPC의 계획은 그대로다. 차선 변경은 3초보다 길어도 끝까지 MPC가 맡는다.
+TEST(LateralPlanner, LaneKeepingLawLeavesTheMpcPlanAlone) {
+    SteeringParams on, off;
+    on.lane_keeping_law = true;
+    const float v = 20.0f;
+    LateralPlanner with(on), without(off);
+    VehicleCanState vehicle{};
+    LateralTarget a, b;
+    for (int i = 0; i < 200; ++i) {
+        const ModelState model = clear_lane(v, 0.1f * std::sin(0.05f * static_cast<float>(i)));
+        a = with.update(model, vehicle, steering_input(v));
+        b = without.update(model, vehicle, steering_input(v));
+        ASSERT_EQ(b.lane_keeping_share, 0.0f);
+        for (int k = 0; k < kLateralControlN; ++k) {
+            ASSERT_EQ(a.psis[k], b.psis[k]) << i;
+            ASSERT_EQ(a.curvatures[k], b.curvatures[k]) << i;
+        }
+    }
+    ASSERT_EQ(a.lane_keeping_share, 1.0f);
+
+    vehicle.left_blinker = true;
+    vehicle.driver_torque = 200;
+    ModelState changing = clear_lane(v);
+    changing.desire_state[0] = 0.1f;
+    changing.desire_state[3] = 0.9f;
+    for (int i = 0; i < 2; ++i) a = with.update(changing, vehicle, steering_pushed_input(v));
+    ASSERT_GE(a.lane_change_state, LaneChangeState::Starting);
+    for (int i = 0; i < 100; ++i) {
+        a = with.update(changing, vehicle, steering_input(v));
+        ASSERT_GE(a.lane_change_state, LaneChangeState::Starting) << i;
+        if (i >= 10) {
+            ASSERT_EQ(a.lane_keeping_share, 0.0f) << i;
+        }
+    }
+}
+
+// 설정은 주행 중에도 다시 읽는다. 조향하는 도중에 끄거나 Laneless 모드로 바꾸면 몫을 한 번에 버리지 않고 0.5초에 걸쳐
+// 돌려준다. 다시 켜면 3초를 기다리고, 쉬기 전의 프레임과 평균은 쓰지 않는다: 새로 만든 플래너와 같은 요청을 낸다.
+TEST(LateralPlanner, SwitchingTheLaneKeepingLawWhileItSteers) {
+    SteeringParams on, off, laneless;
+    on.lane_keeping_law = laneless.lane_keeping_law = true;
+    laneless.laneless_mode = true;
+    const float v = 25.0f;
+    const VehicleCanState vehicle{};
+    LateralPlannerInput bend = steering_input(v);  // 1 m/s²의 오른쪽 커브를 돌며 오른쪽으로 밀린다
+    bend.desired_curvature = bend.measured_curvature = 1.0f / (v * v);
+    bend.yaw_curvature = 1.3f / (v * v);
+    for (const SteeringParams &away : {off, laneless}) {
+        LateralPlanner planner(on), fresh(on);
+        LateralTarget a, b;
+        for (int i = 0; i < 300; ++i) a = planner.update(clear_lane(v, 0.1f), vehicle, bend);
+        ASSERT_EQ(a.lane_keeping_share, 1.0f);
+        planner.update_params(away);
+        for (int i = 1; i <= 20; ++i) {
+            a = planner.update(clear_lane(v), vehicle, steering_input(v));
+            EXPECT_NEAR(a.lane_keeping_share, std::max(0.0f, 1.0f - 0.1f * static_cast<float>(i)), 1e-5f) << i;
+            EXPECT_EQ(a.uses_model_path, away.laneless_mode);
+        }
+        planner.update_params(on);
+        for (int i = 0; i < 100; ++i) {
+            const ModelState model = clear_lane(v, 0.05f * std::sin(0.1f * static_cast<float>(i)));
+            a = planner.update(model, vehicle, steering_input(v));
+            b = fresh.update(model, vehicle, steering_input(v));
+            if (i < 60) {
+                ASSERT_EQ(a.lane_keeping_share, 0.0f) << i;
+            }
+        }
+        EXPECT_EQ(a.lane_keeping_share, 1.0f);
+        EXPECT_NEAR(a.lane_keeping_curvature, b.lane_keeping_curvature, 1e-5f) << "쉬기 전의 커브가 남아 있지 않다";
+    }
+}
+
+// 깨진 프레임 하나(선이나 요레이트의 NaN, 터무니없이 먼 점)가 법칙의 지난 값과 느린 평균에 남지 않는다: 법칙은 그
+// 프레임부터 물러나고 새로 모아 3초 뒤에 다시 맡는다. 남으면 그 뒤의 요청이 모두 NaN이거나 1초 동안 한계까지 꺾는
+// 값이고, 컨트롤러는 NaN을 한쪽 한계로 자른다(clamp_float).
+TEST(LateralPlanner, LaneKeepingLawForgetsABrokenFrame) {
+    SteeringParams steering;
+    steering.lane_keeping_law = true;
+    const float v = 20.0f, nan = std::numeric_limits<float>::quiet_NaN();
+    const VehicleCanState vehicle{};
+    ModelState nan_line = clear_lane(v), far_point = clear_lane(v);
+    nan_line.lanes[1][3].y = nan;
+    far_point.plan[8].y = 1e6f;
+    LateralPlannerInput nan_yaw = steering_input(v);
+    nan_yaw.yaw_curvature = nan;
+    const std::vector<std::pair<ModelState, LateralPlannerInput>> broken = {
+        {nan_line, steering_input(v)}, {far_point, steering_input(v)}, {clear_lane(v), nan_yaw}};
+    for (size_t k = 0; k < broken.size(); ++k) {
+        LateralPlanner planner(steering);
+        LateralTarget r;
+        const auto run = [&](int frames) {
+            for (int i = 0; i < frames; ++i) {
+                r = planner.update(clear_lane(v), vehicle, steering_input(v));
+                ASSERT_LE(std::fabs(r.lane_keeping_curvature) * v * v, 0.2f) << k << " " << i;
+            }
+        };
+        run(120);
+        ASSERT_EQ(r.lane_keeping_share, 1.0f);
+        r = planner.update(broken[k].first, vehicle, broken[k].second);
+        EXPECT_EQ(r.lane_keeping_share, 0.0f) << k;
+        run(60);
+        EXPECT_EQ(r.lane_keeping_share, 0.0f) << k;
+        run(40);
+        EXPECT_EQ(r.lane_keeping_share, 1.0f) << k;
+
+        // 맡기 전에 기다리는 동안 들어온 것도 조향에 들어가지 않는다
+        planner.update(clear_lane(v), vehicle, steering_pushed_input(v));
+        run(50);
+        r = planner.update(broken[k].first, vehicle, broken[k].second);
+        EXPECT_EQ(r.lane_keeping_share, 0.0f) << k;
+        run(200);
+        EXPECT_EQ(r.lane_keeping_share, 1.0f) << k;
+    }
+}
+
+// 법칙은 지난 프레임을 스스로 보므로 차선 시간 필터를 거치지 않은 선을 읽는다: 필터를 꺼도 법칙의 요청은 같고 MPC의
+// 계획만 달라진다.
+TEST(LateralPlanner, LaneKeepingLawReadsTheUnfilteredLines) {
+    SteeringParams steering;
+    steering.lane_keeping_law = true;
+    const float v = 20.0f;
+    LateralPlanner filtered(steering), plain(steering);
+    plain.set_lane_filter_weight(1.0);
+    LateralTarget a, b;
+    for (int i = 0; i < 100; ++i) {
+        ModelState model = clear_lane(v, i % 2 == 0 ? 0.05f : -0.05f);
+        model.capture_timestamp_ns = 1'000'000'000ULL + 50'000'000ULL * static_cast<uint64_t>(i);
+        a = filtered.update(model, VehicleCanState{}, steering_input(v));
+        b = plain.update(model, VehicleCanState{}, steering_input(v));
+        ASSERT_EQ(a.lane_keeping_curvature, b.lane_keeping_curvature) << i;
+    }
+    EXPECT_NE(a.psis[5], b.psis[5]);
 }
 
 }  // namespace

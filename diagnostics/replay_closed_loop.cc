@@ -398,7 +398,7 @@ int main(int argc, char **argv) {
         std::fprintf(out,
                      "t,seg,v_kph,active,block,k_des,k_sim,k_rec,a_cmd,a_act,"
                      "angle_sim,angle_rec,t_des,t_apply,t_rec,driver,active_rec,dy,dpsi,"
-                     "lane_y,lane_ok,clamped,k_path,delay,ff,bank,ly0,ry0,olp,orp,lw,dprob,mp,spw,sps,ty,sref\n");
+                     "lane_y,lane_ok,clamped,k_path,delay,ff,bank,ly0,ry0,olp,orp,lw,dprob,mp,spw,sps,ty,sref,lk\n");
     // 진행 곡률: 시뮬과 녹화의 조향각 곡률을 같은 지연선에 지나게 해, 시뮬이 녹화와 같으면 자세 차이도 0이다
     const int path_lag_frames = static_cast<int>(std::lround(opt.path_lag / kDtCtrl));
     DelayLine sim_path(path_lag_frames), rec_path(path_lag_frames);
@@ -424,6 +424,7 @@ int main(int argc, char **argv) {
     float k_sim = 0.0f;
     // 직전 틱의 컨트롤러 판정. controlsd(ControlsTick)처럼 플래너에 latActive와 핸들 조작으로 준다.
     bool lat_active_prev = false, steering_pressed_prev = false;
+    float yaw_curvature_prev = 0.0f, desired_curvature_prev = 0.0f;
     int frame = 0;
     int clamped = 0;
     int segment = 0;
@@ -487,6 +488,8 @@ int main(int argc, char **argv) {
             controller.update(path, target, vehicle, sim_t, frame++, panda_allows_control(), path_now_ns);
         lat_active_prev = r.lat_active;
         steering_pressed_prev = r.steering_pressed;
+        yaw_curvature_prev = r.actual_curvature_yaw;
+        desired_curvature_prev = r.desired_curvature;
 
         // 토크 -> 요청 횡가속도. 부호는 kTorqueOutputSign의 역이다(±1이라 같은 값을 곱한다).
         // --mdps-cap: MDPS는 이 토크 위의 명령에 힘을 더 내지 않는다
@@ -586,7 +589,7 @@ int main(int argc, char **argv) {
             std::fprintf(out,
                          "%.3f,%d,%.2f,%d,%s,%.6f,%.6f,%.6f,%.4f,%.4f,%.3f,%.3f,"
                          "%d,%d,%d,%d,%d,%.4f,%.5f,%.4f,%d,%d,%.6f,%.3f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,"
-                         "%.3f,%.3f,%d,%.3f,%d,%.3f,%.3f\n",
+                         "%.3f,%.3f,%d,%.3f,%d,%.3f,%.3f,%.2f\n",
                          sim_t - route_t0, resync ? 0 : segment, ex.v_kph, r.active ? 1 : 0,
                          block_reason_name(r.active_block), r.desired_curvature, k_sim, ex.k_rec, a_cmd, a_act,
                          angle_sim, ex.angle_rec, r.desired_torque, r.apply_torque, ex.apply_rec, ex.driver_torque,
@@ -594,7 +597,7 @@ int main(int argc, char **argv) {
                          controller.plan_delay_s(), r.feedforward, controller.road_bank_lat_accel(), left_y0, right_y0,
                          outer_left_prob, outer_right_prob, target.lane_width_m, target.lane_d_prob,
                          target.uses_model_path ? 1 : 0, target.lane_split_weight, target.lane_split_side,
-                         target.target_y_m, target.lane_split_ref_m);
+                         target.target_y_m, target.lane_split_ref_m, target.lane_keeping_share);
         }
         clamped = 0;
     };
@@ -674,6 +677,8 @@ int main(int argc, char **argv) {
             planner_in.measured_curvature = k_sim;
             planner_in.lat_active = lat_active_prev;
             planner_in.steering_pressed = steering_pressed_prev;
+            planner_in.yaw_curvature = yaw_curvature_prev;
+            planner_in.desired_curvature = desired_curvature_prev;
             target = planner.update(ms_sim, planner_vehicle, planner_in);
         }
     }
