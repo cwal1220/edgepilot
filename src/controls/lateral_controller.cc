@@ -248,7 +248,7 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
                                              const LiveLateralParams &live, float *plan_curvature) {
     const SteeringParams &control_params = config_.steering_params;
     const auto read_delay = [&](const LateralTarget &t) {
-        return plan_delay_s() + path_read_lead(t.uses_model_path, speed_mps, control_params.path_read_lead_s);
+        return plan_delay_s() + path_read_lead(t, speed_mps, control_params.path_read_lead_s);
     };
     float requested_curvature =
         steering ? lag_adjusted_curvature(target, speed_mps, plan_age_s, read_delay(target))

@@ -1057,11 +1057,20 @@ TEST(LateralController, NewPlanIsBlendedInOverFiveTicks) {
 
 // 읽기 앞섬: 모델 경로에는 어느 속도에서나 다 더하고, 차선 경로에는 50 km/h에서 더하기 시작해 80 km/h에서 다 더한다.
 // 컨트롤러는 계획마다 제 경로의 앞섬으로 읽는다: 차선 경로가 모델 경로로 바뀌면 목표 곡률은 두 값 사이를 5틱에 옮긴다.
+// 모델 경로에 차선 경로를 섞은 계획(Laneless 모드의 왼쪽 포켓)에는 앞섬도 그 몫대로 섞는다.
 TEST(LateralController, PathReadLeadGrowsWithSpeedOnTheLanePath) {
-    EXPECT_NEAR(path_read_lead(true, 30.0f / 3.6f, 0.2f), 0.2f, 1e-6f);
-    EXPECT_NEAR(path_read_lead(false, 50.0f / 3.6f, 0.2f), 0.0f, 1e-6f);
-    EXPECT_NEAR(path_read_lead(false, 65.0f / 3.6f, 0.2f), 0.1f, 1e-6f);
-    EXPECT_NEAR(path_read_lead(false, 80.0f / 3.6f, 0.2f), 0.2f, 1e-6f);
+    LateralTarget model_path, lane_path, pocket;
+    model_path.uses_model_path = pocket.uses_model_path = true;
+    lane_path.lane_d_prob = 0.9f;  // Lane 모드에서는 몫과 상관없이 차선 경로의 앞섬이다
+    EXPECT_EQ(path_read_lead(model_path, 30.0f / 3.6f, 0.2f), 0.2f);
+    EXPECT_NEAR(path_read_lead(lane_path, 50.0f / 3.6f, 0.2f), 0.0f, 1e-6f);
+    EXPECT_NEAR(path_read_lead(lane_path, 65.0f / 3.6f, 0.2f), 0.1f, 1e-6f);
+    EXPECT_NEAR(path_read_lead(lane_path, 80.0f / 3.6f, 0.2f), 0.2f, 1e-6f);
+    pocket.lane_d_prob = 0.25f;
+    EXPECT_NEAR(path_read_lead(pocket, 50.0f / 3.6f, 0.2f), 0.15f, 1e-6f);
+    pocket.lane_d_prob = 1.0f;
+    EXPECT_NEAR(path_read_lead(pocket, 50.0f / 3.6f, 0.2f), 0.0f, 1e-6f);
+    EXPECT_NEAR(path_read_lead(pocket, 65.0f / 3.6f, 0.2f), 0.1f, 1e-6f);
 
     LateralTarget lane = replay_target();
     for (int i = 0; i < kLateralControlN; ++i) {  // 곡률이 커지는 plan: ψ = 0.002·t²

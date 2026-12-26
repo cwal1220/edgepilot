@@ -91,7 +91,7 @@ struct SteeringParams {
     // 시작해 두 배에서 다 옮긴다.
     float laneless_lookahead_keep_accel = 0.05f;
     // Lane 모드 MPC의 경로(횡위치) 가중치. 상류 0.9.4 PATH_COST는 1이다. 올리면 곡선 안쪽 치우침이 줄고 횡저크가
-    // 는다(params/README.md의 lane_path_weight). laneless 모드에는 쓰지 않는다.
+    // 는다(params/README.md의 lane_path_weight). Laneless 모드에서는 왼쪽 포켓에서만 쓴다.
     float lane_path_weight = 3.0f;
     float min_steer_speed_mps = 0.5f;
     // 경로 모드. false면 Lane 모드로 차선 확률이 높으면 차선 중심 경로를 섞고 낮으면 모델 경로만 쓴다. true면

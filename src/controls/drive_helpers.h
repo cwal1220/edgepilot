@@ -59,12 +59,14 @@ inline float psi_curvature(float current_curvature, const float *psis, int n, fl
 
 // 계획을 읽는 시각에 더하는 앞섬(초). 모델 경로에는 lead_s(SteeringParams::path_read_lead_s)를 그대로 더하고, 차선
 // 경로에는 kLaneLeadStartKph부터 더하기 시작해 kLaneLeadFullKph부터 다 더한다: 저속 급커브에서는 일찍 꺾은 만큼 안쪽
-// 선에 붙는다(docs/lateral-control.md의 Read lead).
+// 선에 붙는다(docs/lateral-control.md의 Read lead). 모델 경로에 차선 경로를 섞은 계획(Laneless 모드의 왼쪽 포켓,
+// lane_d_prob가 0보다 크다)에는 두 앞섬을 그 몫대로 섞는다.
 constexpr float kLaneLeadStartKph = 50.0f;
 constexpr float kLaneLeadFullKph = 80.0f;
-inline float path_read_lead(bool model_path, float speed_mps, float lead_s) {
-    if (model_path) return lead_s;
-    return lead_s * interp(speed_mps * 3.6f, {kLaneLeadStartKph, kLaneLeadFullKph}, {0.0f, 1.0f});
+inline float path_read_lead(const LateralTarget &target, float speed_mps, float lead_s) {
+    const float lane_lead_s = lead_s * interp(speed_mps * 3.6f, {kLaneLeadStartKph, kLaneLeadFullKph}, {0.0f, 1.0f});
+    if (!target.uses_model_path) return lane_lead_s;
+    return lead_s + target.lane_d_prob * (lane_lead_s - lead_s);
 }
 
 // 계획을 steer_actuator_delay_s + plan 나이만큼 앞에서 읽은 곡률. 목표 곡률을 낼 때는 경로 지연에 path_read_lead를 더해

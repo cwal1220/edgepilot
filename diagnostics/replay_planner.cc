@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
                     ? static_cast<float>(static_cast<double>(ms.model_timestamp_ns - ms.capture_timestamp_ns) * 1e-9)
                     : 0.0f;
             const float delay_s = (plan_delay_s > 0.0f ? plan_delay_s : steering.steer_actuator_delay) +
-                                  path_read_lead(t.uses_model_path, v, steering.path_read_lead_s);
+                                  path_read_lead(t, v, steering.path_read_lead_s);
             float des = prev_des;
             for (int tick = 0; tick < 5; ++tick) {
                 des = lag_adjusted_desired_curvature(t, v, capture_age_s + 0.01f * tick, delay_s, prev_des, roll_rad);

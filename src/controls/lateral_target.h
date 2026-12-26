@@ -63,7 +63,7 @@ struct LateralTarget {
     // 앞 kLateralControlN개는 psis와 같다.
     bool has_model_psis = false;
     float model_psis[kLateralModelPsiN] = {};
-    // 차선 관측값(로그 전용). 모델 좌표계(+y=오른쪽), 오프셋 미적용.
+    // 차선 관측값(lane_d_prob 말고는 로그 전용). 모델 좌표계(+y=오른쪽), 오프셋 미적용.
     float lane_left_y_m = 0.0f;
     float lane_right_y_m = 0.0f;
     float lane_width_m = 0.0f;
@@ -71,7 +71,9 @@ struct LateralTarget {
     float lane_right_prob = 0.0f;
     float lane_left_std = 0.0f;
     float lane_right_std = 0.0f;
-    float lane_d_prob = 0.0f;  // 경로에서 차선의 몫(0~1)
+    // 경로에서 차선의 몫(0~1). 모델 경로(uses_model_path)면 0이고, Laneless 모드가 왼쪽 포켓에서 차선 경로를 섞는
+    // 동안만 0보다 크다. 읽기 앞섬(drive_helpers.h의 path_read_lead)도 이것을 쓴다.
+    float lane_d_prob = 0.0f;
     // 차로 갈라짐 붙이기(LaneSplitConfig)의 가중(0~1)과 붙인 쪽(+1 오른쪽 선, -1 왼쪽 선, 0 없음). 제어에는 쓰지 않는다
     // (replay_closed_loop CSV의 spw, sps, sref).
     float lane_split_weight = 0.0f;
