@@ -2,6 +2,7 @@
 // 것(carried, cameraMatrix). 지나온 길의 기억(bev_memory.js)과 실제 영상(bev_camera.js)이 쓴다. BEV 좌표는 앞 범퍼가 원점이고
 // x 앞, y 왼쪽, z 위(m)다.
 import {Attitude, LEVEL, STILL, turned, within, yawed} from "./bev_attitude.js";
+import {add} from "./bev_math.js";
 
 export const RADAR_TO_CAMERA = 1.52;    // 범퍼에서 카메라까지, m: model_output.h kRadarToCameraDistanceM (check_web_console.py)
 
@@ -12,8 +13,6 @@ export const SETTLE_S = 0.5;   // 자이로가 늦게 오므로 이만큼 지난
 // 차에서 바라보는 쪽으로 곧장 가는 점은 뒷바퀴 근처고, 카메라는 그보다 앞에 있어 차가 돌면 옆으로도 간다. 모델 포즈의
 // 이동 방향으로 구한 그 앞선 거리, m(2026-11~12 주행 5개, 곡률 0.002 1/m 넘는 7,600프레임).
 const LEVER_M = 1.8;
-
-const plus = (a, b, k = 1) => a.map((v, i) => v + k * b[i]);
 
 // 카메라 바로 아래 노면의 자리 {at [x, y, z], axes(그곳 노면의 앞, 왼쪽, 위)}를 속도와 회전으로 잇는다. 회전은
 // turn(a, b)(시각 a에서 b까지, bev_attitude.js)이 알면 그 값이고, null이면 모델의 요 레이트(왼쪽 +)다. 모델은 회전을 60~70 ms
@@ -46,8 +45,8 @@ export class Odometry {
   // pose에서 시각 t까지 간 자리. yawRate는 자이로가 없을 때의 요 레이트다.
   after(pose, t, yawRate = pose.yawRate) {
     const dt = t - pose.t, turn = this.turn(pose.t, t) ?? yawed(pose.speed < STILL ? 0 : yawRate * dt);
-    const axes = turn.map((axis) => turned(pose.axes, axis)), go = plus(pose.axes[0], axes[0]).map((v) => v / 2);
-    return {at: plus(plus(pose.at, go, pose.speed * dt), plus(axes[0], pose.axes[0], -1), LEVER_M), axes};
+    const axes = turn.map((axis) => turned(pose.axes, axis)), go = add(pose.axes[0], axes[0]).map((v) => v / 2);
+    return {at: add(add(pose.at, go, pose.speed * dt), add(axes[0], pose.axes[0], -1), LEVER_M), axes};
   }
 
   get now() { return this.poses[this.poses.length - 1] || null; }
@@ -63,11 +62,11 @@ export class Odometry {
 }
 
 // now의 카메라 바닥 좌표에서 본 pose의 자리 [x 앞, y 왼쪽, z 위].
-export const placeOf = (pose, now) => within(now.axes, plus(pose.at, now.at, -1));
+export const placeOf = (pose, now) => within(now.axes, add(pose.at, now.at, -1));
 
 // pose에서의 BEV 좌표로 쓴 노면 위의 점 [x, y]를 now의 BEV 좌표 [x, y, z]로.
 export function carried(pose, now, [x, y]) {
-  const [a, b, c] = within(now.axes, plus(plus(plus(pose.at, now.at, -1), pose.axes[0], x + RADAR_TO_CAMERA), pose.axes[1], y));
+  const [a, b, c] = within(now.axes, add(add(add(pose.at, now.at, -1), pose.axes[0], x + RADAR_TO_CAMERA), pose.axes[1], y));
   return [a - RADAR_TO_CAMERA, b, c];
 }
 
@@ -108,6 +107,6 @@ export function mountAxes({roll, pitch, yaw}) {
 export function cameraMatrix(pose, now, {forward, left, up, height, offset}) {
   const seen = (v) => turned([forward, left, up], within(pose.axes, v));      // 바깥 좌표의 방향을 그 카메라의 좌표로
   const [along, across, over] = now.axes.map(seen);
-  const start = plus(plus(plus(seen(plus(now.at, pose.at, -1)), up, -height), along, RADAR_TO_CAMERA), across, -offset);
+  const start = add(add(add(seen(add(now.at, pose.at, -1)), up, -height), along, RADAR_TO_CAMERA), across, -offset);
   return [...along, 0, ...across, 0, ...over, 0, ...start, 1];
 }

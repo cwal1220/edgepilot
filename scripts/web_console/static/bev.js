@@ -143,7 +143,11 @@ class BevView {
     this.scene.add(this.footage.object);
     this.footageStatus = "";
     this.footageStream = new CameraStream({
-      onImage: (header, bitmap) => { this.footage.addImage(header, bitmap); this.requestRender(); },
+      onImage: (header, bitmap) => {
+        this.footage.addImage(header, bitmap);
+        this.ego.reflect(bitmap, header);
+        this.requestRender();
+      },
       onGyro: (time, rates) => this.motion.attitude.addGyro(time, rates),
       onStatus: (text) => { this.footageStatus = text; this.redraw(); },
     });
@@ -276,19 +280,13 @@ class BevView {
       group.add(label);
       this.distances.push(label);
     }
-    // 자차, 앞 범퍼가 x = 0. 방향지시등과 제동등, 그리고 그 도로 위 빛은 이 차의
-    // 실제 등을 따른다(drawEgo())
-    const [l, w] = EGO, x = -l / 2;
+    // 자차, 앞 범퍼가 x = 0. 등과 그 도로 위 빛, 바퀴와 차체의 움직임은 실제 차를 따른다(drawEgo())
     this.ego = makeEgo(this.renderer);
-    this.ego.position.x = x;
+    this.ego.position.x = -EGO[0] / 2;
     this.egoGlow = footprints();
-    const shadow = footprints();
-    shadow.begin(1);
-    shadow.add(x, 0, 0.006, 0, ...shadowPrint(l, w));
-    shadow.end();
     // 후광은 HUD의 상태 색을 띤다(drawEgo())
     this.halo = footprints();
-    group.add(this.ego, shadow.object, this.halo.object, this.egoGlow.object);
+    group.add(this.ego, this.halo.object, this.egoGlow.object);
     this.drawEgo(null);
     return group;
   }
@@ -350,6 +348,7 @@ class BevView {
     this.pending = true;
     requestAnimationFrame(() => {
       this.pending = false;
+      this.ego.show(this.filming);                // draw()가 이 차의 밝기(dark, shine)를 쓴다
       if (this.next) {
         this.draw(this.next);
         this.next = null;
@@ -367,9 +366,12 @@ class BevView {
     });
   }
 
+  // 지금 실제 영상을 보이는지: 켰고, 그릴 영상이 있다.
+  get filming() { return this.footageOn && this.footage.ready; }
+
   // 영상이 오는 동안은 바닥과 거리 라벨, 자차 후광, 로우폴리 앞차 대신 영상을 보인다(조향 상태는 경로 색과 칩에 있다).
   aimFootage() {
-    const on = this.footageOn && this.footage.ready;
+    const on = this.filming;
     if (on) this.footage.aim(this.camera.position);
     else noWall();
     for (const label of this.tags) if (label.home) standing(label.position.set(...label.home));
@@ -544,7 +546,7 @@ class BevView {
 
   // 자차 후광은 HUD 상태 색: 조향 중에는 초록이나 파랑이고 출력이 한계(steer_torque_max)에 가까워지면 호박색으로 바뀌며(HUD는
   // 경로가 그렇게 한다. 여기서는 경로의 호박색이 감속을 뜻한다), 결합 중에는 회색. 그다음 등화:
-  // 방향지시등과 비상등, 제동등.
+  // 방향지시등과 비상등, 제동등, 후진등. 그리고 차의 움직임.
   drawEgo(scene) {
     const [l, w] = EGO, state = scene && scene.state, hex = state && stateColor(state);
     const strain = state && state.steering ? clamp((Math.abs(state.output) / state.limit - 0.7) / 0.3, 0, 1) : 0;
@@ -556,16 +558,22 @@ class BevView {
     const blinkers = scene && scene.blinkers, lit = (performance.now() / 1000) % BLINK.period < BLINK.period * BLINK.duty;
     const sides = [!!(blinkers && blinkers.left && lit), !!(blinkers && blinkers.right && lit)];
     const braking = !!scene && !!scene.brakeLights;
-    this.ego.setLamps({left: sides[0], right: sides[1], brake: braking});
-    // 그리고 도로 위의 그 빛: 깜빡이는 쪽 모서리에, 제동 중이면 차 뒤에
-    this.egoGlow.begin(2 * sides.filter(Boolean).length + (braking ? 1 : 0));
+    this.ego.setLamps({left: sides[0], right: sides[1], brake: braking, reverse: !!scene && scene.reverse});
+    // 바퀴와 차체는 실제로 움직인 만큼
+    if (scene) {
+      const {time, attitude} = this.motion, speed = (scene.reverse ? -1 : 1) * scene.speedKph / 3.6 || 0;
+      this.ego.move({time, speed, curvature: scene.curvature ? -scene.curvature.actual : 0, tilt: attitude.tilt(time)});
+    }
+    // 그리고 도로 위의 그 빛: 깜빡이는 쪽 모서리에, 제동 중이거나 밤이면(미등) 차 뒤에. 실제 영상의 낮에는 거의 없다
+    const {dark, shine} = this.ego, behind = braking ? shine : 0.35 * dark;
+    this.egoGlow.begin(2 * sides.filter(Boolean).length + (behind > 0 ? 1 : 0));
     sides.forEach((on, i) => {
       if (!on) return;
       for (const corner of [-0.25, -l + 0.25]) {
-        this.egoGlow.add(corner, (i ? -1 : 1) * (w / 2 + 0.1), 0.014, 0, 2.2, 2.2, 1, ink(HUD.amber), [0.3, 0.3, 0.8], [0, 0, 0, 0.75]);
+        this.egoGlow.add(corner, (i ? -1 : 1) * (w / 2 + 0.1), 0.014, 0, 2.2, 2.2, 1, ink(HUD.amber), [0.3, 0.3, 0.8], [0, 0, 0, 0.75 * shine]);
       }
     });
-    if (braking) this.egoGlow.add(-l - 0.6, 0, 0.012, 0, ...brakeGlow(w));
+    if (behind > 0) this.egoGlow.add(-l - 0.6, 0, 0.012, 0, ...brakeGlow(w, behind));
     this.egoGlow.end();
   }
 
@@ -638,7 +646,7 @@ const TTC_COLOR = {alarm: HUD.red, warn: HUD.amber, "": HUD.gray};
 // 도로 위 풋프린트(footprints().add의 크기, 색, iSize, iStyle): 길이 l, 폭 w인 차의 접지 그림자와 그 차 뒤 도로 위의
 // 제동등 빛
 const shadowPrint = (l, w) => [l + 1.2, w + 1.2, 1, BLACK, [l * 0.92, w * 0.9, 0.6], [0.5, 0, 0, 0.5]];
-const brakeGlow = (w) => [3.4, w + 2.4, 1, ink(HUD.red), [0.4, w * 0.8, 1.1], [0, 0, 0, 0.55]];
+const brakeGlow = (w, level = 1) => [3.4, w + 2.4, 1, ink(HUD.red), [0.4, w * 0.8, 1.1], [0, 0, 0, 0.55 * level]];
 
 // -- HUD의 규칙 -------------------------------------------------------------------------------------
 // 앞쪽에서 계획이 가장 많이 감속하는 곳(멈추면 STOP), 또는 대신 가속하면 끝에서 도달하는 속도:

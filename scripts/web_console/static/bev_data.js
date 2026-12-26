@@ -43,6 +43,7 @@ const DRAW = {min: 10, max: 100};
 const PLAN_NOW_INDEX = 2;               // 계획의 현재 속도: 첫 점의 잡음을 지난 0.04 s 지점
 export const GAS_PRESS_HORIZON = 1;     // controls_tick.cc가 출발 알림에 넣는 gas_press_probs[1], 2 s 후
 const DRIVE_GEAR = 5;                   // can_frame.h kGearDrive: 출발 알림은 D에서만 본다
+const REVERSE_GEAR = 7;                 // can_frame.h kGearReverse: 자차의 후진등
 const STEER_MAX = 384;                  // hyundai_can.h kHyundaiSteerMax: normalized_output·steer_torque_limit의 눈금
 export const HISTORY_S = 10;            // 출발 알림 카드가 입력을 얼마나 남겨 두는지
 export const DEPARTURE_ALERT = {none: 0, leadDeparted: 1, greenLight: 2};  // departure_alert.h DepartureAlertType
@@ -203,7 +204,7 @@ function readControl(at, flags, bytes) {
     limit: limitFraction(view.getInt32(at.steer_torque_limit, true)),
     desired: f32(at.desired_curvature), actual: f32(at.actual_curvature),
     alert: u32(at.departure_alert_type), armed: u32(at.green_light_alert_armed) !== 0,
-    drive: view.getInt32(at.gear, true) === DRIVE_GEAR,
+    drive: view.getInt32(at.gear, true) === DRIVE_GEAR, reverse: view.getInt32(at.gear, true) === REVERSE_GEAR,
     left: u32(at.left_blinker) !== 0, right: u32(at.right_blinker) !== 0,
   };
 }
@@ -222,7 +223,7 @@ const ageOf = (now, stamp) => stamp ? Number(now - stamp) / 1e9 : Infinity;
 // controlsd가 없거나 낡았을 때 scene()이 쓰는 제어 상태(readControl의 꼴)
 const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false, laneless: false, paused: false,
                     braking: false, output: 0, speedKph: NaN, desired: NaN, actual: NaN, alert: 0,
-                    armed: false, drive: false, limit: 1};
+                    armed: false, drive: false, reverse: false, limit: 1};
 
 // 보드 시각 now에서 최신 모델·제어 상태(둘 다 null일 수 있다)의 장면:
 //   path [[x, y, 계획 속도 m/s]], planNow (m/s), lanes [{probability, points, raw, seen}] ×4 (왼쪽 바깥, 왼쪽,
@@ -241,7 +242,7 @@ const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false,
 //   curvature {desired, actual} (1/m, controlsd처럼 +가 오른쪽), controlsd가 없으면 null
 //   blinkers {left, right} (둘 다면 비상등), controlsd가 없으면 null. controlsd는 램프가 마지막으로 깜박인
 //   뒤 0.5 s 동안 각각을 켜 두므로, 램프가 깜박이는 동안 켜진 채로 있다
-//   brakeLights: 자차의 브레이크등(페달을 밟았거나 AUTO HOLD: vehicle_can brake_lights_on)
+//   brakeLights: 자차의 브레이크등(페달을 밟았거나 AUTO HOLD: vehicle_can brake_lights_on), reverse: 후진 기어
 //   departure {drive (D 단), armed, alert (DEPARTURE_ALERT), gas [0, 2, … 10 s],
 //   plan10 (m, 10 s의 모델 x), history [[t s, gas 2 s, plan10]]}: departure_alert.cc가 판단에 쓰는 것
 //   camera {t (캡처 시각 s), rollRate (rad/s, 오른쪽이 내려가면 +), yawRate (rad/s, 왼쪽 +), roll, pitch, yaw, height,
@@ -275,7 +276,7 @@ function scene(model, control, now, history = []) {
     camera: shown ? {t: shown.captured, ...shown.camera} : null,
     curvature: Number.isFinite(c.desired) && Number.isFinite(c.actual) ? {desired: c.desired, actual: c.actual} : null,
     blinkers: live ? {left: live.left, right: live.right} : null,
-    brakeLights: c.braking,
+    brakeLights: c.braking, reverse: c.reverse,
     departure: {drive: c.drive, armed: c.armed, alert: c.alert, gas: shown ? shown.gas : [],
                 plan10: shown ? shown.planEnd : NaN, history},
   };

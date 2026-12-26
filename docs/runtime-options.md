@@ -375,16 +375,34 @@ where the fields sit. `ipc_messages.h` pins those offsets, and
 `check_web_console.py` checks the two match. The page refuses to draw, and says
 so, when the server does not list a field it reads. The page loads `bev.js` and
 three.js from `web_console/static/`. The server gzips each file once in memory
-(about 250 kB in all) and then answers with 304 while it is unchanged.
+(about 350 kB in all) and then answers with 304 while it is unchanged.
 
 The ego car is the car's own model (`web_console/static/bev_ego.js`); the BEV
-knows only its size and the function that builds it, so another car brings its
-own. Today it is a black 2017 Kia K7, built in code from the published
-dimensions and from measurements of Kia's studio photographs (side, front,
-back): its proportions, grille, lamps, chrome, plates and wheels. Its tail
-lamps are lit. It costs the browser 26k triangles in 24 meshes, and is made
-once when the tab opens. The lead is the generic car
-(`web_console/static/bev_car.js`).
+knows only its size and the few calls that make, light and move it, so another
+car brings its own. Today it is a black 2017 Kia K7 Hybrid, made in code when
+the tab opens, which takes a computer about 0.2 s the first time:
+
+- **Body** (`bev_ego_shape.js`). A smooth surface measured from Kia's studio
+  photographs of the Korean K7, taken from 72 directions: the outline, about
+  2 mm off, and the slope of the panels from what they reflect. So the hood has
+  its creases and the boot lid sits in behind the bumper. It is 4.97 m long,
+  1.87 m wide and 1.47 m high, as published. The photographs are not in the
+  repository.
+- **Details.** Windows, chrome, gaps and lamps are a picture on that surface
+  (`bev_ego_skin.js`), read from the same photographs. Wheels, mirrors, handles,
+  badges and plates are parts (`bev_ego_parts.js`). The wheels, the LED head
+  lamps and the chrome mirrors are those the hybrid came out with in November
+  2016; the 2018 model year has other wheels. The plates show zeros, not a real
+  number.
+- **Paint** (`bev_ego_paint.js`). A black car shows what is around it, so its
+  paint and glass reflect: a show room with one wide ceiling light in the plain
+  BEV, the camera image in the [camera view](bev-camera.md).
+- **It moves as the car does.** The wheels turn with the speed, the front ones
+  steer, and the body leans and nods as far as the suspension gives. The brake,
+  turn and reversing lamps follow the car's.
+
+It is about 110k triangles in 7 draw calls, about 0.5 ms a frame. The lead is
+the generic car (`web_console/static/bev_car.js`).
 
 Beyond the HUD, the BEV shows the following. Its cards (lead, departure) sit in
 a column beside the view, or under it below 900 px wide, so they never cover

@@ -68,7 +68,7 @@ const LEAD_ROOM = {side: 0.2, over: 0.15, under: 0.2};
 const TALL = {from: 1.4, max: 0.25};
 // 노면에서 이 높이(from m)를 지나며 길가의 면이 아니라 사진의 카메라 앞 away m쯤에 있는 것(표지, 가로등, 건물)으로 본다
 const HIGH = {from: [5, 20], away: 70};
-const BONNET_ROW = [0.744, 0.762];        // 이 아래(영상 높이의 비율)는 보닛이다
+export const BONNET_ROW = [0.744, 0.762];        // 이 아래(영상 높이의 비율)는 보닛이다
 
 function range(from, to, step) {
   return Array.from({length: Math.round((to - from) / step)}, (_, i) => from + i * step);
@@ -244,10 +244,10 @@ export class CameraLayer {
   // 몰라 받지 못하므로, 멈춰 있는 odometry가 아니라 장면의 시각과 견준다.
   get ready() { return this.latest >= 0 && this.motion.time - this.kept[this.latest].t < LOST_S; }
 
-  // 영상 하나(머리와 ImageBitmap). 가장 새 층이 앞 키프레임에서 KEYFRAME_M을 못 갔으면 그 층을 덮어쓴다.
+  // 영상 하나(머리와 ImageBitmap, 닫는 것은 부른 쪽이). 가장 새 층이 앞 키프레임에서 KEYFRAME_M을 못 갔으면 그 층을 덮어쓴다.
   addImage(header, bitmap) {
     const pose = this.motion.odometry.at(header.t);
-    if (!pose || !this.mount) return bitmap.close();
+    if (!pose || !this.mount) return;
     this.resize(header);
     const last = this.latest >= 0 ? this.kept[this.latest] : null;
     const keep = last && (!this.keyframe || Math.hypot(...placeOf(last.pose, this.keyframe)) >= KEYFRAME_M);
@@ -259,7 +259,6 @@ export class CameraLayer {
     source.dispose();
     const lead = this.leadAt(header.t);
     if (lead) this.shape.next(header.t, this.cropOf(bitmap, lead), lead, this.motion.odometry.now.speed);
-    bitmap.close();
     this.kept[layer] = {t: header.t, pose, lead};
     this.latest = layer;
   }
@@ -593,10 +592,12 @@ export class CameraStream {
       const header = {t: Number(view.getBigUint64(8, true)) * 1e-9, width: u32(16), height: u32(20),
                       fx: f32(24), fy: f32(28), cx: f32(32), cy: f32(36)};
       const bitmap = await createImageBitmap(new Blob([bytes.subarray(HEADER, HEADER + u32(40))], {type: "image/jpeg"}));
-      if (run !== this.run) return bitmap.close();
-      this.imageAt = performance.now();
-      this.status("");
-      this.onImage(header, bitmap);
+      if (run === this.run) {
+        this.imageAt = performance.now();
+        this.status("");
+        this.onImage(header, bitmap);
+      }
+      bitmap.close();
     } finally {
       this.decoding = false;
     }

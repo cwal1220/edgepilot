@@ -13,6 +13,7 @@
 // - 자이로가 없으면(리허설, IMU 없는 보드) 모델 값: 피치는 모델 노면의 기울기에서 지도의 것을 뺀 것, 롤은 포즈의 롤 속도에
 //   MODEL.roll을 곱해 적분한 것(모델은 크기를 0.6배로 낸다)이고, 회전은 포즈의 요 레이트뿐이다. 흔들림이 절반쯤 남는다.
 
+import {add, cross, dot, unit} from "./bev_math.js";
 import {RoadMap, slopeAhead} from "./bev_road.js";
 
 const HOLD_S = {pitch: 2.5, roll: 1.5};   // 느린 회전으로 보는 시상수(1차 둘). 굽은 길의 기울기는 금방 바뀌어 롤은 짧다
@@ -24,11 +25,6 @@ const GAP_S = 0.35;             // 자이로가 이보다 오래 비면 그동�
 const LATE_S = 0.3;             // 자이로는 100 ms마다 묶여 온다: 마지막 값이 이만큼 묵을 때까지는 그대로 쓴다
 export const STILL = 0.3;       // 이보다 느리면(m/s) 서 있다: 자이로가 내는 것은 모두 치우침이다
 export const MODEL = {lag: 0.05, roll: 1.6, moving: 1};   // 모델 값이 늦는 만큼(s), 롤의 배율, 이보다 느리면(m/s) 노면 기울기를 믿지 않는다
-
-const add = (a, b, k = 1) => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (a) => add([0, 0, 0], a, 1 / Math.hypot(...a));
 
 // 회전 axes의 좌표로 쓴 v를 그 바깥 좌표로(turned), 바깥 좌표의 v를 axes의 좌표로(within).
 export const turned = ([f, l, u], v) => add(add(add([0, 0, 0], f, v[0]), l, v[1]), u, v[2]);

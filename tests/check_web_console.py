@@ -516,8 +516,8 @@ class ParamMetadataTest(unittest.TestCase):
         texts = [json.dumps(PARAM_METADATA, ensure_ascii=False), json.dumps(PARAM_GROUPS, ensure_ascii=False)]
         texts += [(I18N_DIR / f"{lang}.json").read_text(encoding="utf-8") for lang in LANGUAGES]
         texts += [path.read_text(encoding="utf-8") for path in STATIC_DIR.glob("*.html")]
-        # 페이지 모듈 전부. 자차 모델(bev_ego.js)만 빼는데, 그 차의 제원과 출처를 주석에 적는다(화면에는 나오지 않는다).
-        texts += [path.read_text(encoding="utf-8") for path in page_modules() if path.name != "bev_ego.js"]
+        # 페이지 모듈 전부. 자차 모델(bev_ego*.js)만 빼는데, 그 차의 제원과 출처를 주석에 적는다(화면의 글에는 나오지 않는다).
+        texts += [path.read_text(encoding="utf-8") for path in page_modules() if not path.name.startswith("bev_ego")]
         texts += [path.read_text(encoding="utf-8") for path in STATIC_DIR.glob("*.css")]
         for text in texts:
             self.assertNotRegex(text, r"(?i)(?<![0-9a-z])k7(?![0-9a-z])|그랜저|grandeur")
@@ -1591,8 +1591,9 @@ class BevTest(unittest.TestCase):
         draw = js_object(data, "DRAW")
         self.assertEqual((draw["min"], draw["max"]),
                          (cpp_value(scene, "kMinDrawDistance"), cpp_value(scene, "kMaxDrawDistance")))
-        self.assertEqual(js_value(data, "DRIVE_GEAR"),
-                         cpp_value(cpp(ROOT / "src" / "car" / "can_frame.h"), "kGearDrive"))
+        gears = cpp(ROOT / "src" / "car" / "can_frame.h")
+        self.assertEqual((js_value(data, "DRIVE_GEAR"), js_value(data, "REVERSE_GEAR")),
+                         (cpp_value(gears, "kGearDrive"), cpp_value(gears, "kGearReverse")))
         self.assertEqual(js_value(data, "STEER_MAX"),
                          cpp_value(cpp(ROOT / "src" / "car" / "hyundai_can.h"), "kHyundaiSteerMax"))
         # 출발 알림 종류의 번호(DepartureAlertType)와, controlsd가 출발 알림에 넣는 가속 확률의 칸(2초 뒤)
@@ -1763,6 +1764,10 @@ class BevTest(unittest.TestCase):
     def test_lead_shape(self):
         """실제 영상 속 앞차의 폭과 지붕(bev_lead.js)."""
         self.run_js("check_bev_lead.mjs")
+
+    def test_ego_car(self):
+        """자차의 차체(bev_ego_shape.js, bev_ego_body.js, bev_ego_parts.js): 제원과 맞는 크기, 틈 없는 이음, 매끈한 법선."""
+        self.run_js("check_bev_ego.mjs")
 
     def test_page_reads_what_the_server_says(self):
         """bev_data.js NEEDS의 필드가 /api/bev 레이아웃에 다 있어야 한다(빠지면 페이지가 그리지 않는다). ControlState

@@ -11,7 +11,7 @@
 //   size    모델을 만든 크기 [길이, 폭, 높이]
 
 import * as THREE from "three";
-import {archBottom, archMarks, clamp, cross, dot, stations, sub} from "./bev_math.js";
+import {archBottom, clamp, cross, dot, mean, sub} from "./bev_math.js";
 
 const linear = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 const PAINT = [1, 1, 1];
@@ -19,7 +19,6 @@ const GLASS = linear("#141a22"), DARK = linear("#1d2026"), TYRE = linear("#11121
 const WHITE = linear("#f4f4f4"), HEAD = linear("#fff4dc"), TAIL = linear("#a8160c"), BRAKE = linear("#ff5a46");
 
 const PLATE_HALF = 0.26;                // 번호판 폭의 절반(한국 번호판은 520 x 110 mm)
-const mean = (points) => [0, 1, 2].map((k) => points.reduce((sum, p) => sum + p[k], 0) / points.length);
 
 // -- 모델 만들기: 정점마다 색과 paint 플래그를 단 삼각형 -----------------------------------------
 class Builder {
@@ -70,6 +69,24 @@ function box(x0, x1, y0, y1, z0, z1) {
 }
 
 // -- 로프트: x를 따라 늘어선 단면으로 만든 몸체 -----------------------------------------------------
+// x0부터 x1까지의 스테이션: 안쪽에 든 marks의 모든 점에, 그리고 적어도 step마다.
+function stations(x0, x1, step, marks = []) {
+  const xs = [x0, x1, ...marks.filter((x) => x > x0 && x < x1)];
+  for (let x = x0 + step; x < x1; x += step) xs.push(x);
+  xs.sort((a, b) => a - b);
+  return xs.filter((x, i) => i === 0 || x - xs[i - 1] > 2e-3);
+}
+
+// 중심이 centres이고 반지름 ra인 휠 아치 둘레의 스테이션: 각 아치 발 바로 바깥과 아치를 따라 steps 등분.
+function archMarks(centres, ra, steps = 6) {
+  const xs = [];
+  for (const c of centres) {
+    xs.push(c - ra - 0.01, c + ra + 0.01);
+    for (let i = 0; i <= steps; i++) xs.push(c - ra * Math.cos(Math.PI * i / steps));
+  }
+  return xs;
+}
+
 // 한 스테이션의 단면 {zb, zt: 바닥과 위, hb, ht: 그 높이의 반폭, cb, ct: 그 모따기}: 모따기한 사다리꼴을
 // 점 [y, z]로, 그리고 한 점에서 다음 점까지 각 구간이 무엇인지: bottom, chamferB, side<band>(band는
 // splits의 높이에서 나뉜다), chamferT 또는 top.

@@ -109,6 +109,10 @@ flowchart TB
   as if taken there. Below about 18 km/h the image from that place is older than
   2 s; at a stop the newest takes over. On a slow link at speed it has not come
   yet.
+- **The ego car stands in the scene** (`bev_ego_paint.js`). Its paint and glass
+  reflect the newest image, it shades the road under and beside it, and in the
+  dark its head and tail lamps are on. The page tells the dark from the top of
+  the image; it does not read the car's light switch.
 - **Without images** for 3 s the page goes back to the plain BEV.
 
 ## What it does not show rightly
@@ -127,6 +131,8 @@ flowchart TB
 - **Just after switching on,** the area beside and behind the car stays dark
   until the car has driven about 10 m.
 - **Drops and wipers** on the windscreen are painted on the road.
+- **What the ego car reflects** is the view ahead, mirrored round to its sides
+  and back, because the camera sees nothing else.
 
 The path, lines, labels and cards are drawn over the images as in the plain BEV.
 

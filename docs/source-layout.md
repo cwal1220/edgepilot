@@ -848,7 +848,12 @@ only in the board build, against `deps/ax630` from
     uniforms and the shaders), `bev_geometry.js` (the stateless geometry
     writers: bands, the path corridor, curbs, arrows and polyline reading),
     `bev_road.js` (the road height the BEV draws on, collected as the car
-    drives), `bev_ego.js` (the ego car; today a black 2017 K7 made in code),
+    drives), `bev_ego.js` (the ego car; today a black 2017 K7 Hybrid made in
+    code) with `bev_ego_shape.js` (its body surface, whose measured numbers are
+    in `bev_ego_table.js`), `bev_ego_body.js` (the mesh of it),
+    `bev_ego_skin.js` (the picture on it: windows, chrome, gaps, lamps),
+    `bev_ego_parts.js` (wheels, mirrors, badges, plates) and
+    `bev_ego_paint.js` (paint and glass that reflect),
     `bev_car.js` (the lead's car model), `bev_data.js` (reads the ModelState
     and ControlState bytes the console streams), `bev_math.js` (the small maths
     the BEV files share), and `lane_filter.js` (the planner's lane-line filter,
