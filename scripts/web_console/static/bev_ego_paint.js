@@ -31,8 +31,14 @@ const OPEN = `
 const NEAR = 0.05, LID_AT = strip(LID);
 const LID_SCALE = strip(LID.map((c) => c + NEAR)).map((c, i) => NEAR / (c - LID_AT[i]));
 
-// 카메라 영상을 줄인 크기: 차에 비칠 것, 그리고 하늘과 길의 평균 색을 잴 것
-const SMALL = [256, 144], TINY = [32, 18];
+// 카메라 영상을 줄인 크기: 차에 비칠 것, 그리고 하늘과 길의 밝기를 잴 것
+const SMALL = [256, 144], TINY = [64, 36];
+// 카메라는 밝은 곳을 눌러 찍고, 빛이 번져 가장 어두운 곳도 떠 있다(uFloor). scene은 영상의 색을 그렇게 되기 전의 밝기로, filmed는 차에서
+// 셈한 밝기를 다시 영상의 색으로 바꾼다. 둘은 서로 거꾸로라, 거울이라면 영상 그대로가 비친다
+const SCENE = `
+  float brightness(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+  vec3 scene(vec3 c) { c = max(c - uFloor, 0.0); return c / (1.0 - min(brightness(c), 0.93)); }
+  vec3 filmed(vec3 light) { return light / (1.0 + brightness(light)) + uFloor; }`;
 
 const VERTEX = `
   attribute vec4 tint;                                                      // colour, turn signal
@@ -52,8 +58,10 @@ const FRAGMENT = `
   uniform float uNight;                                                     // how bright the lamps that burn at night are
   uniform bool uReal; uniform vec3 uCar;
   uniform sampler2D uScene; uniform vec2 uView; uniform vec3 uSky; uniform vec3 uRoad;
+  uniform float uFloor;                                                     // how bright the darkest things in the image are
   varying vec3 vPlace; varying vec3 vCar; varying vec3 vNormal; varying vec2 vUv; varying vec4 vTint; varying vec4 vSurface;
   ${OPEN}
+  ${SCENE}
 
   // The show room of the plain view, as seen in direction d: one wide light over the whole ceiling, brightest right overhead, that
   // ends at a sharp edge 36 degrees up; below it dark walls and floor. rough also holds how much of it one pixel takes in
@@ -73,9 +81,8 @@ const FRAGMENT = `
     float high = uView.x + uView.y * d.z / max(level, 0.05);
     high = clamp(high, ${(1 - BONNET_ROW[0]).toFixed(3)}, 0.97);                                        // above the bonnet
     float blur = log2(1.0 + ${(SMALL[0] / (Math.PI / 2)).toFixed(1)} * wide) + 4.0 * smoothstep(0.30, 0.60, rise);
-    vec3 c = textureLod(uScene, vec2(0.5 + 0.5 * across, high), blur).rgb;
-    c *= 1.0 + 1.2 * smoothstep(0.55, 0.95, max(c.r, max(c.g, c.b)));       // what the camera clipped is brighter still
-    return mix(mix(c, uSky, smoothstep(0.36, 0.75, rise)), uRoad, 1.0 - smoothstep(-0.24, -0.10, rise));
+    vec3 c = scene(textureLod(uScene, vec2(0.5 + 0.5 * across, high), blur).rgb);
+    return mix(mix(c, scene(uSky), smoothstep(0.36, 0.75, rise)), scene(uRoad), 1.0 - smoothstep(-0.24, -0.10, rise));
   }
 
   // What this point sees in direction d, spread over spread radians by the pixel. Downwards that is the road, dark under the car
@@ -123,18 +130,19 @@ const FRAGMENT = `
     if (dot(n, toEye) < 0.0) n = normalize(n - 1.02 * dot(n, toEye) * toEye);
     vec3 d = reflect(-toEye, n);
     vec3 seen = seenIn(d, rough, 0.7 * max(length(dFdx(d)), length(dFdy(d))));
-    vec3 above = uReal ? uSky : vec3(1.20, 1.23, 1.29), below = uReal ? uRoad : vec3(0.24);
+    vec3 above = uReal ? scene(uSky) : vec3(1.20, 1.23, 1.29), below = uReal ? scene(uRoad) : vec3(0.24);
     // Chrome: a round moulding mixes what is all around it, so it is never quite dark nor quite coloured, and a lamp only burns out
     vec3 around = max(seen, 0.4 * below);
-    around = mix(around, vec3(dot(around, vec3(0.2126, 0.7152, 0.0722))), 0.5);
-    seen = mix(seen, min(around, 0.62 + 0.03 * around), min(1.0, 4.0 * metal));
+    around = mix(around, vec3(brightness(around)), 0.5);
+    seen = mix(seen, uReal ? around : min(around, 0.62 + 0.03 * around), min(1.0, 4.0 * metal));
 
-    // Glass (darker in the show room), paint or metal
-    vec3 f0 = mix(vec3(rough < ${GLASSY} ? (uReal ? 0.04 : 0.012) : 0.045), colour, metal);
+    // Glass (both faces of a pane reflect; in the show room it stays dark), paint or metal
+    vec3 f0 = mix(vec3(rough < ${GLASSY} ? (uReal ? 0.075 : 0.012) : 0.045), colour, metal);
     vec3 fresnel = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - clamp(dot(n, toEye), 0.0, 1.0), 5.0);
     vec3 light = seen * fresnel * (1.0 - 0.8 * smoothstep(0.5, 0.8, rough));
     light += colour * (1.0 - metal) * mix(below * smoothstep(0.0, 0.9, vPlace.z), above, 0.5 + 0.5 * n.z);
-    gl_FragColor = vec4(light + lamps(glow), 1.0);
+    light += lamps(glow);
+    gl_FragColor = vec4(uReal ? filmed(light) : light, 1.0);
     #include <colorspace_fragment>
   }`;
 
@@ -142,22 +150,24 @@ export function paint({colour, surface, glow}) {
   const values = {
     uColour: colour, uSurface: surface, uGlow: glow,
     uLamps: new THREE.Vector4(0, 0, 0, 0), uNight: 1, uReal: false, uCar: new THREE.Vector3(),              // Ego가 바꾼다
-    uScene: null, uView: new THREE.Vector2(), uSky: new THREE.Vector3(), uRoad: new THREE.Vector3(),        // Surroundings가 채운다
+    // Surroundings가 채운다
+    uScene: null, uView: new THREE.Vector2(), uSky: new THREE.Vector3(), uRoad: new THREE.Vector3(), uFloor: 0,
   };
   const uniforms = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, {value}]));
   return new THREE.ShaderMaterial({vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.DoubleSide, uniforms});
 }
 
 // 차 밑과 둘레의 길에 드리우는 그늘(OPEN). 화면 색(sRGB)에 바로 섞이므로 그만큼 고친 투명도로 그린다.
-export function shade() {
-  const material = new THREE.ShaderMaterial({transparent: true, depthWrite: false, vertexShader: `
+export function shade({uReal, uFloor}) {
+  const material = new THREE.ShaderMaterial({uniforms: {uReal, uFloor}, transparent: true, depthWrite: false, vertexShader: `
   varying vec2 vPlace;
   void main() { vPlace = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`, fragmentShader: `
+  uniform bool uReal; uniform float uFloor;
   varying vec2 vPlace;
   ${OPEN}
   void main() {
     float dark = 1.0 - pow(open(vPlace), 1.0 / 2.2);
-    gl_FragColor = vec4(vec3(0.0), dark * (1.0 - smoothstep(0.6, 2.0, beyond(vPlace))));
+    gl_FragColor = vec4(vec3(uReal ? pow(uFloor, 1.0 / 2.2) : 0.0), dark * (1.0 - smoothstep(0.6, 2.0, beyond(vPlace))));
   }`});
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(9, 6), material);
   mesh.renderOrder = 4;
@@ -203,23 +213,27 @@ export function glare({uLamps, uNight}) {
 }
 
 // -- 카메라 영상에서 ------------------------------------------------------------------------------------
-// TINY에서 평균을 재는 네모 [x, y, 폭, 높이]: 맨 위의 하늘과, 보닛 바로 앞의 길
-const SKY = [0, 0, 32, 4], ROAD = [8, Math.floor(TINY[1] * BONNET_ROW[0]) - 3, 16, 3];
+// TINY에서 재는 네모 [x, y, 폭, 높이]: 맨 위의 하늘, 보닛 바로 앞의 길, 보닛 위 전체
+const BONNET = Math.floor(TINY[1] * BONNET_ROW[0]);
+const SKY = [0, 0, TINY[0], 8], ROAD = [16, BONNET - 6, 32, 6], ALL = [0, 0, TINY[0], BONNET];
 const canvas = ([width, height]) => el("canvas", {width, height}).getContext("2d", {willReadFrequently: true});
 
-// 그림 c의 네모 안 평균 색, 선형
-function mean(c, x, y, width, height) {
-  const {data} = c.getImageData(x, y, width, height), sum = [0, 0, 0];
-  for (let i = 0; i < data.length; i++) if (i % 4 < 3) sum[i % 4] += (data[i] / 255) ** 2.2;
-  return new THREE.Vector3(...sum).divideScalar(width * height);
+// 그림 c의 네모에서 색마다 어두운 쪽부터 part(0~1)만큼 간 값, 선형. 가운데(0.5)는 나무나 차선이 조금 섞여도 하늘과 길의 색이다
+function level(c, box, part) {
+  const {data} = c.getImageData(...box);
+  return new THREE.Vector3(...[0, 1, 2].map((q) => {
+    const values = data.filter((_, i) => i % 4 === q).sort();
+    return (values[Math.floor(part * (values.length - 1))] / 255) ** 2.2;
+  }));
 }
 
-// 차에 비칠 주변: 작게 줄인 영상 하나와, 하늘과 길의 평균 색. 얼마나 어두운지(dark, 밤이면 1)도 하늘 밝기로 안다.
+// 차에 비칠 주변: 작게 줄인 영상 하나와, 하늘과 길의 색, 영상의 가장 어두운 색. 얼마나 어두운지(dark, 밤이면 1)도 하늘 밝기로 안다.
 export class Surroundings {
   constructor(uniforms) {
     this.uniforms = uniforms;
     this.small = canvas(SMALL);
     this.tiny = canvas(TINY);
+    this.tiny.imageSmoothingEnabled = false;          // 평균하지 않고 뽑는다: 가장 어두운 곳을 찾아야 한다
     // 셰이더는 선형으로 바꾼 색을 읽는다(sRGB 텍스처는 밉맵도 선형에서 만든다)
     this.texture = new THREE.CanvasTexture(this.small.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -233,13 +247,14 @@ export class Surroundings {
     this.small.drawImage(bitmap, 0, 0, ...SMALL);
     this.texture.needsUpdate = true;
     this.tiny.drawImage(this.small.canvas, 0, 0, ...TINY);
-    const sky = mean(this.tiny, ...SKY), road = mean(this.tiny, ...ROAD);
-    const bright = Math.max(...sky), share = this.fresh ? 1 : 0.15;        // 첫 영상은 그대로, 그다음부터는 천천히 따라간다
-    this.fresh = false;
-    const {uSky, uRoad, uView} = this.uniforms;
-    uSky.value.lerp(sky.multiplyScalar(1 + 1.2 * smoothstep(0.35, 0.85, bright)), share);
-    uRoad.value.lerp(road, share);
+    const {uSky, uRoad, uFloor, uView} = this.uniforms, sky = level(this.tiny, SKY, 0.5);
+    const share = (slow) => (this.fresh ? 1 : slow);  // 첫 영상은 그대로, 그다음부터는 천천히 따라간다
+    uSky.value.lerp(sky, share(0.15));
+    uRoad.value.lerp(level(this.tiny, ROAD, 0.5), share(0.15));
+    // 빛 번짐에는 색이 없으므로 가장 어두운 색으로 잰다. 어두운 것이 드나들어도 흔들리지 않게 더 천천히
+    uFloor.value += share(0.03) * (Math.min(...level(this.tiny, ALL, 0.01)) - uFloor.value);
     uView.value.set(1 - cy / height, fy / height);
-    this.dark += share * (smoothstep(0.22, 0.06, bright) - this.dark);
+    this.dark += share(0.15) * (smoothstep(0.22, 0.06, Math.max(...sky)) - this.dark);
+    this.fresh = false;
   }
 }

@@ -50,7 +50,7 @@ class Ego extends THREE.Group {
       hub.add(spin);
       return {hub, spin, side, facing, front: x > 0};
     }));
-    const ground = shade();
+    const ground = shade(uniforms);
     ground.position.z = 0.006;
     this.add(this.shell, ...this.wheels.map(({hub}) => hub), ground);
     this.time = NaN;
@@ -91,7 +91,7 @@ class Ego extends THREE.Group {
     this.dark = real ? this.surroundings.dark : 0;
     this.shine = real ? 0.08 + 0.92 * this.dark : 1;
     u.uReal.value = real;
-    u.uNight.value = real ? 0.06 + 1.7 * this.dark : 1;
+    u.uNight.value = real ? 1.7 * this.dark : 1;
   }
 }
 

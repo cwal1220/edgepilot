@@ -375,7 +375,7 @@ where the fields sit. `ipc_messages.h` pins those offsets, and
 `check_web_console.py` checks the two match. The page refuses to draw, and says
 so, when the server does not list a field it reads. The page loads `bev.js` and
 three.js from `web_console/static/`. The server gzips each file once in memory
-(about 350 kB in all) and then answers with 304 while it is unchanged.
+(about 420 kB in all) and then answers with 304 while it is unchanged.
 
 The ego car is the car's own model (`web_console/static/bev_ego.js`); the BEV
 knows only its size and the few calls that make, light and move it, so another

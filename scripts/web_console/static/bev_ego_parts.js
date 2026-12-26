@@ -7,14 +7,15 @@ import {normalAt} from "./bev_geometry.js";
 import {add, boundary, cross, dot, mean, splineAt, sub, times, unit} from "./bev_math.js";
 
 // 겉모습(bev_ego_body.js)은 도장 그림 대신 점에 단다. 테두리가 둥근 크롬(BADGE)은 어디서 보든 하늘이 비친다.
-const MATT = {colour: "#151516", rough: 0.4}, INK = {colour: "#151516", rough: 0.6}, WHITE = {colour: "#e6e6e4", rough: 0.35};
+const MATT = {colour: "#151516", rough: 0.4}, INK = {colour: "#151516", rough: 0.6}, FIN = {colour: "#0b0b0c", rough: 0.65};
+const WHITE = {colour: "#c6c6c2", rough: 0.35};         // 번호판: 범퍼에 들어앉아 빛을 덜 받는다
 const CHROME = {colour: "#e4e6ea", rough: 0.1, metal: 1}, BADGE = {colour: "#c2c4c7", rough: 0.15, metal: 1, up: 1};
 const MIRROR = {colour: "#b3b8c1", rough: 0.02, metal: 1}, SIGNAL = {colour: "#acacae", rough: 0.15, turn: 1};
 const TEAL = {colour: "#386f72", rough: 0.15, metal: 0.2};
-// 바퀴: 고무, 깎아 낸 은색 면과 그 모서리, 짙은 회색 판, 그늘진 속, 디스크와 너트
+// 바퀴: 고무, 깎아 낸 은색 면과 그 모서리, 회색 판, 그늘진 속, 디스크와 너트
 const RUBBER = {colour: "#1e1e1f", rough: 0.85};
 const SILVER = {colour: "#d9dadd", rough: 0.38, metal: 0.25}, BEVEL = {colour: "#e6e8ea", rough: 0.3, metal: 0.3};
-const PANEL = {colour: "#3b3c3f", rough: 0.3, metal: 0.5}, SHADE = {colour: "#444548", rough: 0.45, metal: 0.6};
+const PANEL = {colour: "#6c6e71", rough: 0.25, metal: 0.5}, SHADE = {colour: "#444548", rough: 0.45, metal: 0.6};
 const STEEL = {colour: "#757679", rough: 0.35, metal: 0.9};
 
 const TURN = 2 * Math.PI;
@@ -84,7 +85,8 @@ function rim(soup) {
   const inner = [[R - 0.003, -0.083], [R - 0.012, -0.094], [0.3, -h + 0.002], [0.262, -h - 0.002], [r + 0.012, -h + 0.014]];
   ring(soup, [...outer, ...grooves, ...inner], solid(RUBBER));
   // 림의 테두리와 어두운 속, 브레이크 디스크
-  const lip = [[r + 0.014, h - 0.012], [r + 0.012, h - 0.008], [r + 0.002, h - 0.012], [r - 0.006, h - 0.024], [r - 0.012, -h + 0.02]];
+  const lip = [[r + 0.014, h - 0.012], [r + 0.012, h - 0.008], [r + 0.002, h - 0.012], [r - 0.004, h - 0.02], [r - 0.005, h - 0.022],
+               [r - 0.012, -h + 0.02]];
   ring(soup, lip, (i) => (i < 4 ? SILVER : SHADE), ([x, , z], i) => (i < 3 ? [0, 1, 0] : [-x, 0.3, -z]));
   ring(soup, [[r, -0.035], [0.05, -0.035]], solid(DARK), outward);
   ring(soup, [[0.152, 0.004], [0.07, 0.004]], solid(STEEL), outward);
@@ -153,7 +155,7 @@ const K7 = [
   [[0.0069, -0.0028], [0.0262, -0.0028], [0.0372, -0.001], [0.0365, 0.0022], [0.034, 0.0036], [0.0002, 0.0034]],
   [[0.0094, -0.0233], [0.0206, -0.0233], [0.0372, -0.001], [0.0255, -0.0028]],
 ];
-// KIA를 실물의 k배로
+// KIA를 k배로
 function kia(soup, place, k, lift) {
   for (const shape of KIA) plate(soup, shape.map(([a, b]) => [a * k, b * k]), place, BADGE, lift);
 }
@@ -175,13 +177,13 @@ function badges(soup) {
   const boot = {p: side(PERIMETER, 0.891).p, u: [0, -1, 0], v: [0, 0, 1]};
   const nose = {p: add(top(0.03, 0).p, [0.012, 0, 0.008]), u: [0, 1, 0], v: unit([-0.75, 0, 0.66])};
   for (const place of [boot, nose]) {
-    plate(soup, ellipse(0.0785, 0.0352), place, BADGE, 0.004);
-    plate(soup, ellipse(0.0722, 0.0292), place, INK, 0.005);
-    kia(soup, place, 1, 0.006);
+    plate(soup, ellipse(0.068, 0.0315), place, BADGE, 0.004);
+    plate(soup, ellipse(0.0622, 0.0258), place, INK, 0.005);
+    kia(soup, place, 0.88, 0.006);
   }
   // 왼쪽의 K7, 같은 높이 오른쪽의 하이브리드 표시: 크롬 판의 바깥쪽 절반이 청록색이다
   const model = on(5.368, 0.743, 1, 0.003), hybrid = on(5.393, 0.745, -1, 0.003);
-  for (const shape of K7) plate(soup, shape, model, BADGE);
+  for (const shape of K7) plate(soup, shape.map(([a, b]) => [1.07 * a, 1.07 * b]), model, BADGE);
   plate(soup, rounded(0.080, 0.027, 0.006, 3), hybrid, BADGE);
   plate(soup, moved(rounded(0.034, 0.022, 0.004, 3), -0.019, 0), hybrid, TEAL, 0.001);
   plate(soup, moved(rounded(0.034, 0.010, 0.002, 3), 0.018, -0.001), hybrid, SHADE, 0.001);
@@ -249,7 +251,7 @@ function fin(soup) {
     const outline = [...flank, ...flank.slice(0, -1).reverse().map(([y, h]) => [-y, h])];
     return outline.map(([y, h]) => [x - 0.018 * f * h / peak, y, floor + h]);        // 뒤로 갈수록 뒤로 눕는다
   });
-  shell(soup, rows, solid(GLOSS), ([, y, z], i) => {
+  shell(soup, rows, solid(FIN), ([, y, z], i) => {
     const low = rows[i][0][2], high = rows[i][rows[i].length >> 1][2];
     return [i === 0 ? 1 : 0.2, 3 * y, z - low - 0.4 * (high - low) + 0.01];
   });

@@ -112,7 +112,10 @@ flowchart TB
 - **The ego car stands in the scene** (`bev_ego_paint.js`). Its paint and glass
   reflect the newest image, it shades the road under and beside it, and in the
   dark its head and tail lamps are on. The page tells the dark from the top of
-  the image; it does not read the car's light switch.
+  the image; it does not read the car's light switch. The camera and the
+  windscreen lift the blacks of an image and hold back its highlights, so the
+  car's black is as light as the darkest 1 % of the image, and what it reflects
+  goes through the same curve.
 - **Without images** for 3 s the page goes back to the plain BEV.
 
 ## What it does not show rightly
