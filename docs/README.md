@@ -60,6 +60,7 @@ flowchart TB
 | [Model pipeline](model-pipeline.md) | from the frame ring through the warp and the NPU to `ModelState` |
 | [HUD](hud.md) | what `overlayd` draws on the LCD and how |
 | [Recording](recording.md) | the route layout, the event log and its versions |
+| [BEV camera](bev-camera.md) | the web BEV drawn from the camera's own images: what goes over the network and how the page places it |
 | [GPS](gps.md) | the GPS module on UART2, `gpsd`, the board clock it sets, the HUD icon and the GPS record |
 | [Source layout](source-layout.md) | where the code lives and how the libraries depend on each other |
 

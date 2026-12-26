@@ -151,9 +151,46 @@ export class Instances {
 }
 
 // -- 재질 -------------------------------------------------------------------------------------------
-// 공유 유니폼, 렌더마다 한 번 정한다: 안개(near, far, 뷰 깊이로)와 픽셀 비율. 배경색은 BevView가 테마로 정한다.
-export const SHARED = {uFog: {value: new THREE.Vector2(70, 200)}, uPixel: {value: 1}, uBackground: {value: new THREE.Color()}};
+// 공유 유니폼, 렌더마다 한 번 정한다: 안개(near, far, 뷰 깊이로)와 픽셀 비율, 사진이 서 있는 곳(uWall, uFrom). 배경색은
+// BevView가 테마로 정한다.
+const NOWHERE = 1e6;
+export const SHARED = {uFog: {value: new THREE.Vector2(70, 200)}, uPixel: {value: 1}, uBackground: {value: new THREE.Color()},
+                       uWall: {value: NOWHERE}, uFrom: {value: new THREE.Vector3()}};
 const FOG_FADE = "float fogFade(float depth) { return 1.0 - smoothstep(uFog.x, uFog.y, depth); }";
+
+// 실제 영상(bev_camera.js)은 x = uWall 너머를 노면에 펴지 않고 거기 세운 사진으로 보인다. 그 너머의 점은 사진을 찍은 카메라
+// uFrom에서 보이는 방향 그대로 벽으로 당긴다: 위에 그리는 선도 사진 속의 그 자리에 놓인다. 노면과 벽은 둥글게 이어지고, 선은
+// 사진보다 조금 앞에 둔다. 사진이 없으면 벽도 없다(noWall).
+const ROUND = 12;
+export const WALL_FOOT = (2 ** (-1 / ROUND)).toFixed(4);
+export const STANDING = `
+  uniform vec3 uFrom; uniform float uWall;
+  float beyond(vec3 p) { return (p.x - uFrom.x) / (uWall - uFrom.x); }        // over 1: past the wall
+  // How much nearer to uFrom a point is drawn than it is: 1 on this side of the wall, ${WALL_FOOT} at its foot
+  float drawnIn(vec3 p) {
+    float over = beyond(p);
+    return over > 0.3 ? pow(1.0 + pow(over, ${ROUND.toFixed(1)}), ${(-1 / ROUND).toFixed(4)}) : 1.0;
+  }
+  vec3 standing(vec3 p) { return uFrom + (p - uFrom) * drawnIn(p); }
+  vec3 inFront(vec3 p) { vec3 q = standing(p); return beyond(p) > 0.5 ? mix(q, uFrom, 0.004) : q; }`;
+
+export function noWall() { SHARED.uWall.value = NOWHERE; }
+
+// 라벨 하나의 자리(THREE.Vector3)를 벽에 맞춘다: 셰이더의 standing과 같다.
+export function standing(p) {
+  const from = SHARED.uFrom.value, over = (p.x - from.x) / (SHARED.uWall.value - from.x);
+  return over > 0.3 ? p.sub(from).multiplyScalar((1 + over ** ROUND) ** (-1 / ROUND)).add(from) : p;
+}
+
+// three.js 재질이 정점을 벽에 맞추게 한다. 메시는 제자리에 있고(항등 행렬) 정점이 곧 BEV의 점이어야 한다.
+function onWall(material) {
+  material.onBeforeCompile = (program) => {
+    Object.assign(program.uniforms, {uWall: SHARED.uWall, uFrom: SHARED.uFrom});
+    program.vertexShader = program.vertexShader.replace("#include <common>", `#include <common>\n${STANDING}`)
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed = inFront(transformed);");
+  };
+  return material;
+}
 
 export function shader(vertex, fragment, uniforms = {}, options = {}) {
   return new THREE.ShaderMaterial({
@@ -181,17 +218,22 @@ export function modelMaterial() {
 // 조명 없음, 알파가 있는 정점 색: 차선선, 자차 차로, 간격과 화살표.
 // 도로 위에 겹쳐 그리는 띠(차선, 곡률 호, 앞차 선)가 같이 쓰는 재질. 그리는 순서는 메시마다
 // 정한다(Batch의 order).
-export const OVERLAY = new THREE.MeshBasicMaterial({vertexColors: true, transparent: true, depthWrite: false,
-                                            side: THREE.DoubleSide, toneMapped: false});
+export const OVERLAY = onWall(new THREE.MeshBasicMaterial({vertexColors: true, transparent: true, depthWrite: false,
+                                                   side: THREE.DoubleSide, toneMapped: false}));
+
+// 도로 경계의 연석: 조명을 받는다.
+export const KERB = onWall(new THREE.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: 0.8,
+                                                           side: THREE.DoubleSide, transparent: true, depthWrite: false}));
 
 // 도로 위 풋프린트, 모서리가 둥근 길이 x 폭 직사각형 둘레를 미터로: iStyle은 채움, 윤곽선,
 // 모서리 괄호만(1)과 글로, iSize는 길이, 폭과 글로가 사라지는 여백이다. 검은색이면 부드러운 접지 그림자다.
 const FOOTPRINT = [`
   attribute vec3 iSize; attribute vec4 iStyle;
+  ${STANDING}
   varying vec2 vQ; varying vec3 vSize; varying vec4 vStyle; varying vec3 vColor; varying float vDepth;
   void main() {
     vQ = position.xy * (iSize.xy + 2.0 * iSize.z); vSize = iSize; vStyle = iStyle; vColor = instanceColor;
-    vec4 view = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+    vec4 view = viewMatrix * vec4(inFront((modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz), 1.0);
     vDepth = -view.z;
     gl_Position = projectionMatrix * view;
   }`, `
@@ -228,10 +270,11 @@ export function footprints() {
 // 빨간색이 된다. corridor는 폭 방향 위치(0..1), 진행 거리(미터)와 그곳의 계획 감속(0..1, SLOW)이다.
 export const CORRIDOR = [`
   attribute vec3 corridor;
+  ${STANDING}
   varying vec3 vC; varying float vDepth;
   void main() {
     vC = corridor;
-    vec4 view = modelViewMatrix * vec4(position, 1.0);
+    vec4 view = viewMatrix * vec4(inFront(position), 1.0);
     vDepth = -view.z;
     gl_Position = projectionMatrix * view;
   }`, `

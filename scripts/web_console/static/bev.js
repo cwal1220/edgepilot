@@ -10,9 +10,13 @@
 // 그 자리에 쓴다. controlsd가 요구하는 곡률과 실제로 얻는 곡률의 원호, 앞차 제동등, modeld의 앞차 트랙이 놓은
 // 자리의 앞차(모델 거리와 광류를 융합, model/lead_tracker. 비전 크루즈가 이것을 따른다)와 막대로 그린 모델 자체
 // 거리, 앞차 거리와 속도의 시간 변화 카드, 플래너의 차선 필터가 안정시킨 자차 차로 선(lane_filter.js)과 그 아래
-// 가는 모델 자체 선, 그리고 정차 중에는 출발 알림의 판단 근거.
+// 가는 모델 자체 선, 그리고 정차 중에는 출발 알림의 판단 근거. 카메라가 보지 못하는 범퍼 가까이의 선은 앞에서 봤을 때의 자리에
+// 그리고(bev_memory.js), 노면은 여러 프레임이 본 모양을 모은 것이라 차가 흔들려도 출렁이지 않는다(bev_road.js RoadMap).
 //
-// 드래그로 궤도 회전, 오른쪽 드래그나 두 손가락으로 이동과 확대/축소. view("behind")와 view("top")이 카메라를
+// 실제 영상 버튼은 바닥 대신 카메라가 찍은 길과 주변을 입힌다(bev_camera.js, docs/bev-camera.md). 나머지 레이어는 그 위에
+// 그대로 그린다. 켜져 있는 동안만 보드가 영상을 보낸다.
+//
+// 드래그로 궤도 회전, 오른쪽 드래그나 두 손가락으로 이동과 확대/축소. view()의 "behind", "chase", "top"이 카메라를
 // 정한다. 장면 그래프는 한 번만 만든다: 프레임은 같은 버퍼와 인스턴스 메시(프레임이 더 필요하면 키운다)에 써 넣고,
 // 프레임마다 만들거나 해제하는 것은 없다. 렌더링은 프레임이 오거나 카메라가 움직일 때만, 화면 프레임당 많아야
 // 한 번 한다.
@@ -20,14 +24,17 @@
 import * as THREE from "three";
 import {OrbitControls} from "./three/OrbitControls.js";
 import {CSS2DRenderer, CSS2DObject} from "./three/CSS2DRenderer.js";
+import {CameraLayer, CameraStream} from "./bev_camera.js";
 import {carModel, fit, wheel} from "./bev_car.js";
 import {departureCard, kph, leadCard, ttcLabel} from "./bev_cards.js";
-import {BevStream, LANE_SURE, LEAD_HISTORY_S} from "./bev_data.js";
+import {BevStream, LANE_SURE, LEAD_HISTORY_S, SHAPE} from "./bev_data.js";
 import {EGO_SIZE, makeEgo} from "./bev_ego.js";
 import {arc, arrow, band, corridor, curb, egoLane, headingAt, normalAt} from "./bev_geometry.js";
-import {BLACK, Batch, CORRIDOR, GROUND, Instances, OVERLAY, SHARED, footprints, ink, modelMaterial, shader} from "./bev_gl.js";
+import {BLACK, Batch, CORRIDOR, GROUND, Instances, KERB, OVERLAY, SHARED, footprints, ink, modelMaterial, noWall, shader, standing} from "./bev_gl.js";
 import {clamp} from "./bev_math.js";
 import {t} from "./i18n.js";
+import {RoadMemory} from "./bev_memory.js";
+import {Motion} from "./bev_odometry.js";
 import {recall, remember} from "./storage.js";
 import {el} from "./ui.js";
 
@@ -58,8 +65,9 @@ const BRAKE = {on: -1.0, off: -0.6};
 const BLINK = {period: 0.7, duty: 0.5};
 // 곡률 원호: 차가 2.5 s 동안 가는 거리만큼, 3 m/s부터
 const ARC = {seconds: 2.5, min: 10, max: 70, width: 0.16, tick: 0.7, speed: 3};
-// 이 브라우저에만 기억하는 숨긴 레이어
+// 이 브라우저에만 기억하는 것: 숨긴 레이어, 실제 영상을 켰는지
 const HIDDEN_LAYERS_KEY = "edgepilot.bev.hiddenLayers";
+const CAMERA_KEY = "edgepilot.bev.camera";
 const MAX_PIXEL_RATIO = 1.5;
 const THEME = {
   background: "#0a0d12", ground: "#0e1217", road: "#131820", gridLine: "#c8d2e0", axis: "#3f74e0",
@@ -74,7 +82,10 @@ const HUD = {white: "#ffffff", green: "#30d158", blue: "#409cff", gray: "#969ca5
 // 그룹(앞차와 경로의 라벨)이다.
 const LAYERS = ["path", "lanes", "rawLanes", "edges", "lead", "curvature", "labels"];
 const LAYER_GROUPS = {labels: ["lead_labels", "path_labels"]};
-const VIEWS = ["behind", "top"];   // 시점 버튼, bev.view.<이름> 문구
+const VIEWS = ["behind", "chase", "top"];   // 시점 버튼, bev.view.<이름> 문구
+// 시점마다 카메라 자리와 보는 곳(m). behind는 길을 높이서 내려다보고, chase는 차 바로 뒤에서 따라간다(실제 영상이
+// 가장 사진 같은 자리다). top은 앞쪽이 화면 위로 오도록 살짝 뒤에서 본다.
+const VIEWPOINTS = {behind: [[-19, 0, 13.5], [22, 0, 0]], chase: [[-11.5, 0, 2.2], [6.5, 0, 1.25]], top: [[44.99, 0, 120], [45, 0, 0]]};
 
 // 이 탭의 스타일은 console.css의 BEV 부분이다. HUD 색은 createBev가 CSS 변수(--hud-<이름>, --bev-bg)로 넘긴다.
 // 옆 열의 카드(출발 알림, 앞차)는 bev_cards.js다.
@@ -94,7 +105,7 @@ class BevView {
     container.appendChild(this.labels.domElement);
     this.hud = container.appendChild(el("div.bev-hud"));
     this.chips = {};
-    for (const name of ["mode", "speed", "plan", "lane", "lat", "lead", "model"]) this.chips[name] = this.hud.appendChild(el("span"));
+    for (const name of ["mode", "speed", "plan", "lane", "lat", "lead", "model", "camera"]) this.chips[name] = this.hud.appendChild(el("span"));
     // 화면 위의 도구 막대, 옆 열의 카드
     this.tools(container.appendChild(el("div.bev-tools")));
     this.sideEmpty = side.appendChild(el("div.bev-side-empty", {text: t("bev.side_empty", {seconds: LEAD_HISTORY_S})}));
@@ -114,7 +125,7 @@ class BevView {
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.5, 1500);
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.maxPolarAngle = Math.PI * 0.47;           // 도로 아래로는 가지 않는다
+    this.controls.maxPolarAngle = Math.PI * 0.487;          // 도로 아래로는 가지 않는다
     this.controls.addEventListener("change", () => this.requestRender());
 
     this.layers = {};
@@ -126,9 +137,36 @@ class BevView {
     this.tags = [];
     this.makeParts();
     this.scene.add(this.staticParts());
+    this.motion = new Motion();
+    this.memory = new RoadMemory();
+    this.footage = new CameraLayer(this.renderer, this.scene.background, this.motion);
+    this.scene.add(this.footage.object);
+    this.footageStatus = "";
+    this.footageStream = new CameraStream({
+      onImage: (header, bitmap) => { this.footage.addImage(header, bitmap); this.requestRender(); },
+      onGyro: (time, rates) => this.motion.attitude.addGyro(time, rates),
+      onStatus: (text) => { this.footageStatus = text; this.redraw(); },
+    });
 
     new ResizeObserver(() => this.resize()).observe(container);
-    this.view("behind");
+    this.view(this.footageOn ? "chase" : "behind");
+  }
+
+  // 탭이 보이는 동안만 영상을 받는다.
+  run(on) {
+    this.running = on;
+    if (on && this.footageOn) this.footageStream.start();
+    else this.footageStream.stop();
+  }
+
+  // 실제 영상을 켜고 끈다. 켜면 그것을 위한 시점으로, 끄면 원래 시점으로 간다.
+  showFootage(on) {
+    this.footageOn = on;
+    remember(CAMERA_KEY, on ? "1" : "0");
+    this.footage.restart();
+    this.run(this.running);
+    this.view(on ? "chase" : "behind");
+    this.redraw();
   }
 
   // 왼쪽에 시점 버튼, 오른쪽에 레이어 버튼.
@@ -139,6 +177,12 @@ class BevView {
       button.type = "button";
       button.addEventListener("click", () => this.view(name));
     }
+    this.footageOn = recall(CAMERA_KEY) === "1";
+    const footage = views.appendChild(el("button", {type: "button", text: t("bev.camera"), "aria-pressed": String(this.footageOn)}));
+    footage.addEventListener("click", () => {
+      this.showFootage(!this.footageOn);
+      footage.setAttribute("aria-pressed", String(this.footageOn));
+    });
     // 숨긴 레이어는 이 브라우저에 기억한다. 바꾸면 마지막 장면을 다시 그린다: 그리기가 레이어를 보고 고르는 것이
     // 있다(앞차 카드).
     const hidden = this.hidden = hiddenLayers();
@@ -162,8 +206,7 @@ class BevView {
     const put = (layer, part) => { this.layers[layer].add(part.object || part.mesh); return part; };
     this.lanes = put("lanes", new Batch("color", 4, OVERLAY, 2));
     this.rawLanes = put("rawLanes", new Batch("color", 4, OVERLAY, 1));
-    this.curbs = put("edges", new Batch("color", 4, new THREE.MeshStandardMaterial({
-      vertexColors: true, flatShading: true, roughness: 0.8, side: THREE.DoubleSide, transparent: true, depthWrite: false}), 1));
+    this.curbs = put("edges", new Batch("color", 4, KERB, 1));
     this.corridorMaterial = shader(...CORRIDOR, {uColor: {value: new THREE.Color()}, uSlow: {value: ink(HUD.amber)},
                                                  uStop: {value: ink(HUD.red)}, uLength: {value: 1}, uWidth: {value: PATH_WIDTH},
                                                  uStrength: {value: 1}, uTint: {value: SLOW.tint}});
@@ -213,7 +256,7 @@ class BevView {
       else element.style.borderColor = color;
       if (element.classList.contains("speed")) element.style.color = color;
     }
-    label.position.set(x, y, z);
+    label.home = [x, y, z];                      // 자리는 그릴 때 정한다(aimFootage)
     label.visible = true;
   }
 
@@ -252,13 +295,9 @@ class BevView {
 
   // -- 카메라 -------------------------------------------------------------------------------------------
   view(name) {
-    if (name === "top") {
-      this.controls.target.set(45, 0, 0);
-      this.camera.position.set(44.99, 0, 120);     // 살짝 뒤에서, 앞쪽이 화면 위로 오도록
-    } else {
-      this.controls.target.set(22, 0, 0);
-      this.camera.position.set(-19, 0, 13.5);
-    }
+    const [from, to] = VIEWPOINTS[name];
+    this.controls.target.set(...to);
+    this.camera.position.set(...from);
     this.controls.update();
     this.requestRender();
   }
@@ -271,6 +310,23 @@ class BevView {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.requestRender();
+  }
+
+  // 스트림이 준 새 장면. 그리지 않고 건너뛸 장면도 모두 여기를 지난다: 차의 움직임과 지나온 길을 빠짐없이 잇는다.
+  receive(scene) {
+    const {motion, memory} = this, known = motion.track(scene);
+    if (known && this.footageOn) this.footage.track(scene);
+    if (known) {
+      // 길은 여러 프레임이 본 것을 모은 노면에 그린다: 차가 앞뒤로 흔들려도 출렁이지 않는다
+      scene.road = motion.attitude.profile(SHAPE);
+      // 범퍼 가까이의 선은 모델의 추측 대신 앞에서 본 자리로
+      const lines = [...scene.lanes.map((lane) => ({...lane, kind: "lane", trust: lane.probability})),
+                     ...scene.edges.map((edge) => ({...edge, kind: "edge", trust: clamp(1 - edge.std, 0, 1)}))];
+      const points = memory.next(motion.odometry, lines), n = scene.lanes.length;
+      scene.lanes = scene.lanes.map((lane, i) => ({...lane, points: points[i]}));
+      scene.edges = scene.edges.map((edge, i) => ({...edge, points: points[n + i]}));
+    }
+    this.update(scene);
   }
 
   // 다음 화면 프레임에 그릴 장면. 그 사이에 오는 프레임은 건너뛴다.
@@ -303,11 +359,25 @@ class BevView {
       this.scene.fog.near = distance + 40;
       this.scene.fog.far = distance + 160;
       SHARED.uFog.value.set(this.scene.fog.near, this.scene.fog.far);
+      this.aimFootage();
       this.fadeLabels(distance);
       this.labels.domElement.classList.toggle("far", distance > 90);     // 멀리서는 종류를 뺀다
       this.renderer.render(this.scene, this.camera);
       this.labels.render(this.scene, this.camera);
     });
+  }
+
+  // 영상이 오는 동안은 바닥과 거리 라벨, 자차 후광, 로우폴리 앞차 대신 영상을 보인다(조향 상태는 경로 색과 칩에 있다).
+  aimFootage() {
+    const on = this.footageOn && this.footage.ready;
+    if (on) this.footage.aim(this.camera.position);
+    else noWall();
+    for (const label of this.tags) if (label.home) standing(label.position.set(...label.home));
+    this.footage.object.visible = on;
+    this.ground.mesh.visible = this.halo.object.visible = !on;
+    for (const label of this.distances) label.visible = !on;
+    const painted = on && this.footage.leadPainted;
+    for (const part of [this.lead.body, this.lead.lamps, this.lead.brake, this.lead.wheels]) part.object.visible = !painted;
   }
 
   // 카메라가 보는 곳보다 한참 먼 라벨은 흐리게 해 가까운 라벨이 읽히게 한다.
@@ -322,6 +392,7 @@ class BevView {
   // -- 한 프레임 ------------------------------------------------------------------------------------
   draw(scene) {
     this.last = scene;
+    if (this.footageOn) this.footage.update(scene);
     this.plan = planSummary(scene.path, scene.planNow);
     this.drawGround(scene.road);
     this.drawLanes(scene.lanes, scene.road);
@@ -514,6 +585,11 @@ class BevView {
         + `<i style="background:${HUD.cyan}"></i>${Math.abs(curvature.actual * speed * speed).toFixed(2)} m/s²` : "");
     this.chip("lead", lead ? `<b>LEAD</b>${lead.gap.toFixed(1)} m${relative}` : "");
     this.chip("model", scene.stale ? `<b>MODEL</b>${Number.isFinite(scene.modelAge) ? scene.modelAge.toFixed(1) + " s" : t("bev.none")}` : "", true);
+    // 화면을 칠하는 영상이 몇 초 전 것인지. 옆 차는 그때 자리에 보인다
+    const footage = this.footage.source, age = this.footage.ready && footage ? `-${footage.age.toFixed(1)} s` : "";
+    // 차속을 모르면 움직인 거리를 세지 못해 영상을 놓을 자리가 없다
+    const waiting = Number.isFinite(speed) ? t("bev.connecting") : t("bev.camera_no_speed");
+    this.chip("camera", this.footageOn ? `<b>CAM</b>${this.footageStatus || age || waiting}` : "", !!this.footageStatus);
   }
 
   // 화면 아래의 작은 칸 하나. 칸 이름은 LCD HUD 글씨처럼 영어 대문자 약어다(PLAN, LANE W, LAT, LEAD, MODEL).
@@ -620,11 +696,11 @@ export function createBev(onStatus) {
   const view = new BevView(element.appendChild(el("div.bev-panel")), element.appendChild(el("div.bev-side")));
   // 끊기거나 모델이 멈추면 장면·칸·카드를 흐리게 한다: 새 프레임이 오지 않아 그리기는 마지막 모습에 머문다
   const stream = new BevStream({
-    onScene: (scene) => view.update(scene),
+    onScene: (scene) => view.receive(scene),
     onStatus: (status) => {
       element.classList.toggle("offline", status.state === "bad" || status.state === "wait");
       onStatus(status);
     },
   });
-  return {element, start: () => stream.start(), stop: () => stream.stop()};
+  return {element, start: () => { stream.start(); view.run(true); }, stop: () => { stream.stop(); view.run(false); }};
 }

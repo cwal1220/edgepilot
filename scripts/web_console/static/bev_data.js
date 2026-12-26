@@ -15,7 +15,8 @@
 
 import {t} from "./i18n.js";
 import {clamp} from "./bev_math.js";
-import {FLAT, roadProfile} from "./bev_road.js";
+import {RADAR_TO_CAMERA} from "./bev_odometry.js";
+import {FLAT, roadProfile, roadSlope} from "./bev_road.js";
 import {LaneLineFilter} from "./lane_filter.js";
 import {api} from "./ui.js";
 
@@ -26,8 +27,12 @@ const TRAJECTORY = 33;
 const T_IDXS = Array.from({length: TRAJECTORY}, (_, i) => 10 * (i / (TRAJECTORY - 1)) ** 2);
 // openpilot X_IDXS(float32, model_output.h model_x_idx): 차선·도로 경계 점의 앞 거리, m. ModelState는 그 점의 y, z만 싣는다
 const X_IDXS = Array.from({length: TRAJECTORY}, (_, i) => Math.fround(192 * (i / (TRAJECTORY - 1)) ** 2));
-const RADAR_TO_CAMERA = 1.52;           // model_output.h kRadarToCameraDistanceM (check_web_console.py)
 const LINE_X = X_IDXS.map((x) => x - RADAR_TO_CAMERA);   // 차선·도로 경계 점의 범퍼에서 앞 거리, m
+// 선이 카메라 화면에 막 들어온 곳의 점 셋(범퍼 앞 3.2~7.7, 5.2~10.5, 7.7~13.7 m, 옆으로 먼 선일수록 멀다): bev_memory.js가
+// 남겨 두었다가 그보다 가까운 곳을 그린다
+const SEEN = {ego: [5, 6, 7], outer: [6, 7, 8], edge: [7, 8, 9]};
+// 길의 모양을 모으는 점, 범퍼 앞 7.7~89 m: 더 가까운 노면의 기울기는 모델이 실제의 0.4배로만 낸다(bev_road.js RoadMap)
+export const SHAPE = LINE_X.slice(7, 23);
 // 노면 높이(bev_road.js)에서 경로의 무게: 확실한 선(확률·신뢰도 1)의 10분의 1이라 선이 다 흐릴 때만 노면을 정한다
 const PATH_HEIGHT_WEIGHT = 0.1;
 const LEAD_PROBABILITY = 0.5;           // model_output.h kLeadProbabilityThreshold (check_web_console.py)
@@ -57,7 +62,7 @@ const STREAM_SILENCE_MS = 3000;
 // 이 페이지가 읽는 필드. 그중 하나라도 위치를 알려 주지 않는 서버는 페이지보다 오래됐거나 새것이다
 const NEEDS = {
   model: ["size", "capture_timestamp_ns", "model_timestamp_ns", "valid", "plan", "lanes", "lane_probabilities", "road_edges", "road_edge_stds",
-          "lead", "gas_press_probs", "lead_flow", "lead_track"],
+          "lead", "pose", "calibration", "camera_offset_m", "camera_height_m", "gas_press_probs", "lead_flow", "lead_track"],
   control: ["size", "timestamp_ns", "enabled", "engaged", "active", "steering_fault", "left_blinker", "right_blinker", "gear",
             "desired_curvature", "actual_curvature",
             "normalized_output", "departure_alert_type", "green_light_alert_armed", "hud_flags", "ego_speed_kph",
@@ -87,6 +92,9 @@ function linePoints(xs, ys, reach, speeds = null) {
   return points;
 }
 
+// 선의 SEEN 점들. 그려지는 데(reach)가 그보다 짧아도 있다.
+const seenPoints = (kind, ys) => SEEN[kind].map((i) => [LINE_X[i], -ys[i]]);
+
 // offset에 있는 IpcLanePoint(y, z) 배열을 X_IDXS 위의 x, y, z로.
 function lanePointsAt(view, offset) {
   const column = (k) => Array.from({length: TRAJECTORY}, (_, i) => view.getFloat32(offset + 8 * i + 4 * k, true));
@@ -104,17 +112,19 @@ function pointsAt(view, offset) {
   return [xs, ys, zs];
 }
 
-// 모델의 노면(bev_road.js), 그려지는 데(reach, 모델 x)까지: 네 차선선은 확률, 두 도로 경계는 신뢰도(1 - std),
-// 경로는 PATH_HEIGHT_WEIGHT를 무게로 한다. 경로는 유한하고 앞으로 가는 점까지만 본다(정차 중이면 범퍼를 덮지 않아
-// 빠진다).
+// 모델의 노면(bev_road.js) {road, slope, ahead}, road는 그려지는 데(reach, 모델 x)까지: 네 차선선은 확률, 두 도로 경계는
+// 신뢰도(1 - std), 경로는 PATH_HEIGHT_WEIGHT를 무게로 한다. 경로는 유한하고 앞으로 가는 점까지만 본다(정차 중이면 범퍼를
+// 덮지 않아 빠진다).
 function roadOf(lanes, lines, edges, edgeLines, [px, , pz], reach) {
   let n = 0;
   while (n < TRAJECTORY && Number.isFinite(px[n]) && Number.isFinite(pz[n]) && (n === 0 || px[n] > px[n - 1])) n++;
-  return roadProfile([
+  const sources = [
     ...lines.map(([, , zs], i) => ({xs: LINE_X, zs, weight: lanes[i].probability})),
     ...edgeLines.map(([, , zs], i) => ({xs: LINE_X, zs, weight: clamp(1 - edges[i].std, 0, 1)})),
     {xs: px.slice(0, n).map((x) => x - RADAR_TO_CAMERA), zs: pz.slice(0, n), weight: PATH_HEIGHT_WEIGHT},
-  ], LINE_X.filter((x, i) => x > 0 && X_IDXS[i] <= reach));
+  ];
+  const {xs, hs} = roadProfile(sources, SHAPE);
+  return {road: roadProfile(sources, LINE_X.filter((x, i) => x > 0 && X_IDXS[i] <= reach)), slope: roadSlope(sources), ahead: {xs: xs.slice(1), hs: hs.slice(1)}};
 }
 
 // 각 점에서 계획의 속도(m/s)를 T_IDXS에 걸친 위치로 구한다. 모델 자체의 속도 출력(ModelState에 없음)과
@@ -137,9 +147,11 @@ function readModel(at, bytes) {
   const plan = pointsAt(view, at.plan);
   const lines = [0, 1, 2, 3].map((i) => lanePointsAt(view, at.lanes + 8 * TRAJECTORY * i));
   const edgeLines = [0, 1].map((i) => lanePointsAt(view, at.road_edges + 8 * TRAJECTORY * i));
-  const lanes = lines.map(([xs, ys], i) => ({probability: f32(at.lane_probabilities + 4 * i), points: linePoints(xs, ys, reach)}));
-  const edges = edgeLines.map(([xs, ys], i) => ({std: f32(at.road_edge_stds + 4 * i), points: linePoints(xs, ys, reach)}));
-  const lead = at.lead, flow = at.lead_flow, track = at.lead_track;
+  const lanes = lines.map(([xs, ys], i) => ({probability: f32(at.lane_probabilities + 4 * i), points: linePoints(xs, ys, reach),
+                                             seen: seenPoints(i === 1 || i === 2 ? "ego" : "outer", ys)}));
+  const edges = edgeLines.map(([xs, ys], i) => ({std: f32(at.road_edge_stds + 4 * i), points: linePoints(xs, ys, reach),
+                                                 seen: seenPoints("edge", ys)}));
+  const lead = at.lead, flow = at.lead_flow, track = at.lead_track, pose = at.pose, mount = at.calibration;
   return {
     stamp: view.getBigUint64(at.model_timestamp_ns, true),
     captured: seconds(at.capture_timestamp_ns),
@@ -151,7 +163,7 @@ function readModel(at, bytes) {
     lanes, reach,
     egoLines: [lines[1], lines[2]],     // 차선선 필터(BevStream)에 넣을 자차 차선선의 모델 점
     edges,
-    road: roadOf(lanes, lines, edges, edgeLines, plan, reach),
+    ...roadOf(lanes, lines, edges, edgeLines, plan, reach),
     laneWidth: laneWidth(lanes, lines[1][1], lines[2][1]),
     lead: u32(lead)
       ? {probability: f32(lead + 4), x: f32(lead + 8), y: f32(lead + 12), speed: f32(lead + 16), accel: f32(lead + 20)} : null,
@@ -160,6 +172,11 @@ function readModel(at, bytes) {
     flow: u32(flow + 8) ? {rate: f32(flow + 20), x: f32(flow + 28)} : null,
     // LeadTrackState: 모델 거리와 광류를 융합한 값(카메라에서 m, m/s, -면 가까워진다)
     track: u32(track) ? {x: f32(track + 8), relative: f32(track + 12)} : null,
+    // 실제 영상(bev_camera.js)이 쓰는 것: 이 프레임의 롤 속도와 요 레이트(PoseState rot[0]·rot[2], 기기 좌표라 오른쪽이 +)와
+    // 카메라 장착(CalibrationState rpy rad, 높이 m, 차 중심선에서 왼쪽으로 벗어난 거리 m)
+    camera: {rollRate: u32(pose) ? f32(pose + 16) : NaN, yawRate: u32(pose) ? -f32(pose + 24) : NaN,
+             roll: f32(mount + 8), pitch: f32(mount + 12), yaw: f32(mount + 16),
+             height: f32(at.camera_height_m), offset: f32(at.camera_offset_m)},
   };
 }
 
@@ -191,8 +208,8 @@ function readControl(at, flags, bytes) {
   };
 }
 
-// 스트림 조각 하나를 STREAM_SILENCE_MS까지만 기다린다. 넘으면 오류로 끝내고, loop가 응답을 닫고 다시 연결한다.
-function silenceLimited(read) {
+// 스트림 조각 하나를 STREAM_SILENCE_MS까지만 기다린다(카메라 스트림도 쓴다). 넘으면 오류로 끝내고, loop가 응답을 닫고 다시 연결한다.
+export function silenceLimited(read) {
   let timer;
   const silence = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(t("bev.silent", {seconds: STREAM_SILENCE_MS / 1000}))), STREAM_SILENCE_MS);
@@ -208,10 +225,12 @@ const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false,
                     armed: false, drive: false, limit: 1};
 
 // 보드 시각 now에서 최신 모델·제어 상태(둘 다 null일 수 있다)의 장면:
-//   path [[x, y, 계획 속도 m/s]], planNow (m/s), lanes [{probability, points, raw}] ×4 (왼쪽 바깥, 왼쪽,
+//   path [[x, y, 계획 속도 m/s]], planNow (m/s), lanes [{probability, points, raw, seen}] ×4 (왼쪽 바깥, 왼쪽,
 //   오른쪽, 오른쪽 바깥. controlsd가 도는 동안 자차 차선선의 points는 플래너가 거르는 대로 거른 것이고, raw는
-//   모델 자체의 것으로 자차 차선선에만 있다), edges [{std, points}] ×2, laneWidth (m, 그려진 차선선 사이,
-//   두 자차 차선선이 다 확실하지 않으면 NaN), road (노면 높이 bev_road.js RoadProfile, 모델이 없으면 평평)
+//   모델 자체의 것으로 자차 차선선에만 있다. seen은 SEEN의 점들이다), edges [{std, points, seen}] ×2, laneWidth (m,
+//   그려진 차선선 사이, 두 자차 차선선이 다 확실하지 않으면 NaN), road (노면 높이 bev_road.js RoadProfile, 모델이 없으면
+//   평평), slope (road의 기울기 bev_road.js roadSlope, 모르면 NaN), ahead ({xs, hs}: SHAPE에서 본 노면의 모양, 모델이 없으면
+//   null)
 //   lead {x: 앞차 뒷면, y, gap, speed, accel, relative (m/s, 자차 속도가 없으면 null), ttc (s, 가까워지지
 //     않으면 Infinity), tracked (x, gap, relative, speed가 앞차 추적에서 온다), raw {x, relative} (모델 자체의
 //     것), flow {relative: -x · rate (m/s, 광류에서)} 또는 null} 또는 null
@@ -225,6 +244,8 @@ const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false,
 //   brakeLights: 자차의 브레이크등(페달을 밟았거나 AUTO HOLD: vehicle_can brake_lights_on)
 //   departure {drive (D 단), armed, alert (DEPARTURE_ALERT), gas [0, 2, … 10 s],
 //   plan10 (m, 10 s의 모델 x), history [[t s, gas 2 s, plan10]]}: departure_alert.cc가 판단에 쓰는 것
+//   camera {t (캡처 시각 s), rollRate (rad/s, 오른쪽이 내려가면 +), yawRate (rad/s, 왼쪽 +), roll, pitch, yaw, height,
+//   offset}: 모델의 카메라 장착과 움직임(bev_odometry.js Motion, bev_camera.js), 모델이 없으면 null
 //   modelAge, controlAge (s, 없으면 Infinity)
 function scene(model, control, now, history = []) {
   const modelAge = model ? ageOf(now, model.stamp) : Infinity;
@@ -243,7 +264,7 @@ function scene(model, control, now, history = []) {
     modelAge, controlAge, stale: modelAge > MODEL_STALE_S,
     path: shown ? shown.path : [], planNow: shown ? shown.planNow : NaN,
     lanes: shown ? shown.lanes : [], edges: shown ? shown.edges : [],
-    laneWidth: shown ? shown.laneWidth : NaN, road: shown ? shown.road : FLAT,
+    laneWidth: shown ? shown.laneWidth : NaN, road: shown ? shown.road : FLAT, slope: shown ? shown.slope : NaN, ahead: shown ? shown.ahead : null,
     lead: seen ? {x, y: -lead.y, gap: Math.max(0, x), accel: lead.accel, relative,
                   speed: track ? (Number.isFinite(speed) ? speed + track.relative : lead.speed) : lead.speed,
                   ttc: relative !== null && relative < -0.1 ? Math.max(0, x) / -relative : Infinity,
@@ -251,6 +272,7 @@ function scene(model, control, now, history = []) {
     state: {enabled: c.enabled, engaged: c.engaged, active: c.active, alarm: c.alarm, steering: c.active && !c.paused,
             laneless: c.laneless, output: c.output, limit: c.limit},
     speedKph: c.speedKph,
+    camera: shown ? {t: shown.captured, ...shown.camera} : null,
     curvature: Number.isFinite(c.desired) && Number.isFinite(c.actual) ? {desired: c.desired, actual: c.actual} : null,
     blinkers: live ? {left: live.left, right: live.right} : null,
     brakeLights: c.braking,
@@ -279,7 +301,7 @@ function trendAt(rows, i) {
   return [slope, (sx - slope * st) / n];
 }
 
-function concat(a, b) {
+export function concat(a, b) {
   const joined = new Uint8Array(a.length + b.length);
   joined.set(a);
   joined.set(b, a.length);
@@ -423,7 +445,7 @@ export class BevStream {
       this.laneFilters[side].update(model.captured, xs, ys, speed, curvature));
     model.egoLines.forEach(([xs], side) => {
       const lane = model.lanes[1 + side];
-      model.lanes[1 + side] = {...lane, raw: lane.points, points: linePoints(xs, filtered[side], model.reach)};
+      model.lanes[1 + side] = {...lane, raw: lane.points, points: linePoints(xs, filtered[side], model.reach), seen: seenPoints("ego", filtered[side])};
     });
     model.laneWidth = laneWidth(model.lanes, filtered[0], filtered[1]);
   }

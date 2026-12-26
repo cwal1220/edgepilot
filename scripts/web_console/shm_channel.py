@@ -51,11 +51,13 @@ def read_json_status(path: Path, max_age_s: float) -> Tuple[Dict[str, Any], Dict
 
 class IpcReader:
     """LatestChannel 하나를 읽기 전용으로 연다. 파일이 다시 만들어지거나 크기가 바뀌면 새로 연다: 생산자는 있던 파일을
-    제자리에서 늘리므로(ftruncate) 새 배포의 더 큰 메시지가 옛 매핑 밖에 있을 수 있다."""
+    제자리에서 늘리므로(ftruncate) 새 배포의 더 큰 메시지가 옛 매핑 밖에 있을 수 있다. whole이면 payload_size는 가장 작은
+    크기이고 읽기는 발행된 크기 전체를 준다(크기가 매번 다른 메시지)."""
 
-    def __init__(self, path: str, payload_size: int):
+    def __init__(self, path: str, payload_size: int, whole: bool = False):
         self.path = path
         self.payload_size = payload_size
+        self.whole = whole
         self._map: mmap.mmap | None = None
         self._identity = None
 
@@ -75,8 +77,8 @@ class IpcReader:
         self._identity = identity
 
     def read_payload(self) -> tuple[int, int, bytes] | None:
-        """(seq, 발행 시각 ns, 앞쪽 payload_size 바이트). 아직 없거나, 쓰는 중이거나, 파일이 메시지보다 작으면(생산자가
-        늘리기 전) None."""
+        """(seq, 발행 시각 ns, 앞쪽 payload_size 바이트. whole이면 메시지 전체). 아직 없거나, 쓰는 중이거나, 파일이
+        메시지보다 작으면(생산자가 늘리기 전) None."""
         try:
             self._reopen_if_needed()
             assert self._map is not None
@@ -86,7 +88,8 @@ class IpcReader:
                 magic, version, _, _, seq, stamp, size, _ = IPC_HEADER.unpack_from(self._map, 0)
                 if magic != IPC_MAGIC or version != IPC_VERSION or seq == 0 or seq & 1 or size < self.payload_size:
                     return None
-                payload = self._map[IPC_HEADER.size:IPC_HEADER.size + self.payload_size]
+                wanted = size if self.whole else self.payload_size
+                payload = self._map[IPC_HEADER.size:IPC_HEADER.size + wanted]
                 if IPC_HEADER.unpack_from(self._map, 0)[4] == seq:
                     return seq, stamp, payload
             return None

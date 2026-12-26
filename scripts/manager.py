@@ -346,6 +346,8 @@ def process_specs(model: str) -> List[ProcSpec]:
     if env_enabled("EDGEPILOT_ENABLE_WEB_CONSOLE", enable_control):
         specs.append(ProcSpec("web_console", [sys.executable, "-m", "web_console"], 10,
                               installed="web_console/__main__.py"))
+        # BEV의 실제 영상 보기에 카메라를 JPEG로 보낸다. 보는 페이지가 없으면 하드웨어를 열지 않고 잔다.
+        specs.append(ProcSpec("streamd", ["./streamd"], 15))
     missing = [spec.name for spec in specs if not os.path.exists(spec.installed or spec.cmd[0])]
     if missing:
         print(f"manager: not installed, skipping {', '.join(missing)}", flush=True)

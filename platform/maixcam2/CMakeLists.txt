@@ -56,6 +56,15 @@ target_compile_options(maixcam2_venc PRIVATE ${PROJECT_WARNINGS})
 target_link_libraries(maixcam2_venc PUBLIC "${AX_LIB_DIR}/libax_venc.so" "${AX_LIB_DIR}/libax_proton.so"
                       "${AX_LIB_DIR}/libax_ivps.so" ${AX_SYS_LIB})
 
+# 웹 콘솔 BEV용 하드웨어 JPEG 인코더(streamd). 링 슬롯을 그대로 읽어 IVPS는 쓰지 않지만, libax_venc이 libax_ivps와
+# libax_proton의 심볼을 가져온다.
+add_library(maixcam2_jpeg STATIC maix_jpeg.cc)
+target_include_directories(maixcam2_jpeg PUBLIC "${PROJECT_SOURCE_DIR}/platform")
+target_include_directories(maixcam2_jpeg SYSTEM PRIVATE "${MAIX_DEPS}/maixcam2_msp/out/arm64_glibc/include")
+target_compile_options(maixcam2_jpeg PRIVATE ${PROJECT_WARNINGS})
+target_link_libraries(maixcam2_jpeg PUBLIC maixcam2_cmm "${AX_LIB_DIR}/libax_venc.so" "${AX_LIB_DIR}/libax_proton.so"
+                      "${AX_LIB_DIR}/libax_ivps.so" ${AX_SYS_LIB})
+
 # 리허설(replayd)용 하드웨어 디코더.
 add_library(maixcam2_vdec STATIC maix_vdec.cc)
 target_include_directories(maixcam2_vdec PUBLIC "${PROJECT_SOURCE_DIR}/platform")

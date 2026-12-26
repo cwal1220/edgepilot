@@ -34,6 +34,7 @@ runtime_files=(
   "${BIN_DIR}/imud"
   "${BIN_DIR}/locationd"
   "${BIN_DIR}/gpsd"
+  "${BIN_DIR}/streamd"
   scripts/manager.py
   scripts/requirements-web-console.txt
 )

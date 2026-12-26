@@ -50,10 +50,10 @@ it runs.
 | `src/localization/` | locationd and lagd, the board IMU reader (`imud`) | `localization` | `imud`, `locationd` |
 | `src/gps/` | the GPS module reader (`gpsd`) and its NMEA parser | `gps` | `gpsd` |
 | `src/model/` | `modeld`: NPU session, input warp, online calibration, `ModelState` packing | `model` | `modeld` |
-| `src/camera/` | `camerad` | | `camerad` |
+| `src/camera/` | `camerad`, and `streamd` that sends camera images to the web console | | `camerad`, `streamd` |
 | `src/hud/` | the HUD (`overlayd`): state mapping, drawing, alert policy and sounds | `hud_state`, `hud`, `alert_tones`, `alert_sound` (board) | `overlayd` |
 | `src/recording/` | `recordd` and `replayd`, the recording format and its readers | `recording` | `recordd`, `replayd` |
-| `platform/maixcam2/` | AX and MaixCDK wrappers (board build only) | `maixcam2_cmm`, `maixcam2_media`, `maixcam2_gdc`, `maixcam2_ive`, `maixcam2_venc`, `maixcam2_vdec` | |
+| `platform/maixcam2/` | AX and MaixCDK wrappers (board build only) | `maixcam2_cmm`, `maixcam2_media`, `maixcam2_gdc`, `maixcam2_ive`, `maixcam2_venc`, `maixcam2_vdec`, `maixcam2_jpeg` | |
 
 Headers are included by their path from `src/`
 (`#include "controls/adaptive_cruise.h"`) and the board wrappers by their path
@@ -152,12 +152,13 @@ flowchart LR
     replayd["replayd<br>src/recording"] --> gdc
     replayd --> vdec["maixcam2_vdec<br>H.264 decoder"]
     recordd["recordd<br>src/recording"] --> venc["maixcam2_venc<br>H.264 encoder"]
+    streamd["streamd<br>src/camera"] --> jpeg["maixcam2_jpeg<br>JPEG encoder"]
     classDef pixel fill:#e7f5f4,stroke:#1f9e9a,color:#1f2328
     classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
-    class camerad,overlayd,media,gdc,ive,vdec,venc pixel
+    class camerad,overlayd,media,gdc,ive,vdec,venc,jpeg pixel
     class modeld compute
-    class replayd,recordd proc
+    class replayd,recordd,streamd proc
 ```
 
 What each process links:
@@ -176,6 +177,7 @@ What each process links:
 | `panda_flash` | `src/panda` | `panda` | libusb |
 | `recordd` | `src/recording` | `common`, `recording`, `utils_json` | `maixcam2_venc` |
 | `replayd` | `src/recording` | `common`, `recording` | `maixcam2_vdec`, `maixcam2_cmm` |
+| `streamd` | `src/camera` | `common` | `maixcam2_jpeg` |
 
 `-DEDGEPILOT_BUILD_PANDA=OFF` leaves out `pandad` and `panda_flash`.
 
@@ -578,10 +580,13 @@ Library `model`, process `modeld`.
 
 ### `src/camera`
 
-Process `camerad` (board build only).
+Processes `camerad` and `streamd` (board build only).
 
 - `camerad.cc`: captures into the frame ring for `modeld`, `overlayd` and
   `recordd`.
+- `streamd.cc`: sends camera images to the web console's BEV while a page asks
+  for them ([BEV camera](bev-camera.md)); `stream_request.h` is the
+  request file it reads.
 
 ### `src/hud`
 
@@ -779,6 +784,8 @@ only in the board build, against `deps/ax630` from
   `recordd` copies a ring slot into the encoder's own pool block with IVPS
   before encoding; `replayd` decodes a recorded frame into a ring slot. Both
   use only MSP SDK headers.
+- `maix_jpeg.*`: the hardware JPEG encoder `streamd` uses, one frame per call
+  straight from the ring slot, without IVPS or a pool block.
 - `maix_shim.cc`, `stub/`: the few MaixCDK runtime pieces (log, err, board
   config lookup) and Kconfig stubs that the inline code in
   `ax_middleware.hpp` references but `libmaixcam_lib` does not export.
@@ -810,7 +817,8 @@ only in the board build, against `deps/ax630` from
     `models/`, the choice and what the manager gave `modeld`;
   - `recordings.py`: the recording files card: the routes on the SD card with
     their sizes, the free space, and deleting routes;
-  - `bev_stream.py`, `backlight.py` (reads the MaixCAM2 backlight, PWM3, that
+  - `bev_stream.py` and `bev_camera.py` (the BEV's state and camera streams),
+    `backlight.py` (reads the MaixCAM2 backlight, PWM3, that
     `overlayd` sets) and `static_assets.py`;
   - `shm_channel.py` reads the shared-memory channels and `state_layout.py`
     holds the ModelState and ControlState offsets they share;
@@ -839,12 +847,17 @@ only in the board build, against `deps/ax630` from
     cache, the per-frame triangle and instance batches, the shared fog
     uniforms and the shaders), `bev_geometry.js` (the stateless geometry
     writers: bands, the path corridor, curbs, arrows and polyline reading),
-    `bev_road.js` (the road height the BEV draws on), `bev_ego.js` (the ego
-    car; today a black 2017 K7 made in code), `bev_car.js` (the lead's car
-    model), `bev_data.js` (reads the ModelState and ControlState bytes the
-    console streams), `bev_math.js` (the small maths the BEV files share), and
-    `lane_filter.js` (the planner's lane-line filter, for the ego lines the
-    BEV draws).
+    `bev_road.js` (the road height the BEV draws on, collected as the car
+    drives), `bev_ego.js` (the ego car; today a black 2017 K7 made in code),
+    `bev_car.js` (the lead's car model), `bev_data.js` (reads the ModelState
+    and ControlState bytes the console streams), `bev_math.js` (the small maths
+    the BEV files share), and `lane_filter.js` (the planner's lane-line filter,
+    for the ego lines the BEV draws). `bev_odometry.js` (how the car has moved),
+    `bev_attitude.js` (how it tilts and turns, from the gyro or the model) and
+    `bev_memory.js` (the lines beside the car, from where they were seen
+    ahead). `bev_camera.js` (the camera images on the road, and their stream)
+    and `bev_lead.js` (the lead's width and roof in them) draw the
+    [camera view](bev-camera.md).
   - three.js 0.186.1 in `three/`.
 - `scripts/*.service`, `install_autostart.sh`, `install_boot_tuning.sh`,
   `install_elm327.sh`: the systemd units (`edgepilot.service`,

@@ -39,6 +39,7 @@ constexpr char kImuTopic[] = "/edgepilot_imu";
 constexpr char kLocalizationStateTopic[] = "/edgepilot_localization";
 constexpr char kRecordStateTopic[] = "/edgepilot_record_state";
 constexpr char kGpsLocationTopic[] = "/edgepilot_gps_location";
+constexpr char kCameraJpegTopic[] = "/edgepilot_camera_jpeg";
 
 // ---- 크기 ----
 constexpr unsigned kFrameSlots = 8;
@@ -88,6 +89,26 @@ struct RoadAiFrame {
     uint32_t width = kAiWidth;
     uint32_t height = kAiHeight;
 };
+
+// 웹 콘솔 BEV의 실제 영상(streamd). 이 머리 바로 뒤에 JPEG가 jpeg_bytes만큼 이어진다. 내부 파라미터는 JPEG 크기
+// 기준이다. 페이지(static/bev_camera.js)가 자리로 읽는다.
+struct CameraJpegHeader {
+    uint64_t frame_id = 0;
+    uint64_t capture_timestamp_ns = 0;  // 같은 프레임의 ModelState.capture_timestamp_ns
+    uint32_t width = 0;
+    uint32_t height = 0;
+    float fx = 0.0f;
+    float fy = 0.0f;
+    float cx = 0.0f;
+    float cy = 0.0f;
+    uint32_t jpeg_bytes = 0;
+    uint32_t reserved = 0;
+};
+static_assert(sizeof(CameraJpegHeader) == 48 && offsetof(CameraJpegHeader, capture_timestamp_ns) == 8 &&
+                  offsetof(CameraJpegHeader, width) == 16 && offsetof(CameraJpegHeader, fx) == 24 &&
+                  offsetof(CameraJpegHeader, jpeg_bytes) == 40,
+              "web BEV reads CameraJpegHeader by position");
+constexpr uint32_t kCameraJpegMaxBytes = 512 * 1024;
 
 struct IpcPoint {
     float x = 0.0f;
@@ -288,10 +309,18 @@ EDGEPILOT_MODEL_STATE_AT(lane_probabilities, 1484);
 EDGEPILOT_MODEL_STATE_AT(road_edges, 1516);
 EDGEPILOT_MODEL_STATE_AT(road_edge_stds, 2044);
 EDGEPILOT_MODEL_STATE_AT(lead, 2084);
+EDGEPILOT_MODEL_STATE_AT(pose, 2108);
+EDGEPILOT_MODEL_STATE_AT(calibration, 2160);
+EDGEPILOT_MODEL_STATE_AT(camera_offset_m, 2456);
+EDGEPILOT_MODEL_STATE_AT(camera_height_m, 2460);
 EDGEPILOT_MODEL_STATE_AT(gas_press_probs, 2464);
 EDGEPILOT_MODEL_STATE_AT(lead_flow, 2592);
 EDGEPILOT_MODEL_STATE_AT(lead_track, 2624);
 #undef EDGEPILOT_MODEL_STATE_AT
+static_assert(offsetof(PoseState, valid) == 0 && offsetof(PoseState, rot) == 16 &&
+                  offsetof(CalibrationState, roll) == 8 && offsetof(CalibrationState, pitch) == 12 &&
+                  offsetof(CalibrationState, yaw) == 16,
+              "web BEV reads PoseState and CalibrationState by position");
 static_assert(sizeof(IpcPoint) == 12 && sizeof(IpcLanePoint) == 8 && sizeof(LeadState) == 24 &&
                   offsetof(LeadState, valid) == 0 && offsetof(LeadState, probability) == 4 &&
                   offsetof(LeadState, x) == 8 && offsetof(LeadState, y) == 12 && offsetof(LeadState, velocity) == 16 &&
@@ -575,6 +604,9 @@ struct ImuBatch {
 };
 
 static_assert(sizeof(ImuBatch) == 16 + 40 * kImuBatchMaxSamples, "ImuBatch layout is shared with the recording reader");
+static_assert(offsetof(ImuBatch, count) == 8 && offsetof(ImuBatch, samples) == 16 &&
+                  offsetof(ImuSample, timestamp_ns) == 0 && offsetof(ImuSample, gyro_rad_s) == 20,
+              "web BEV reads ImuBatch by position");
 
 // locationd 출력: 자세 칼만 필터(상류 livePose)와 조향 지연 추정(상류 liveDelay).
 // IMU 묶음마다(약 10 Hz) 발행하고 recordd가 RecordType::Localization으로 그대로 남긴다.

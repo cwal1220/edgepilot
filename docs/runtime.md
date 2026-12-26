@@ -18,8 +18,10 @@ flowchart TB
     ring --> modeld["modeld<br>warp, NPU"]
     ring --> overlayd["overlayd<br>LCD and HUD"]
     ring --> recordd["recordd<br>H.264, event log"]
+    ring --> streamd["streamd<br>JPEG for the web BEV"]
     modeld --> controlsd["controlsd<br>planner, MPC, torque"]
     modeld -- "frame it used" --> recordd
+    modeld -- "frame it used" --> streamd
     imu(["board IMU"]) --> imud
     imud --> locationd
     locationd --> controlsd
@@ -35,7 +37,7 @@ flowchart TB
     classDef external fill:#fff3e8,stroke:#f0883e,color:#1f2328
     class cam,camerad,ring,overlayd pixel
     class modeld,controlsd,locationd compute
-    class recordd,imud,pandad,imu,gpsd,obdd proc
+    class recordd,streamd,imud,pandad,imu,gpsd,obdd proc
     class car,gps,elm external
 ```
 
@@ -112,7 +114,7 @@ the AX common pools they hold:
 ```mermaid
 flowchart TB
     prep["stop launcher,<br>set USB-C role"] --> cam["camerad"]
-    cam --> rest["modeld, imud,<br>locationd,<br>gpsd,<br>pandad,<br>controlsd,<br>obdd,<br>web console"]
+    cam --> rest["modeld, imud,<br>locationd,<br>gpsd,<br>pandad,<br>controlsd,<br>obdd,<br>web console,<br>streamd"]
     rest --> settle["camerad has<br>run for 1.5 s"]
     settle --> late["overlayd,<br>recordd"]
     late --> watch["supervise,<br>managerState<br>every 1 s"]
@@ -122,11 +124,11 @@ flowchart TB
     class prep,rest,settle,watch proc
 ```
 
-`imud`, `locationd`, `gpsd`, `pandad` and `obdd` are never started
-in rehearsal mode. Otherwise `pandad` starts only with
-`EDGEPILOT_ENABLE_PANDA=1`, `controlsd` and the web console only when they are
-enabled, and `obdd` with `controlsd`. Binaries that are not installed are
-skipped.
+`imud`, `locationd`, `gpsd`, `pandad` and `obdd` are never started in rehearsal
+mode. Otherwise `pandad` starts only with `EDGEPILOT_ENABLE_PANDA=1`,
+`controlsd` and the web console only when they are enabled, `obdd` with
+`controlsd`, and `streamd` with the web console. Binaries that are not installed
+are skipped.
 
 ### Restarts
 
@@ -170,12 +172,12 @@ The processes are described in the order data passes through them.
   (`/sys/class/usb_role/8000000.dwc3-role-switch/role`) and restores the
   previous role on exit; `EDGEPILOT_USB_ROLE=host|device` instead fixes the
   role at start and leaves it (the boot service sets `host`)
-- starts, in this order: `camerad`, `modeld`, `imud`, `locationd` and
-  `gpsd` (not in rehearsal mode), then `pandad` (not in rehearsal mode),
-  `controlsd`, `obdd` (with `controlsd`, not in rehearsal mode), and the
-  web console when enabled; `overlayd` and `recordd` start once `camerad` has
-  run for 1.5 s (opening VI resets the AX pools); binaries that are not
-  installed are skipped ([Start order](#start-order))
+- starts, in this order: `camerad`, `modeld`, `imud`, `locationd` and `gpsd`
+  (not in rehearsal mode), then `pandad` (not in rehearsal mode), `controlsd`,
+  `obdd` (with `controlsd`, not in rehearsal mode), and the web console and
+  `streamd` when enabled; `overlayd` and `recordd` start once `camerad` has run
+  for 1.5 s (opening VI resets the AX pools); binaries that are not installed
+  are skipped ([Start order](#start-order))
 - restarts a process 1 s after it exits ([Restarts](#restarts)); each C++
   daemon's first log line names its build, as in
   `modeld: edgepilot v0.0.4-6-g1a2b3c4`
@@ -184,7 +186,7 @@ The processes are described in the order data passes through them.
 - publishes `managerState` to `/dev/shm/edgepilot_manager_state` every second
 - nice levels: `camerad=0`, `overlayd=10`, `recordd=15`, `modeld=-15`,
   `imud=10`, `locationd=5`, `gpsd=15`, `pandad=-10`, `controlsd=-8`,
-  `obdd=10`, `web_console=10`
+  `obdd=10`, `web_console=10`, `streamd=15`
 
 ### `camerad`
 
@@ -289,12 +291,12 @@ The processes are described in the order data passes through them.
   does not answer it tries again 2 s after each attempt, and a link that drops
   (seen even while idle) or stops answering is closed and reopened (the gateway
   turns a lamp off by itself once the tester present stops)
-- opens the extended session and lights the lamp when asked, keeps the session
-  with a tester present every 1.5 s, and gives the lamp back and returns to the
 - starts and stops that service with `obd_enabled` in
   [`display.json`](../params/README.md#displayjson), the web console's OBD
   switch: once when `obdd` starts, and within 1 s of a change. Before it stops
   the service it gives a lit lamp back
+- opens the extended session and lights the lamp when asked, keeps the session
+  with a tester present every 1.5 s, and gives the lamp back and returns to the
   default session when the request ends, the control state is older than
   0.5 s, or it stops. A refused request is asked again after 1 s
 - writes `/dev/shm/edgepilot_obd.json` every second and on a change (the link,
@@ -395,6 +397,18 @@ The processes are described in the order data passes through them.
 - reads the model, control, learner, localization and manager states, and
   writes the Panda flash and calibration reset requests to `/dev/shm`
 - see [Web console](runtime-options.md#web-console)
+
+### `streamd`
+
+- started with the web console; sleeps, with no hardware open, until a page
+  shows the BEV's camera view and the web console asks for images
+- encodes the frame `modeld` used straight from its ring slot with the hardware
+  JPEG encoder, about 10 times a second, and publishes it as `cameraJpeg`
+- does not use IVPS: its [four queue pairs](#four-queue-pairs-per-board) are
+  taken
+- if the encoder cannot be opened, logs it and tries again every 5 s; no other
+  process depends on it
+- see [BEV camera](bev-camera.md)
 
 ## Measured load
 
@@ -502,9 +516,10 @@ behind a seqlock; a queue holds up to 64 CAN batches in order. In rehearsal,
 
 | Topic | Message | Kind | Publisher | Readers |
 | --- | --- | --- | --- | --- |
-| `edgepilot_road_ai` | `FrameRingHeader` | ring header | `camerad` | `modeld`, `overlayd`, `recordd` |
+| `edgepilot_road_ai` | `FrameRingHeader` | ring header | `camerad` | `modeld`, `overlayd`, `recordd`, `streamd` |
 | `edgepilot_road_ai_frame` | `RoadAiFrame` | latest | `camerad` | `modeld`, `overlayd` |
-| `edgepilot_record_frame` | `RoadAiFrame` | latest | `modeld` | `recordd` |
+| `edgepilot_record_frame` | `RoadAiFrame` | latest | `modeld` | `recordd`, `streamd` |
+| `edgepilot_camera_jpeg` | `CameraJpegHeader` and a JPEG | latest | `streamd` | web console |
 | `edgepilot_model_state` | `ModelState` | latest | `modeld` | `controlsd`, `locationd`, `overlayd`, `recordd`, web console |
 | `edgepilot_control_state` | `ControlState` | latest | `controlsd` | `modeld`, `locationd`, `overlayd`, `recordd`, `pandad` (flashing check), web console |
 | `edgepilot_learner_state` | `LearnerState` | latest | `controlsd` | `overlayd`, `recordd`, web console |
@@ -513,19 +528,20 @@ behind a seqlock; a queue holds up to 64 CAN batches in order. In rehearsal,
 | `edgepilot_can_log` | `CanBatch` | queue | `pandad` | `recordd` |
 | `edgepilot_sendcan_log` | `CanBatch` | queue | `pandad` | `recordd` |
 | `edgepilot_panda_state` | `PandaState` | latest | `pandad` | `controlsd`, `overlayd`, `recordd` |
-| `edgepilot_imu` | `ImuBatch` | latest | `imud` | `locationd`, `recordd` |
+| `edgepilot_imu` | `ImuBatch` | latest | `imud` | `locationd`, `recordd`, web console (BEV camera view) |
 | `edgepilot_localization` | `LocalizationState` | latest | `locationd` | `controlsd`, `overlayd`, `recordd`, web console |
 | `edgepilot_gps_location` | `GpsLocation` | latest | `gpsd` | `overlayd`, `recordd` |
 | `edgepilot_record_state` | `RecordState` | latest | `recordd` | `overlayd`, web console (recording files card) |
 | `edgepilot_manager_state` | `ManagerState` | latest | `manager.py` | `overlayd`, web console |
 
 The layouts are in `src/common/ipc_messages.h`, the channels in
-`src/common/ipc_channels.h`. Six plain files sit beside them. The web console
+`src/common/ipc_channels.h`. Seven plain files sit beside them. The web console
 reads `edgepilot_panda_status.json` (from `pandad`),
 `edgepilot_driving_model.json` (from `manager.py`) and `edgepilot_obd.json`
 (from `obdd`), and writes the requests `edgepilot_panda_flash` (to `pandad`),
-`edgepilot_calibration_reset` (to `modeld`) and
-`edgepilot_lane_change_request` (to `controlsd`).
+`edgepilot_calibration_reset` (to `modeld`),
+`edgepilot_lane_change_request` (to `controlsd`) and
+`edgepilot_camera_stream_request` (to `streamd`).
 
 ## Related
 

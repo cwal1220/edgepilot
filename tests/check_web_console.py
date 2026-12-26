@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import deque
 from pathlib import Path
 from unittest import mock
 
@@ -22,6 +23,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from cpp_headers import cpp_constant, cpp_flags, cpp_offsets, cpp_size, cpp_string  # noqa: E402
+from scripts.web_console.bev_camera import (
+    CAMERA_CHUNK,
+    CAMERA_CHUNK_MAGIC,
+    CAMERA_IDLE_S,
+    CAMERA_REQUEST_PATH,
+    CAMERA_REQUEST_PERIOD_S,
+    GYRO_CHUNK_MAGIC,
+    IMU_PERIOD_S,
+    camera_frames,
+)
 from scripts.web_console.bev_stream import BEV_FRAME, BEV_FRAME_MAGIC, BEV_IDLE_S, bev_frames, bev_layout
 from scripts.web_console.calibration_control import (
     CALIBRATION_RESET_PATH,
@@ -90,6 +101,8 @@ from scripts.web_console.process_status import (
 )
 from scripts.web_console.shm_channel import IPC_HEADER, IPC_MAGIC, IPC_VERSION, IpcReader, boottime_ns
 from scripts.web_console.state_layout import (
+    CAMERA_JPEG_HEADER_SIZE,
+    CAMERA_JPEG_TOPIC,
     CONTROL_FORMATS,
     CONTROL_STATE_AT,
     CONTROL_STATE_MAX_AGE_S,
@@ -97,6 +110,8 @@ from scripts.web_console.state_layout import (
     CONTROL_STATE_TOPIC,
     GEAR_PARK,
     HUD_FLAG_BITS,
+    IMU_BATCH_SIZE,
+    IMU_TOPIC,
     LEARNER_STATE_TOPIC,
     LOCALIZATION_STATE_TOPIC,
     MANAGER_STATE_TOPIC,
@@ -1523,7 +1538,8 @@ class BevTest(unittest.TestCase):
             self.assertEqual(flags.get(name), bit, name)
         topics = {"ModelState": MODEL_STATE_TOPIC, "ControlState": CONTROL_STATE_TOPIC,
                   "LearnerState": LEARNER_STATE_TOPIC, "LocalizationState": LOCALIZATION_STATE_TOPIC,
-                  "RecordState": RECORD_STATE_TOPIC, "ManagerState": MANAGER_STATE_TOPIC}
+                  "RecordState": RECORD_STATE_TOPIC, "ManagerState": MANAGER_STATE_TOPIC,
+                  "CameraJpeg": CAMERA_JPEG_TOPIC, "Imu": IMU_TOPIC}
         for name, topic in topics.items():
             self.assertEqual(cpp_string(f"k{name}Topic"), topic, name)
         layout = bev_layout()
@@ -1533,10 +1549,10 @@ class BevTest(unittest.TestCase):
         """페이지의 앞차 확률 문턱과 레이더-카메라 거리는 비전 크루즈·출발 알림·HUD와 같은 model_output.h
         값이어야 한다."""
         source = cpp(ROOT / "src" / "common" / "model_output.h")
-        text = (STATIC_DIR / "bev_data.js").read_text(encoding="utf-8")
-        for cpp_name, page_name in (("kLeadProbabilityThreshold", "LEAD_PROBABILITY"),
-                                    ("kRadarToCameraDistanceM", "RADAR_TO_CAMERA")):
+        for cpp_name, page_name, module in (("kLeadProbabilityThreshold", "LEAD_PROBABILITY", "bev_data.js"),
+                                            ("kRadarToCameraDistanceM", "RADAR_TO_CAMERA", "bev_odometry.js")):
             value = float(re.search(rf"constexpr float {cpp_name} = ([\d.]+)f;", source).group(1))
+            text = (STATIC_DIR / module).read_text(encoding="utf-8")
             page = float(re.search(rf"const {page_name} = ([\d.]+);", text).group(1))
             self.assertEqual(page, value, page_name)
 
@@ -1652,6 +1668,40 @@ class BevTest(unittest.TestCase):
         self.assertIn("track: u32(track)", page)
         self.assertEqual((pinned[("LeadState", "valid")], pinned[("LeadTrackState", "valid")]), (0, 0))
 
+    def test_camera_view_reads_where_cpp_pins(self):
+        """실제 영상(bev_camera.js)이 자리로 읽는 CameraJpegHeader, ImuBatch와 ModelState의 자세·장착 값, 스트림 매직,
+        streamd와 나누는 요청 파일이 C++·서버와 같아야 한다. 요청 주기는 streamd가 멈추는 시간보다 넉넉히 짧아야 한다."""
+        page = (STATIC_DIR / "bev_camera.js").read_text(encoding="utf-8")
+        self.assertEqual(cpp_size("CameraJpegHeader"), CAMERA_JPEG_HEADER_SIZE)
+        magics = re.search(r"const IMAGE_MAGIC = (0x[0-9a-fA-F]+), GYRO_MAGIC = (0x[0-9a-fA-F]+);", page).groups()
+        self.assertEqual([int(magic, 16) for magic in magics], [CAMERA_CHUNK_MAGIC, GYRO_CHUNK_MAGIC])
+        self.assertIn(f"const CHUNK = {CAMERA_CHUNK.size}, HEADER = {CAMERA_JPEG_HEADER_SIZE};", page)
+        pinned = {name: int(at) for name, at in re.findall(r"offsetof\(CameraJpegHeader, (\w+)\) == (\d+)", cpp())}
+        self.assertEqual(pinned, {"capture_timestamp_ns": 8, "width": 16, "fx": 24, "jpeg_bytes": 40})
+        for read in ("t: Number(view.getBigUint64(8, true))", "width: u32(16), height: u32(20)",
+                     "fx: f32(24), fy: f32(28), cx: f32(32), cy: f32(36)", "HEADER + u32(40)"):
+            self.assertIn(read, page)
+        imu = {field: int(at) for _, field, at in
+               re.findall(r"offsetof\((ImuBatch|ImuSample), (\w+)\) == (\d+)", cpp())}
+        self.assertEqual(imu["samples"] + cpp_size("ImuSample") * cpp_constant("kImuBatchMaxSamples"), IMU_BATCH_SIZE)
+        self.assertIn(f"const GYRO = {{count: {imu['count']}, first: {imu['samples']}, stride: {cpp_size('ImuSample')}, "
+                      f"rate: {imu['gyro_rad_s']}}};", page)
+        self.assertEqual(imu["timestamp_ns"], 0)
+        published = cpp_constant("kPublishIntervalNs", cpp(ROOT / "src" / "localization" / "imud.cc"))
+        self.assertEqual(published, IMU_PERIOD_S * 1e9)
+        data = (STATIC_DIR / "bev_data.js").read_text(encoding="utf-8")
+        fields = {(name, field): int(at) for name, field, at in
+                  re.findall(r"offsetof\((PoseState|CalibrationState), (\w+)\) == (\d+)", cpp())}
+        self.assertIn(f"rollRate: u32(pose) ? f32(pose + {fields[('PoseState', 'rot')]})", data)  # rot[0]
+        self.assertIn(f"-f32(pose + {fields[('PoseState', 'rot')] + 8})", data)  # rot[2], 요 레이트
+        for field in ("roll", "pitch", "yaw"):
+            self.assertIn(f"{field}: f32(mount + {fields[('CalibrationState', field)]})", data)
+        request = cpp(ROOT / "src" / "camera" / "stream_request.h")
+        self.assertIn(f'"EDGEPILOT_CAMERA_STREAM_REQUEST_PATH", "{CAMERA_REQUEST_PATH}"', request)
+        self.assertGreaterEqual(cpp_constant("kCameraStreamRequestTimeoutNs", request), 2 * CAMERA_REQUEST_PERIOD_S * 1e9)
+        silence_ms = int(re.search(r"const STREAM_SILENCE_MS = (\d+);", data).group(1))
+        self.assertGreaterEqual(silence_ms, 2 * CAMERA_IDLE_S * 1000)
+
     def test_lane_filter_constants_match_cpp(self):
         """BEV의 차선 필터 사본(lane_filter.js)의 가중·끊김·다시 시작 기준은 플래너의 lane_line_filter와 같아야 한다."""
         header = cpp(ROOT / "src" / "planning" / "lane_line_filter.h")
@@ -1695,8 +1745,24 @@ class BevTest(unittest.TestCase):
         self.run_js("check_bev_lane_filter.mjs")
 
     def test_road_height(self):
-        """BEV 노면 높이(bev_road.js): 범퍼 기준 상대 높이, 무게 평균, 덮지 않는 선과 knot 건너뛰기."""
+        """BEV 노면 높이(bev_road.js): 범퍼 기준 상대 높이, 무게 평균, 덮지 않는 선과 knot 건너뛰기, 흔들림 빼기."""
         self.run_js("check_bev_road.mjs")
+
+    def test_car_motion(self):
+        """차의 움직임(bev_odometry.js): 주행 거리계, 끊김, 장착 각, 지난 카메라 좌표로 가는 행렬."""
+        self.run_js("check_bev_odometry.mjs")
+
+    def test_car_attitude(self):
+        """카메라가 노면에서 기운 각(bev_attitude.js): 자이로의 흔들림과 치우침, 자이로가 없을 때의 모델 값."""
+        self.run_js("check_bev_attitude.mjs")
+
+    def test_near_lines(self):
+        """범퍼 가까이의 선(bev_memory.js): 앞에서 본 자리로 펴기, 차로 변경, 차 옆과 뒤로 잇기."""
+        self.run_js("check_bev_memory.mjs")
+
+    def test_lead_shape(self):
+        """실제 영상 속 앞차의 폭과 지붕(bev_lead.js)."""
+        self.run_js("check_bev_lead.mjs")
 
     def test_page_reads_what_the_server_says(self):
         """bev_data.js NEEDS의 필드가 /api/bev 레이아웃에 다 있어야 한다(빠지면 페이지가 그리지 않는다). ControlState
@@ -1762,6 +1828,75 @@ class BevTest(unittest.TestCase):
             return first
 
         self.assertEqual(BEV_FRAME.unpack_from(asyncio.run(take()))[1:3], (0, 0))
+
+    def test_camera_stream_sends_new_images_and_keeps_asking(self):
+        """카메라 스트림은 새 영상만 크기 그대로 보내고, 없으면 빈 조각을 보내며, 도는 동안 streamd에 요청을 남긴다."""
+        def image(value, size):
+            return bytes([value]) * (CAMERA_JPEG_HEADER_SIZE + size)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path, request = Path(directory) / "camera", Path(directory) / "request"
+            stopping = [False]
+            publish(path, image(9, 50), stamp=boottime_ns() - 2_000_000_000)  # 지난번에 보던 영상
+
+            async def take():
+                frames = camera_frames(str(path), request, idle_s=0.05, stopping=lambda: stopping[0])
+                chunks = [await anext(frames)]
+                asked = int(request.read_text())
+                for seq, size in ((4, 100), (6, 30)):
+                    publish(path, image(seq, size), seq=seq)
+                    chunks.append(await anext(frames))
+                chunks.append(await anext(frames))
+                stopping[0] = True
+                with self.assertRaises(StopAsyncIteration):
+                    await asyncio.wait_for(anext(frames), 1.0)
+                return asked, chunks
+
+            asked, chunks = asyncio.run(take())
+            self.assertLess(boottime_ns() - asked, 5_000_000_000)
+        for chunk in chunks:
+            self.assertEqual(CAMERA_CHUNK.unpack_from(chunk), (CAMERA_CHUNK_MAGIC, len(chunk) - CAMERA_CHUNK.size))
+        self.assertEqual([chunk[CAMERA_CHUNK.size:] for chunk in chunks], [b"", image(4, 100), image(6, 30), b""])
+
+    def test_camera_stream_sends_every_gyro_batch(self):
+        """공유 메모리에는 마지막 자이로 묶음만 있다. 영상 하나를 보내느라 막힌 동안 나온 묶음도 빠짐없이, 영상보다 먼저
+        보내야 한다. 전에 돌던 imud의 묵은 묶음은 보내지 않는다."""
+        def batch(value):
+            return bytes([value]) * IMU_BATCH_SIZE
+
+        with tempfile.TemporaryDirectory() as directory:
+            path, imu, request = (Path(directory) / name for name in ("camera", "imu", "request"))
+            stopping = [False]
+            publish(imu, batch(9), stamp=boottime_ns() - 2_000_000_000)
+            image = bytes(CAMERA_JPEG_HEADER_SIZE + 10)
+            publish(path, image, seq=2)
+            gathered = deque()  # 스트림이 옮겨 둔 묶음
+
+            async def take():
+                frames = camera_frames(str(path), request, idle_s=30.0, stopping=lambda: stopping[0], imu_path=str(imu))
+                chunks = [await anext(frames)]
+                # imud가 다시 돈다. 여기부터는 페이지가 첫 영상을 받는 동안이다. 시험하는 컴퓨터가 바쁘면 옮기는 것도
+                # 늦으므로, 옮길 때까지 같은 묶음을 지금 시각으로 다시 낸다
+                give_up = boottime_ns() + 20_000_000_000
+                for count, seq in enumerate((2, 4, 6, 8), 1):
+                    while len(gathered) < count:
+                        self.assertLess(boottime_ns(), give_up, "a gyro batch was never taken")
+                        publish(imu, batch(seq), seq=seq)
+                        await asyncio.sleep(0.02)
+                publish(path, image, seq=4)
+                chunks += [await anext(frames) for _ in range(5)]
+                stopping[0] = True
+                with self.assertRaises(StopAsyncIteration):
+                    await asyncio.wait_for(anext(frames), 1.0)
+                await asyncio.sleep(0)
+                return chunks, len(asyncio.all_tasks())
+
+            with mock.patch("scripts.web_console.bev_camera.deque", return_value=gathered):
+                chunks, tasks = asyncio.run(take())
+        heads = [CAMERA_CHUNK.unpack_from(chunk) for chunk in chunks]
+        self.assertEqual([magic for magic, _ in heads], [CAMERA_CHUNK_MAGIC] + [GYRO_CHUNK_MAGIC] * 4 + [CAMERA_CHUNK_MAGIC])
+        self.assertEqual([chunk[CAMERA_CHUNK.size:] for chunk in chunks[1:5]], [batch(seq) for seq in (2, 4, 6, 8)])
+        self.assertEqual(tasks, 1, "the gyro reader ends with the stream")
 
 
 # ------------------------------------------------------------ 페이지 파일

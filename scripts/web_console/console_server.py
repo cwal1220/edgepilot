@@ -21,12 +21,14 @@ API(받지 않는 요청은 상태 코드와 {"detail": {"code": 문구 키, 자
   POST  /api/recordings/delete   주행 기록 지우기 {"names": [...]}(쓰는 중이거나 옮기는 중인 것은 받지 않는다)
   GET   /api/bev                 BEV가 읽는 필드 위치
   GET   /api/bev/stream          BEV 스트림(ModelState·ControlState 페이로드)
+  GET   /api/bev/camera          BEV의 실제 영상 보기에 쓰는 카메라 스트림(JPEG)
   GET   /static/{path}           페이지 파일
 """
 from __future__ import annotations
 
 import argparse
 import gzip
+import socket
 from typing import Any, Callable, Dict, List, Literal
 
 # 이 모듈은 서버를 띄울 때(__main__)만 import된다. tests/check_web_console.py는 나머지 모듈만 stdlib으로 쓴다.
@@ -38,6 +40,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .backlight import DisplayBacklight
+from .bev_camera import camera_frames
 from .bev_stream import bev_frames, bev_layout
 from .calibration_control import CalibrationControl
 from .driving_models import DrivingModels
@@ -49,6 +52,11 @@ from .process_status import ProcessStatus
 from .recordings import Recordings
 from .refusal import Refusal
 from .static_assets import StaticAssets
+
+
+# 연결마다 커널이 쥐고 있을, 아직 보내지 않은 바이트. 정하지 않으면 Wi-Fi가 느려진 동안 카메라 영상이 1 MB(6장)
+# 넘게 쌓여, 건너뛰고 새것을 보내야 할 스트림(bev_camera.py)이 1초 늦은 영상을 차례로 보낸다(보드에서 잼, 12-26).
+UNSENT_LIMIT_BYTES = 64 * 1024
 
 
 class ParamPatch(BaseModel):
@@ -202,6 +210,11 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
         return StreamingResponse(bev_frames(stopping=stopping), media_type="application/octet-stream",
                                  headers={"Cache-Control": "no-store"})
 
+    @application.get("/api/bev/camera")
+    async def get_bev_camera():
+        return StreamingResponse(camera_frames(stopping=stopping), media_type="application/octet-stream",
+                                 headers={"Cache-Control": "no-store"})
+
     return application
 
 
@@ -213,6 +226,9 @@ def main() -> None:
     server: uvicorn.Server | None = None
     application = create_app(stopping=lambda: server is not None and server.should_exit)
     # 접근 로그는 끈다: 열린 페이지마다 1~2초 폴링 한 번에 한 줄씩 로그(SD의 journal)에 쌓인다.
-    server = uvicorn.Server(uvicorn.Config(application, host=args.host, port=args.port, log_level="info",
-                                           access_log=False))
-    server.run()
+    config = uvicorn.Config(application, host=args.host, port=args.port, log_level="info", access_log=False)
+    server = uvicorn.Server(config)
+    listener = config.bind_socket()
+    # 받은 연결이 이 값을 물려받는다
+    listener.setsockopt(socket.IPPROTO_TCP, socket.TCP_NOTSENT_LOWAT, UNSENT_LIMIT_BYTES)
+    server.run(sockets=[listener])

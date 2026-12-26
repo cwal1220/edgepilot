@@ -143,6 +143,7 @@ Panda's health confirm that configuration
 | `EDGEPILOT_ENABLE_WEB_CONSOLE=0\|1` | the value of `EDGEPILOT_ENABLE_CONTROL` | Starts the web console (FastAPI, `web_console/`) with the manager. |
 | `EDGEPILOT_CALIBRATION_RESET_PATH` | `/dev/shm/edgepilot_calibration_reset` | The request file behind the web console's calibration reset. `modeld` checks it every second; when it exists, `modeld` deletes it and restarts calibration from the beginning. Both sides read the same variable. |
 | `EDGEPILOT_LANE_CHANGE_REQUEST_PATH` | `/dev/shm/edgepilot_lane_change_request` | The command file behind the web console's lane-change card. `controlsd` reads and removes it every 0.1 s, and once at start so that a command left while it was down is not carried out. Both sides read the same variable. |
+| `EDGEPILOT_CAMERA_STREAM_REQUEST_PATH` | `/dev/shm/edgepilot_camera_stream_request` | The request file behind the BEV's [camera view](bev-camera.md). The web console writes the time to it every second while a page shows the view, and `streamd` sends images until 3 s after the last one. Both sides read the same variable. |
 
 `overlayd` turns the backlight on at start (`pwmchip0/pwm3`, level from
 `maix_backlight_value` in `/boot/configs` and `disp_max_backlight` in
@@ -320,9 +321,10 @@ flowchart LR
     class steering,vehicle,cruise,rec,device,sj,mj,lcr,reset,dj,aj,rj,flash proc
 ```
 
-The BEV tab writes nothing. The three request files sit in `/dev/shm`:
+The BEV tab changes nothing. The three request files sit in `/dev/shm`:
 `modeld` acts on the calibration reset, `pandad` on the flash request and
-`controlsd` on the lane-change request.
+`controlsd` on the lane-change request. While the BEV shows the camera view, the
+web console also asks `streamd` for images through a fourth.
 
 ### Vehicle tab
 
@@ -389,6 +391,9 @@ a column beside the view, or under it below 900 px wide, so they never cover
 the road. Over the view are only the view and layer buttons and the chips along
 the bottom.
 
+- **Camera view.** The Camera button paints the road and its surroundings from
+  the camera's own images ([BEV camera](bev-camera.md)). The Chase view
+  behind the car suits it best.
 - **Road height.** The ground, its grid and distance labels, the lines, the path
   and the lead follow the road's height as the model sees it, so hills rise and
   fall instead of lying flat (`web_console/static/bev_road.js`). The ego car
@@ -402,11 +407,31 @@ the bottom.
     ahead.
   - **Left and right** are not told apart: the two ego lines differ by less
     than 6 cm in 95% of frames.
-  - **Past the drawn reach** the road stays at its last height.
+  - **Steady.** The road drawn is not one frame's. The page collects the bends
+    of the road over the distance driven, from every frame that saw them, and
+    starts level at the car. When the car dips its nose the model sees the whole
+    road tip, but no bend, so the road does not bob with the springs. Hills
+    stay.
+  - **Past 89 m** the road stays at its last height.
 
   On the 2026-09 to 11 drives, the road 48 m ahead stood up to 3.6 m above and
   3.5 m below the car. On the steepest downhills the model also widens the lane
   at 48 m by 5-15%. That is in its output, so the BEV shows it too.
+- **Lines beside the car.** The camera sees the road from about 5 m ahead of the
+  bumper. Nearer than that the model guesses, and its lines bend towards the
+  car. The BEV draws that part where the same line was when it had just come
+  into the image, moved by how far the car has driven since
+  (`web_console/static/bev_memory.js`), and carries the lines on 10 m past the
+  bumper. Road edges get the same.
+
+  | Beside the bumper | Model | As drawn |
+  | --- | --- | --- |
+  | Ego lines | 3-6 cm towards the car, 20 cm in a tight ramp | within 3 cm |
+  | Outer lines | 24-40 cm towards the car | within 10 cm |
+
+  Measured on six stretches of the 2026-11 and 12 drives against the paint in
+  the images. City was the exception: there both sat 6 cm inside. The planner
+  still gets the model's own points; the raw lines show them.
 - **Steadied ego lines.** The two ego lines are drawn as the planner sees them:
   `web_console/static/lane_filter.js` runs the planner's lane-line filter on the
   capture times and on `controlsd`'s speed and measured curvature
@@ -490,6 +515,7 @@ shows in its language. Each live state carries `available` (there is one),
 | `POST /api/recordings/delete` | delete routes, `{"names": [...]}`; nothing is deleted if one name is not a route (400), unknown (404) or still being written or moved (409) |
 | `GET /api/bev` | where the fields the BEV reads sit |
 | `GET /api/bev/stream` | the BEV stream (`ModelState` and `ControlState` payloads) |
+| `GET /api/bev/camera` | the camera images of the BEV's [camera view](bev-camera.md), as JPEG |
 | `GET /static/{path}` | the page's files |
 
 ## Production defaults
@@ -516,6 +542,7 @@ under [`manager.py`](runtime.md#managerpy).
 - [Lead flow](lead-flow.md): the lead track drawn in the BEV and used by the
   vision cruise
 - [Lane-line filter](lane-line-filter.md): the steadied ego lines
+- [BEV camera](bev-camera.md): the BEV drawn from the camera's images
 - [Departure alerts](departure-alerts.md): which events alert
 - [HUD](hud.md): what `overlayd` draws on the LCD
 - [Rehearsal](rehearsal.md): replaying a recorded route through the runtime
