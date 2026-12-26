@@ -206,6 +206,11 @@ public:
 
     void set_split(const LaneSplitConfig &config) { split_ = config; }
 
+    // Laneless 모드에서 이번 프레임에 차선 경로가 갖는 몫(0~1). 0이면 모델 경로만 쓴다.
+    double laneless_share(double v_ego) const {
+        return laneless_share_ * std::clamp((v_ego * 3.6 - split_.laneless_min_kph) / kLanelessFadeInKph, 0.0, 1.0);
+    }
+
     std::array<std::array<double, 3>, kTrajectorySize> lane_path(
         const std::array<double, kTrajectorySize> &path_t,
         std::array<std::array<double, 3>, kTrajectorySize> path) const {
@@ -279,17 +284,48 @@ private:
     // 프레임에 갈라지는 중인지(split_active_)를 보고 멈추므로 가중 다음에 갱신한다. 꺼지면 목표 가중이 0이라 남은
     // 가중이 초당 kSplitRatePerS로 빠진다.
     void update_split(const std::array<double, kTrajectorySize> &width, double v_ego, int blinker) {
+        if (!split_.follow_blinker) blinker = 0;
         update_split_side(blinker);
         const double target = split_target_weight(width, v_ego);
         update_split_weight(target);
         split_active_ = target > 0.0 || split_weight_ > 0.0;
         update_split_reference(width[0], v_ego);
+        update_laneless_share(blinker);
+    }
+
+    // Laneless 모드의 차선 경로 몫(laneless_share_). 갈라지는 동안 가중을 따라 오르고, 가중이 빠지기 시작하면
+    // laneless_hold_s만큼 그대로 둔 뒤 kLanelessReleasePerS로 가중까지 내린다. 차선이 흐려지거나(Lane 모드가 모델
+    // 경로로 가는 판정값), 차선을 바꾸거나, 직진 차로를 지키는 중에 왼쪽 깜빡이를 켜거나, 기능을 끄면 기다리지 않고
+    // kSplitRatePerS로 내린다.
+    void update_laneless_share(int blinker) {
+        if (!split_.laneless) {
+            laneless_share_ = laneless_hold_left_s_ = 0.0;
+            return;
+        }
+        if (split_weight_ > 0.0 && split_weight_ >= laneless_share_) {
+            laneless_share_ = split_weight_;
+            laneless_hold_left_s_ = split_.laneless_hold_s;
+            laneless_side_ = split_anchor_side_;
+            return;
+        }
+        double rate = kLanelessReleasePerS;
+        const bool wants_pocket = blinker < 0 && laneless_side_ > 0;
+        if (!split_.enabled || wants_pocket || lane_change_scale_ < 1.0 ||
+            mean_switch_probability() <= kFallbackEnterProbability) {
+            laneless_hold_left_s_ = 0.0;
+            rate = kSplitRatePerS;
+        } else if (laneless_hold_left_s_ > 0.0) {
+            laneless_hold_left_s_ -= kDtMdl;
+            return;
+        }
+        laneless_share_ = std::max(split_weight_, laneless_share_ - rate * kDtMdl);
     }
 
     // 도로 끝 차로인지: 바깥 선(lanes 0, 3) 확률을 0.5초 거른 값이 kSplitEdgeProb 밑이면 그쪽 끝이고
     // kSplitNotEdgeProb 위면 아니다. 가장 왼쪽 차로는 오른쪽 선에, 가장 오른쪽 차로는 왼쪽 선에 붙인다(갈라져 생기는
     // 차로는 끝 쪽에 생긴다). 양쪽 다 끝이면(1차로 도로) 붙이지 않는다. 아직 쓰지 않은 깜빡이가 끝 쪽을 가리키면
-    // 그쪽 선에 붙는다(LaneSplitConfig::follow_blinker).
+    // 그쪽 선에 붙는다(LaneSplitConfig::follow_blinker). Laneless 모드는 왼쪽 포켓에서만 붙인다: 가장 왼쪽 차로의
+    // 오른쪽 선, 왼쪽 깜빡이를 켰으면 왼쪽 선(LaneSplitConfig::laneless).
     void update_split_side(int blinker) {
         const auto edge = [](double prob, bool was) {
             return prob < kSplitEdgeProb ? true : prob > kSplitNotEdgeProb ? false : was;
@@ -297,7 +333,9 @@ private:
         left_edge_ = edge(outer_left_prob_.value(), left_edge_);
         right_edge_ = edge(outer_right_prob_.value(), right_edge_);
         split_side_ = left_edge_ == right_edge_ ? 0 : left_edge_ ? 1 : -1;
-        if (split_.follow_blinker && blinker != 0 && (blinker < 0 ? left_edge_ : right_edge_)) split_side_ = blinker;
+        if (blinker != 0 && (blinker < 0 ? left_edge_ : right_edge_)) split_side_ = blinker;
+        // 오른쪽 끝의 갈라짐(1차로 도로에서 오른쪽 깜빡이를 켠 것도)이면 Laneless 모드는 붙이지 않는다
+        if (split_.laneless && (split_side_ > 0 ? right_edge_ : !left_edge_)) split_side_ = 0;
     }
 
     // 목표 가중: 앞 거리 v·lookahead_s(최소 kSplitMinLookaheadM)의 폭이 기준 폭을 넘은 만큼이다. excess_start_m에서 0,
@@ -368,6 +406,9 @@ private:
     static constexpr double kSplitRefDownRcS = 0.5;      // 기준 폭이 좁아지는 쪽 시정수(s)
     static constexpr int kSplitRefLostFrames = 20;       // 선이 이만큼(모델 20 Hz로 1초) 흐리면 기준 폭을 버린다
     static constexpr double kSplitMaxDistanceM = 150.0;  // 이보다 길게 넓으면 갈라짐이 아니라 넓은 차로로 본다
+    // Laneless 모드의 차선 경로 몫(laneless_share)
+    static constexpr double kLanelessFadeInKph = 10.0;   // laneless_min_kph부터 이만큼 위에서 다 켠다
+    static constexpr double kLanelessReleasePerS = 1.0;  // 유지 시간이 끝난 뒤 모델 경로로 돌아가는 속도(1/s)
     // 유효 확률 변화율 상한(1/s). 0→1에 0.5초.
     static constexpr double kProbRatePerS = 2.0;
     // 대체 판정이 std를 보는 창(모델 20 Hz로 0.5초)
@@ -420,6 +461,9 @@ private:
     double split_ref_width_ = 0.0;  // 기준 폭(가까운 폭을 거른 값)
     bool split_ref_valid_ = false;
     int split_ref_lost_frames_ = 0;
+    double laneless_share_ = 0.0;        // Laneless 모드의 차선 경로 몫(차속을 보기 전)
+    double laneless_hold_left_s_ = 0.0;  // 그 몫을 더 유지할 시간(s)
+    int laneless_side_ = 0;              // 그 몫이 오를 때 붙인 쪽(split_anchor_side_)
 };
 
 // MPC 노드 시각의 기준 횡위치와 heading.
@@ -467,6 +511,7 @@ MpcReferences mpc_references(const std::array<std::array<double, 3>, kTrajectory
 
 LaneSplitConfig lane_split_config(const SteeringParams &steering) {
     LaneSplitConfig config;
+    config.laneless = steering.laneless_mode;
     config.enabled = steering.lane_split_anchor;
     config.follow_blinker = steering.lane_split_follow_blinker;
     return config;
@@ -498,11 +543,20 @@ struct LateralPlanner::Impl {
         }
 
         lane_planner.update_probabilities(v_ego, desire_helper.fresh_blinker());
-        if (laneless_mode) return upstream_target(model, v_ego, measured_curvature);
-        // 여기부터는 Lane 모드다(laneless 모드는 위에서 upstream_target으로 끝난다).
-        const bool use_model_path = update_path_source();
+        // Laneless 모드는 upstream_target으로 끝난다. 왼쪽 포켓이 갈라지는 동안만 아래 Lane 모드 계산으로 차선 경로를
+        // 그 몫만큼 섞는다(LaneSplitConfig::laneless).
+        bool use_model_path = true;
+        if (laneless_mode) {
+            const double lane_share = lane_planner.laneless_share(v_ego);
+            if (lane_share <= 0.0) return upstream_target(model, v_ego, measured_curvature);
+            plan_mix = 1.0 - lane_share;
+        } else {
+            use_model_path = update_path_source();
+        }
         const MpcReferences references = mpc_references(lane_planner.lane_path(path_t, path), path_t, v_ego);
         solve_lane_mpc(references, v_ego, measured_curvature, path_t);
+        // 풀이가 실패하면 Laneless 모드는 모델 경로로 간다
+        if (laneless_mode && invalid_count > 0) return upstream_target(model, v_ego, measured_curvature);
 
         // 모델 경로 쪽 목표. 섞는 동안 MPC는 실제로 낸 곡률에서 다음 해를 시작해 되돌아올 때 튀지 않는다.
         const double model_weight = plan_mix;
@@ -518,8 +572,9 @@ struct LateralPlanner::Impl {
                                 model_weight * interp(kDtMdl, times.data(), model_curvatures.data(), times.size());
         }
 
-        finish_target(model, model_weight >= 1.0 || invalid_count < 2, use_model_path,
-                      use_model_path ? 0.0 : lane_planner.d_prob(), references.y[1], &target);
+        const double lane_weight = laneless_mode ? 1.0 - model_weight : use_model_path ? 0.0 : lane_planner.d_prob();
+        finish_target(model, model_weight >= 1.0 || invalid_count < 2, use_model_path, lane_weight, references.y[1],
+                      &target);
         for (int i = 0; i < kLateralControlN; ++i) {
             target.psis[i] = static_cast<float>(mpc.nodes()[i].psi);
             target.curvatures[i] = static_cast<float>(mpc.nodes()[i].curvature);
@@ -648,7 +703,8 @@ struct LateralPlanner::Impl {
         target->blinker_request = desire_helper.blinker_request();
     }
 
-    // laneless 모드 = openpilot 메인의 get_curvature_from_plan. 차선·MPC·경로 오프셋 없이
+    // laneless 모드 = openpilot 메인의 get_curvature_from_plan. 왼쪽 포켓이 갈라지는 동안만 update가 차선 경로를
+    // 섞는다(LaneSplitConfig::laneless). 차선·MPC·경로 오프셋 없이
     // 모델 plan의 yaw와 yaw rate를 그대로 목표로 넘긴다. 컨트롤러의 lag_adjusted_curvature가
     // 같은 식 2·ψ(t_d)/(v·t_d) − ψ̇(0)/v를 t_d = 조향 지연 + 실측 plan 나이 + 읽기 앞섬에서 적용한다
     // (메인은 t_d = lateralDelay + 프레임 지연 50 ms + 25 ms). 경로 오프셋은 laneless에서

@@ -101,7 +101,8 @@ struct SteeringParams {
     float lane_change_min_speed_kph = 30.0f;
     // Lane 모드에서 도로 끝 차로가 넓어지며 갈라질 때(좌회전 포켓, 우회전 차로, 버스베이) 두 선의 가운데 대신 이어지는
     // 선(가장 왼쪽 차로는 오른쪽 선, 가장 오른쪽 차로는 왼쪽 선)에서 넓어지기 전 폭의 절반을 따른다
-    // (params/README.md의 lane_split_anchor, planning/lateral_planner.h의 LaneSplitConfig).
+    // (params/README.md의 lane_split_anchor, planning/lateral_planner.h의 LaneSplitConfig). Laneless 모드에서는 왼쪽
+    // 포켓에서만, 그동안만 모델 경로 대신 이렇게 간다.
     bool lane_split_anchor = true;
     // lane_split_anchor가 켜져 있을 때, 아직 쓰지 않은 깜빡이를 도로 끝 쪽으로 켜면 이어지는 선 대신 그쪽 선을 따라
     // 갈라지는 차로(포켓, 우회전 차로, 출구)로 간다. 차선 변경이나 회전에 쓴 깜빡이를 켜 둔 것은 보지 않는다

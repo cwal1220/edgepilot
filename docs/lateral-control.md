@@ -27,6 +27,7 @@ Each rule, where it lives, and where its evidence is:
 | --- | --- | --- |
 | Lane probability falls with lane width from 4.5 to 5.5 m (upstream 4 to 5 m) | `lateral_planner.cc`, lane probabilities | [Lane width](#lane-width) |
 | An edge lane that widens keeps to the line that continues, or with a fresh blinker toward the split follows it | `lateral_planner.cc`, `LaneSplitConfig` | [Lane splits](#lane-splits) |
+| Laneless mode follows that lane path too, but only while a left pocket opens beside the leftmost lane and for 1.5 s after | `lateral_planner.cc`, `laneless_share` | [Left pockets in Laneless mode](#left-pockets-in-laneless-mode) |
 | The switch to the model path reads the smallest lane std of the last 0.5 s, on a 0.25 to 0.5 band | `lateral_planner.cc`, `switch_std_mod` | [Lane std](#lane-std) |
 | Without lanes the target is the plan-yaw law, mixed in over 0.5 s and out over 0.25 s | `lateral_planner.cc`, `update_path_source` | [Model path](#model-path) |
 | The lane MPC starts from 25 % measured curvature | `kMeasuredCurvatureSeed` | [Lane MPC](#lane-mpc) |
@@ -150,6 +151,66 @@ the continuing line alone (0.7–0.9 on 45 and 39) and the model path pulls
 toward the middle. It took 2–4 cm more on 45 and 39, made the desired
 curvature busier there and held the wrong line at one exit, so it was left
 out.
+
+### Left pockets in Laneless mode
+
+The model's path drifts toward a left-turn pocket while it opens, and Laneless
+mode has nothing against it. On the same road on 2026-11-29 (61) and
+2026-12-26 (69) the car left the through lane's centre by more than 40 cm at
+the same places, up to 1.1 m at 62 km/h, two different models alike.
+
+So while a pocket opens beside the leftmost lane, Laneless mode follows the
+anchored lane path of [Lane splits](#lane-splits), solved by the same lane MPC
+and mixed with the model's path by the anchor weight. When the weight starts
+to fall the share stays for 1.5 s and then goes back to the model over 1 s.
+It is off below 25 km/h and full from 35. A lane change or faint lines hand
+back to the model in 0.5 s, and so does a left blinker that comes on after the
+divider. A fresh left blinker while the lane widens turns the anchor round, as
+in Lane mode: the path follows the left line toward the pocket. The settings
+are Lane mode's, `lane_split_anchor` and `lane_split_follow_blinker`; with the
+first off, the command is bit-identical to the model path.
+
+Closed-loop replay, largest distance from the through lane's centre at the
+four splits of 2026-12-26, cm:
+
+| Split | Model path | With the lane path | Lane mode |
+| --- | ---: | ---: | ---: |
+| 1 | 52 | 28 (28–35) | 32 |
+| 2 | 63 | 48 | 45 |
+| 3 | 114 | 47 (47–64) | 45 |
+| 4 | 55 | 30 (28–31) | 30 |
+
+The through lane itself shifts right by about 0.65 m at the third. At the
+first the wheel turns faster than before (14 against 9 °/s).
+
+`replay_closed_loop` moves the model's positions with the simulated car but
+not its yaw, so in Laneless mode nothing brings that car back. These figures
+come from a copy of the tool in which the model plans its way back from the
+offset over 3.5 s, the time measured on the recordings (the range is 2.5 to
+5 s). That is an assumption about the model, and the rule was chosen on these
+drives, so it still has to be confirmed on the road.
+
+On seven Laneless drives (92 min, mostly town, no motorway) it moved the car
+by more than 30 cm 12 times: 11 closer to the lane's centre, one the same.
+Among the smaller moves one place got worse, 48 to 55 cm.
+
+- Without the hold the third split came out between 51 and 101 cm depending on
+  the assumed return time: the model's path still leans toward the pocket when
+  the divider appears. Holds of 1.5, 3 and 5 s gave the same result.
+- Anchoring the rightmost lane too made five places worse, exit ramps and
+  right-turn lanes among them (up to 93 cm away from the ramp the model was
+  taking), so Laneless mode leaves that side alone.
+
+The left blinker was replayed by switching it on, hands off, at 15 pockets the
+seven drives and the one of 2026-12-26 had passed in the through lane. The car
+moved toward the pocket as far as in Lane mode (within 5 cm at 12, 7–17 cm
+less at 3), but when the divider came into view it was past the divider's line
+at only 2 of the 15. What the model would have seen from there is not known.
+So the blinker alone does not reliably take the car into a pocket in either
+mode; a push on the wheel starts the lane change. In 27 drives (15 h) replayed
+in Laneless mode the rule acted for more than a second four times: once on a
+blinker set early for the next junction, once on a one-touch blinker, which
+moved the car 0.2 m left and back, and twice where the driver took the wheel.
 
 ### Lane std
 

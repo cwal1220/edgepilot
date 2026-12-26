@@ -27,6 +27,7 @@ struct LateralPlannerInput {
 // 기준 폭은 가까운 폭을 거른 값이다: 좁아지면 0.5초, 넓어지면 ref_rc_s로 따르고, 갈라지는 동안과 차선 변경 중에는
 // 멈춘다. 그래서 차선 변경 직후 좁은 끝 차로에 앞 차로의 폭을 끌고 오지 않고, 완만한 테이퍼에서 기준이 같이 넓어지지
 // 않는다.
+// Laneless 모드(laneless)에서는 왼쪽 포켓에서만, 그동안만 이 차선 경로를 쓴다. 나머지는 모델 경로다.
 struct LaneSplitConfig {
     bool enabled = true;          // steering.json의 lane_split_anchor
     double excess_start_m = 0.2;  // 앞 폭이 기준 폭보다 이만큼 넓으면 붙이기 시작한다
@@ -37,9 +38,19 @@ struct LaneSplitConfig {
     // 우회전 차로, 출구. 차선 변경이나 회전에 쓴 깜빡이를 켜 둔 것은 보지 않는다. steering.json의
     // lane_split_follow_blinker.
     bool follow_blinker = true;
+    // Laneless 모드다. 왼쪽 포켓에서만 붙인다(깜빡이는 Lane 모드와 같다): 오른쪽 끝 차로(출구 램프, 우회전 차로)에
+    // 붙이면 모델이 가려는 차로에서 멀어진다.
+    bool laneless = false;
+    // 갈라짐이 끝난 뒤(경계선이 보여 가중이 빠지기 시작한 뒤) 차선 경로를 더 따르는 시간(s). 모델 경로는 이때도 포켓
+    // 쪽으로 치우쳐 있어, 바로 놓으면 다시 끌려간다. 그 뒤 1초에 걸쳐 모델 경로로 돌아간다.
+    double laneless_hold_s = 1.5;
+    // 이 속도(km/h)까지는 모델 경로만 쓰고, 10 km/h 위에서 다 켠다. 더 느리면 저속 앞보기
+    // (laneless_min_lookahead_m)가 일하고, 경로가 급하게 꺾인다.
+    double laneless_min_kph = 25.0;
 };
 
-// 설정 파일의 두 키(lane_split_anchor, lane_split_follow_blinker)를 넣은 갈라짐 설정. 나머지는 기본값이다.
+// 설정 파일의 키(laneless_mode, lane_split_anchor, lane_split_follow_blinker)를 넣은 갈라짐 설정. 나머지는
+// 기본값이다.
 LaneSplitConfig lane_split_config(const SteeringParams &steering);
 
 class LateralPlanner {

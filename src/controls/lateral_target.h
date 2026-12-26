@@ -45,7 +45,8 @@ struct LateralTarget {
     uint64_t capture_timestamp_ns = 0;
     bool mpc_solution_valid = false;
     // 이 계획이 모델 경로(plan 방향각)에서 왔다: Laneless 모드이거나, Lane 모드에서 차선이 흐려 모델 경로로 간
-    // 구간이다. 설정(SteeringParams::laneless_mode)과 다르다.
+    // 구간이다. 설정(SteeringParams::laneless_mode)과 다르다. Laneless 모드가 왼쪽 포켓에서 차선 경로를 섞는 동안에도
+    // 참이다(LaneSplitConfig::laneless, 섞은 몫은 lane_d_prob).
     bool uses_model_path = false;
     float target_y_m = 0.0f;
     Desire desire = Desire::None;
@@ -70,7 +71,7 @@ struct LateralTarget {
     float lane_right_prob = 0.0f;
     float lane_left_std = 0.0f;
     float lane_right_std = 0.0f;
-    float lane_d_prob = 0.0f;
+    float lane_d_prob = 0.0f;  // 경로에서 차선의 몫(0~1)
     // 차로 갈라짐 붙이기(LaneSplitConfig)의 가중(0~1)과 붙인 쪽(+1 오른쪽 선, -1 왼쪽 선, 0 없음). 제어에는 쓰지 않는다
     // (replay_closed_loop CSV의 spw, sps, sref).
     float lane_split_weight = 0.0f;
