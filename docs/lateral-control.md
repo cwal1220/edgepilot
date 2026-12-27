@@ -306,8 +306,13 @@ offset of 0.375 m).
 With `lane_keeping_law` on, Lane mode above 30 km/h is steered by a fitted
 law (`LaneKeepingLaw`) and the inverse of the steering plant
 (`TorqueController::inverse_torque`) instead of the lane MPC and the torque
-PID. It is off by default: on 2026-12-27 it had only been judged in replay
-and in simulation, not driven.
+PID. It is off by default: it was judged in replay and in simulation, and
+first driven on 2026-12-27.
+
+**For the KIA K7 YG HEV only.** The weights and the steering plant are
+constants fitted to this car, and nothing learns them while driving. In any
+other car leave the setting off until the plant has been measured on its own
+recordings and the weights fitted again.
 
 **Why.** The MPC decides from one frame. The wheel follows a request about
 0.27 s later and the car's path the wheel 0.11 s later, so for about 0.4 s
@@ -417,9 +422,10 @@ drives:
 - **A second replay** with tools of its own (18 drives, 11 of them the same)
   found 5 to 11 % less sway and 15 to 20 % less torque at 0.7 to 5 Hz.
 - **Lane changes** settle as before (within 0.1 s).
-- **Another car:** with the plant's force off by 15 %, its lag by 25 %, its
-  friction by 30 %, the motor 25 ms or the frame 30 ms later, the gains stay
-  the same. The plant has been confirmed on the road only above 60 km/h.
+- **If this car changes** (tyres, wear): with the plant's force off by 15 %,
+  its lag by 25 %, its friction by 30 %, the motor 25 ms or the frame 30 ms
+  later, the gains stay the same. The plant has been confirmed on the road
+  only above 60 km/h.
 - **On recorded images** (a simulator that shifts the camera's view with the
   car) the lateral acceleration at 0.3 to 0.7 Hz fell by 13 % at 30 to 60 km/h
   and by 24 % above, the wheel's movement by 11 and 13 % and the distance from

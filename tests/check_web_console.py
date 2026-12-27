@@ -538,9 +538,15 @@ class ParamMetadataTest(unittest.TestCase):
             self.assertEqual(documented, runtime_clamps(group), spec["file"])
 
     def test_ui_text_names_no_particular_car(self):
-        """다른 차도 붙일 수 있게 화면 문구는 차종을 말하지 않는다. 한글이 바로 붙는 "K7은"도 잡는다."""
+        """다른 차도 붙일 수 있게 화면 문구는 차종을 말하지 않는다. 한글이 바로 붙는 "K7은"도 잡는다.
+        차로 유지 법칙의 이름과 설명만 뺀다: 한 차에서 잰 상수라 어느 차 것인지 적어야 다른 차에서 켜지 않는다."""
+        car_only = {f"param.steering.lane_keeping_law.{part}" for part in ("label", "description")}
         texts = [json.dumps(PARAM_METADATA, ensure_ascii=False), json.dumps(PARAM_GROUPS, ensure_ascii=False)]
-        texts += [(I18N_DIR / f"{lang}.json").read_text(encoding="utf-8") for lang in LANGUAGES]
+        for lang in LANGUAGES:
+            catalog = json.loads((I18N_DIR / f"{lang}.json").read_text(encoding="utf-8"))
+            self.assertLessEqual(car_only, catalog.keys())
+            texts.append(json.dumps({key: text for key, text in catalog.items() if key not in car_only},
+                                    ensure_ascii=False))
         texts += [path.read_text(encoding="utf-8") for path in STATIC_DIR.glob("*.html")]
         # 페이지 모듈 전부. 자차 모델(bev_ego*.js)만 빼는데, 그 차의 제원과 출처를 주석에 적는다(화면의 글에는 나오지 않는다).
         texts += [path.read_text(encoding="utf-8") for path in page_modules() if not path.name.startswith("bev_ego")]
