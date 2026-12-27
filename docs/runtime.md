@@ -241,8 +241,8 @@ The processes are described in the order data passes through them.
 - runs the openpilot locationd pose filter on the IMU batches, the model's
   camera odometry (`ModelState` pose) and `controlState`, and the lagd
   steering-delay estimate (`src/localization/localization_pipeline.*`)
-- leaves out of lagd the moments the driver holds the wheel or the controller
-  is saturated, as `controlsd` decides them and passes them in
+- leaves out of lagd the moments the driver steers or the controller is
+  saturated, as `controlsd` decides them and passes them in
   `controlState.hud_flags`, like openpilot's `steeringPressed` and
   `lateralControlState.saturated`: the learners' pressed decision (Hyundai's
   150 with the 5-frame hysteresis, the same as torqued's; bit 16, bit 17 marks

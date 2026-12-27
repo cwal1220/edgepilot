@@ -187,15 +187,14 @@ It matches openpilot's alerts:
     it does not disengage. The 3 s keep counting through a stop or a short
     invalid path in between, as in openpilot.
 - **`TAKE CONTROL: STEER UNAVAILABLE`** (openpilot's `steerTempUnavailable`).
-  While engaged, the MDPS reported a fault (MDPS12 `ToiFlt` or `ToiUnavail`),
-  the driver was not holding the wheel, and at least 1.5 s had passed since
-  they let go.
+  While engaged, the MDPS reported a fault (MDPS12 `ToiFlt` or `ToiUnavail`)
+  and the driver had not been steering for at least 1.5 s.
   - During the fault, steering rests (torque 0, the request bit off) and
     engaging is refused. If the fault does not clear within 3 s, control
     disengages.
-  - If the fault came while the driver was holding the wheel, had just let
-    go, or the car was stopped, only `STEERING FAULT` shows, with no warning
-    of a disengage, and steering resumes when the fault clears.
+  - If the fault came while the driver was steering or had just stopped, or
+    the car was stopped, only `STEERING FAULT` shows, with no warning of a
+    disengage, and steering resumes when the fault clears.
 - **`TAKE CONTROL: MODEL LOST / CAR STALE / PLAN STALE / PLAN INVALID /
   PANDA CTRL OFF`.** An input stopped while engaged: the model went stale or
   invalid, the car's CAN went stale, the plan went stale or invalid, or the

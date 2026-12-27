@@ -351,12 +351,13 @@ sway fell by 16 to 19 % there.
 **When it steers.** After 3 s of steady lane following it comes in over 1 s.
 Its share is full from 35 km/h, with the lane's centre within 0.2 m of the
 car over the next 0.45 s, and below 2.2 m/s², and falls to none at 30 km/h,
-0.4 m and 2.7 m/s². Outside these limits, in a lane change, under the
-driver's hand and on the model path the MPC and the PID take over within
-0.5 s, and so they do when the law is switched off or Laneless mode is chosen
-while it steers. `controlState.hud_flags` bit 20 marks the ticks in which it
-steers; lagd does not learn from them and keeps the delay it has saved, so
-switch the law on only after lagd has settled.
+0.4 m and 2.7 m/s². Outside these limits, in a lane change, while the driver
+turns the wheel (`steering_pressed_threshold`; a resting hand is not enough)
+and on the model path the MPC and the PID take over within 0.5 s, and so they
+do when the law is switched off or Laneless mode is chosen while it steers.
+`controlState.hud_flags` bit 20 marks the ticks in which it steers; lagd does
+not learn from them and keeps the delay it has saved, so switch the law on
+only after lagd has settled.
 
 **Handing over.** Both sides run all the time, and the integral of the one
 that does not steer follows the torque that is sent, with a time constant of
