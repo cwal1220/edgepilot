@@ -6,7 +6,7 @@ import {createDrivingModelCard} from "./driving_model_card.js";
 import {LANGUAGES, lang, setLanguage, t} from "./i18n.js";
 import {createLaneChangeCard} from "./lane_change_card.js";
 import {createPandaCard} from "./panda_card.js";
-import {loadParams, params} from "./param_state.js";
+import {isOutdated, loadParams, params} from "./param_state.js";
 import {createParamView} from "./param_view.js";
 import {createRecordingsCard} from "./recordings_card.js";
 import {el, pollJson, toast} from "./ui.js";
@@ -76,9 +76,14 @@ function route() {
   show(id);
 }
 
-// 파라미터를 (다시) 읽고 탭을 만든다. 다시 읽을 때는 파라미터를 쓰는 화면을 버리고 새로 만든다.
+// 파라미터를 (다시) 읽고 탭을 만든다. 다시 읽을 때는 파라미터를 쓰는 화면을 버리고 새로 만든다. 페이지를 연 뒤 새
+// 버전이 떴으면 페이지째 다시 연다(탭은 주소의 #에 남는다).
 async function load() {
   await loadParams();
+  if (isOutdated()) {
+    window.location.reload();
+    return;
+  }
   if (current) view(current).stop();
   for (const tab of tabs) if (!tab.keep) views.delete(tab.id);
   tabs = tabSpecs();
@@ -187,8 +192,12 @@ document.getElementById("reload").addEventListener("click", async () => {
     toast(t("app.reload_failed", {error: error.message}), {failed: true});
   }
 });
+// 새 버전이 떴으면 누른 탭을 새 페이지로 연다(보드가 답하지 않으면 이 페이지로). 보던 탭에서 저절로 다시 열지는 않는다:
+// 스크롤이 맨 위로 돌아가, 설정을 누르려던 손가락이 조향 탭 맨 위의 차선 변경 버튼을 누를 수 있다.
 window.addEventListener("hashchange", () => {
-  if (tabs.length) route();
+  if (!tabs.length) return;
+  if (isOutdated()) load().catch(route);
+  else route();
 });
 
 statusPolling.start();

@@ -840,8 +840,10 @@ only in the board build, against `deps/ax630` from
     remembers).
   - `i18n.js` and `i18n/ko.json`, `i18n/en.json`: the language choice and
     every text on screen, in Korean and English.
-  - `param_state.js`, `param_editor.js` (the controls, saving and the item
-    card) and `param_view.js` (the parameter tabs).
+  - `param_state.js` (the parameters as the server last gave them, and
+    whether an update has replaced this page), `param_editor.js` (the
+    controls, saving and the item card) and `param_view.js` (the parameter
+    tabs).
   - `vehicle_view.js` (the vehicle characteristics tab: learned and manual
     values side by side), `panda_card.js`, `lane_change_card.js` and
     `driving_model_card.js` (the lane-change and driving model cards on the
@@ -908,8 +910,8 @@ only in the board build, against `deps/ax630` from
   Python checks `check_web_console.py`, `check_manager.py`,
   `check_recording_reader.py`, `check_drive_summary.py` and `check_docs.py`,
   registered beside them.
-  `check_web_console.py` also runs
-  `check_bev_lane_filter.mjs`. `scripts/run_host_tests.sh` runs them all. See
+  `check_web_console.py` also runs the page's own checks, `check_*.mjs`.
+  `scripts/run_host_tests.sh` runs them all. See
   [Host tests](../tests/README.md).
 - `tests/check_docs.py`: the documentation check run by `ctest`. It checks the
   title, the back link, links and anchors, the wrapping, the language and the

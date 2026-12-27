@@ -294,6 +294,11 @@ it, and only the tab on screen polls the board. Parameter tabs search, show
 only the changed items, mark each item's default and put it back with one
 press. A value is written as soon as it is changed.
 
+A page left open over an update reloads itself at the next tab change once it
+has seen that the new version's items or ranges differ; the header's reload
+button does it at once. After any other update (texts or code alone), refresh
+the page in the browser.
+
 | Tab | Address | Holds |
 | --- | --- | --- |
 | Steering | `#steering` | the lane-change card, the path mode (Laneless), the driving model card, the controller tuning and the lane-change minimum speed; searching it for a moved value links to Vehicle |

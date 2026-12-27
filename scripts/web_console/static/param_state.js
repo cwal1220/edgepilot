@@ -5,6 +5,10 @@ import {codeText, has, t} from "./i18n.js";
 import {api} from "./ui.js";
 
 let snapshot = null;
+// 이 페이지가 그리는 항목의 정의(탭 구성과 메타데이터). 서버가 다른 정의를 내면 페이지를 연 뒤 새 버전이 뜬 것이다
+// (outdated).
+let definitions = null;
+let outdated = false;
 // 값이 저장될 때마다 부르는 함수들(다른 항목의 값에 따라 바뀌는 안내를 다시 고른다). 화면은 스냅샷을 다시 읽을 때
 // 새로 만들어지므로 그때 비운다.
 let changeListeners = new Set();
@@ -38,8 +42,21 @@ function describe(group, key, meta) {
   };
 }
 
+// 읽은 답이 새 버전의 것인지 본다. 그런 답은 쓰지 않는다: 화면 코드와 문구는 페이지를 열 때만 받으므로, 모르는 항목이
+// 섞이면 탭을 만들다 멈춘다. 기본값은 견주지 않는다: 파일이라 설치하는 동안 옛 프로세스가 새 기본값을 낸다.
+function checkVersion(answer) {
+  const next = JSON.stringify([answer.groups, answer.vehicle_tab, answer.metadata]);
+  definitions ??= next;
+  outdated = next !== definitions;
+}
+
+// 페이지를 다시 열어야 하는가(console.js가 연다)
+export const isOutdated = () => outdated;
+
 export async function loadParams() {
   const next = await api.get("/api/params");
+  checkVersion(next);
+  if (outdated) return;
   for (const [id, group] of Object.entries(next.groups)) {
     group.label = t(`group.${id}.label`);
     group.note = optional(`group.${id}.note`);
@@ -51,7 +68,6 @@ export async function loadParams() {
   }
   snapshot = next;
   changeListeners = new Set();
-  return snapshot;
 }
 
 // 파일의 값만 다시 읽는다(구성·메타데이터는 그대로). 이 페이지 밖에서 바뀐 값이 있다: HUD 상태 알약을 길게 눌러
@@ -62,6 +78,8 @@ export async function reloadValues() {
   const before = saveEvents;
   const next = await api.get("/api/params");
   if (savesRunning || saveEvents !== before) return;
+  checkVersion(next);
+  if (outdated) return;
   for (const [group, values] of Object.entries(next.params)) {
     if (JSON.stringify(values) === JSON.stringify(snapshot.params[group])) continue;
     snapshot.params[group] = values;

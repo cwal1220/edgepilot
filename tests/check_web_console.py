@@ -156,6 +156,21 @@ def page_modules() -> list:
     return sorted(path for path in STATIC_DIR.glob("*.js"))
 
 
+def run_js(case: unittest.TestCase, name: str) -> None:
+    """tests/의 JS 시험 하나를 jsc(macOS)나 node로 돌려 다 통과하는지 본다. 둘 다 없으면 건너뛴다."""
+    jsc = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
+    script = ROOT / "tests" / name
+    if jsc.is_file():
+        command = [str(jsc), "-m", str(script)]
+    elif shutil.which("node"):
+        command = ["node", str(script)]
+    else:
+        case.skipTest("no JavaScript engine (jsc or node)")
+    run = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    case.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+    case.assertIn("all passed", run.stdout)
+
+
 def cpp(path: Path = IPC_MESSAGES) -> str:
     return path.read_text(encoding="utf-8")
 
@@ -393,6 +408,10 @@ class ParamStoreTest(unittest.TestCase):
         for group, spec in snapshot["groups"].items():
             self.assertEqual(set(spec), {"sections", "reader"}, group)
         self.assertEqual(snapshot["paths"]["steering"], str(self.paths["steering"]))
+        # 같은 버전이면 값만 달라진다: 페이지는 탭 구성이나 메타데이터가 달라지면 새 버전이 떴다고 본다(param_state.js)
+        self.store.update("steering", {"torque_kp": 1.4})
+        changed = ParamStore(self.paths, running=lambda name: False).snapshot()
+        self.assertEqual({key for key in snapshot if changed[key] != snapshot[key]}, {"params"})
 
 
 class ParamMetadataTest(unittest.TestCase):
@@ -1734,47 +1753,33 @@ class BevTest(unittest.TestCase):
         self.assertEqual(len(cpp_golden), 36)
         self.assertEqual(golden(ROOT / "tests" / "check_bev_lane_filter.mjs"), cpp_golden)
 
-    def run_js(self, name):
-        """tests/의 JS 시험 하나를 jsc(macOS)나 node로 돌려 다 통과하는지 본다. 둘 다 없으면 건너뛴다."""
-        jsc = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
-        script = ROOT / "tests" / name
-        if jsc.is_file():
-            command = [str(jsc), "-m", str(script)]
-        elif shutil.which("node"):
-            command = ["node", str(script)]
-        else:
-            self.skipTest("no JavaScript engine (jsc or node)")
-        run = subprocess.run(command, capture_output=True, text=True, timeout=60)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("all passed", run.stdout)
-
     def test_lane_filter_copy_matches_cpp(self):
         """JS 사본이 C++ 기준 출력과 맞는다."""
-        self.run_js("check_bev_lane_filter.mjs")
+        run_js(self, "check_bev_lane_filter.mjs")
 
     def test_road_height(self):
         """BEV 노면 높이(bev_road.js): 범퍼 기준 상대 높이, 무게 평균, 덮지 않는 선과 knot 건너뛰기, 흔들림 빼기."""
-        self.run_js("check_bev_road.mjs")
+        run_js(self, "check_bev_road.mjs")
 
     def test_car_motion(self):
         """차의 움직임(bev_odometry.js): 주행 거리계, 끊김, 장착 각, 지난 카메라 좌표로 가는 행렬."""
-        self.run_js("check_bev_odometry.mjs")
+        run_js(self, "check_bev_odometry.mjs")
 
     def test_car_attitude(self):
         """카메라가 노면에서 기운 각(bev_attitude.js): 자이로의 흔들림과 치우침, 자이로가 없을 때의 모델 값."""
-        self.run_js("check_bev_attitude.mjs")
+        run_js(self, "check_bev_attitude.mjs")
 
     def test_near_lines(self):
         """범퍼 가까이의 선(bev_memory.js): 앞에서 본 자리로 펴기, 차로 변경, 차 옆과 뒤로 잇기."""
-        self.run_js("check_bev_memory.mjs")
+        run_js(self, "check_bev_memory.mjs")
 
     def test_lead_shape(self):
         """실제 영상 속 앞차의 폭과 지붕(bev_lead.js)."""
-        self.run_js("check_bev_lead.mjs")
+        run_js(self, "check_bev_lead.mjs")
 
     def test_ego_car(self):
         """자차의 차체(bev_ego_shape.js, bev_ego_body.js, bev_ego_parts.js): 제원과 맞는 크기, 틈 없는 이음, 매끈한 법선."""
-        self.run_js("check_bev_ego.mjs")
+        run_js(self, "check_bev_ego.mjs")
 
     def test_page_reads_what_the_server_says(self):
         """bev_data.js NEEDS의 필드가 /api/bev 레이아웃에 다 있어야 한다(빠지면 페이지가 그리지 않는다). ControlState
@@ -1943,6 +1948,10 @@ class StaticPageTest(unittest.TestCase):
                 self.assertIsNone(assets.get(name), name)
             (root / "three" / "a.js").write_text("export const a = 22;\n", encoding="utf-8")
             self.assertNotEqual(assets.get("three/a.js").etag, first.etag)
+
+    def test_page_notices_an_update(self):
+        """페이지를 연 뒤 새 버전이 떴으면 알아채고 그 답을 쓰지 않는다. 값만 바뀌었으면 받아들인다(param_state.js)."""
+        run_js(self, "check_param_state.mjs")
 
     def test_page_modules_and_three_resolve(self):
         page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
