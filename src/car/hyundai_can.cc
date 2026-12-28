@@ -177,8 +177,7 @@ CanFrame create_mdps12_frame(const std::array<uint8_t, 8> &seed, int frame_count
 
 std::vector<CanFrame> build_lateral_can_frames(const HyundaiLkas11Values &lkas_seed, const HyundaiClu11Values &clu_seed,
                                                const std::array<uint8_t, 8> &mdps12_seed,
-                                               const HyundaiLkasCommand &lkas_command, bool lkas_active, bool is_mph,
-                                               int frame) {
+                                               const HyundaiLkasCommand &lkas_command, bool lkas_active, int frame) {
     std::vector<CanFrame> frames;
     frames.reserve(4);  // 10 ms마다 만든다: 늘리며 다시 잡지 않게
     // 두 버스의 LKAS11은 바이트가 같다(버스만 다르다). MDPS 버스가 먼저다(헤더 설명).
@@ -188,7 +187,7 @@ std::vector<CanFrame> build_lateral_can_frames(const HyundaiLkas11Values &lkas_s
     if ((frame % 2) != 0) {
         HyundaiCluCommand clu_command;
         clu_command.button = 0;
-        clu_command.speed = mdps_speed_for_lkas(clu_seed.speed, lkas_active, is_mph);
+        clu_command.speed = mdps_speed_for_lkas(clu_seed.speed, lkas_active, clu_seed.speed_unit_mph);
         clu_command.frame = frame;
         frames.push_back(create_clu11_frame(clu_seed, clu_command, kMdpsBus));
     }

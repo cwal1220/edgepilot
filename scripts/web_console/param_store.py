@@ -7,7 +7,6 @@ params.defaults/(업로드 스크립트가 저장소의 params/에서 채운다)
 받지 않는 요청은 문구 키로 알린다(Refusal)."""
 from __future__ import annotations
 
-import math
 import threading
 from pathlib import Path
 from typing import Any, Callable, Dict
@@ -17,43 +16,20 @@ from .param_metadata import PARAM_GROUPS, PARAM_METADATA, VEHICLE_TAB
 from .process_status import process_running
 from .refusal import Refusal
 
-# 런타임 로더는 숫자를 strtof로 읽고 범위 오류(ERANGE)면 파일을 거부한다: float로 나타낼 수 없는 큰 수와 정규화되지
-# 않는 작은 수(0이 아닌데 FLT_MIN보다 작은 것)
-FLOAT_MAX = 3.4028234663852886e38
-FLOAT_MIN_NORMAL = 1.1754943508222875e-38
-
-
-def loader_float(value: Any) -> float | None:
-    """런타임 로더(utils_json.cc parse_json_float_value)가 받는 숫자면 그 float, 아니면 None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:  # 아주 큰 정수
-        return None
-    if not math.isfinite(number) or abs(number) > FLOAT_MAX or 0 < abs(number) < FLOAT_MIN_NORMAL:
-        return None
-    return number
-
 
 def check_value(group: str, key: str, value: Any, current: Any) -> Any:
-    """값 하나를 런타임 로더가 받는 꼴인지 보고 저장할 값을 돌려준다. 받지 않으면 Refusal(400,
-    error.param_invalid.<이유>). 켜고 끄는 항목(지금 값이 true/false)은 true/false만, 나머지는 로더가 float로 읽을 수
-    있는 숫자만 받고(loader_float), 메타데이터가 있으면 그 범위 안이어야 한다. step이 정수인 항목은 정수로 쓴다."""
+    """저장할 값. 런타임 로더가 받는 꼴이 아니면 Refusal(400): 켜고 끄는 항목(지금 값이 true/false)은 true/false만,
+    나머지는 메타데이터의 범위 안인 숫자만(NaN과 무한대도 범위 밖이다), step이 정수인 항목은 정수만 받는다."""
     meta = PARAM_METADATA[group][key]
     if isinstance(current, bool):
-        if not isinstance(value, bool):
-            raise Refusal("error.param_invalid.boolean", status=400, name=key)
-        return value
-    if loader_float(value) is None:
-        raise Refusal("error.param_invalid.number", status=400, name=key)
-    if "step" in meta and float(meta["step"]).is_integer():
-        if not float(value).is_integer():
-            raise Refusal("error.param_invalid.integer", status=400, name=key)
-        value = int(value)
-    if "min" in meta and not meta["min"] <= value <= meta["max"]:
-        raise Refusal("error.param_invalid.range", status=400, name=key, min=meta["min"], max=meta["max"])
-    return value
+        if isinstance(value, bool):
+            return value
+    elif isinstance(value, (int, float)) and not isinstance(value, bool) and meta["min"] <= value <= meta["max"]:
+        if not float(meta["step"]).is_integer():
+            return value
+        if float(value).is_integer():
+            return int(value)
+    raise Refusal("error.param_invalid", status=400, name=key)
 
 
 def group_paths(directory: Path) -> Dict[str, Path]:
@@ -120,14 +96,8 @@ class ParamStore:
             "paths": {group: str(path) for group, path in self.paths.items()},
         }
 
-    def update(self, group: str, values: Dict[str, Any], *, allow_managed: bool = False) -> Dict[str, Any]:
-        """값을 바꾼다. 전용 카드가 바꾸는 항목(메타데이터 card, 예: 보정 출처)은 그 카드의 API만
-        allow_managed=True로 바꾼다. 그 API가 받을 조건(예: 해제 상태)을 일반 경로로 건너뛰지 않게 한다."""
-        if not values:
-            raise Refusal("error.param_no_values", status=400)
-        managed = sorted(key for key in values if PARAM_METADATA.get(group, {}).get(key, {}).get("card"))
-        if managed and not allow_managed:
-            raise Refusal("error.param_managed", status=400, name=", ".join(managed))
+    def update(self, group: str, values: Dict[str, Any]) -> Dict[str, Any]:
+        """값을 바꾸고 저장한 파일의 내용과, 그 파일을 읽는 프로세스가 도는지를 돌려준다."""
         with self.lock:
             document = self.read_group(group)
             unknown = sorted(set(values) - set(document))
@@ -137,7 +107,7 @@ class ParamStore:
             write_json_atomic(self._path(group), document)
         # 읽는 프로세스(controlsd)가 돌지 않으면 페이지가 저장만 됐다고 알린다. 다시 뜨면 이 파일을 읽는다.
         reader = PARAM_GROUPS[group]["reader"]
-        return {"group": group, "params": document, "reader_running": not reader or self.running(reader)}
+        return {"params": document, "reader_running": not reader or self.running(reader)}
 
     def _path(self, group: str) -> Path:
         if group not in self.paths:

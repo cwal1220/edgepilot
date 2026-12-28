@@ -45,7 +45,7 @@ export function t(key, vars = {}) {
   return text.replace(/\{(\w+)\}/g, (match, name) => (vars[name] === undefined ? match : String(vars[name])));
 }
 
-// 서버가 보낸 코드의 문구 prefix.code(Panda 사유, 고르기 오류 등). 모르는 코드면 코드 그대로 보인다.
+// 서버가 보낸 코드의 문구 prefix.code(Panda 사유 등). 모르는 코드면 코드 그대로 보인다.
 export function codeText(prefix, code, vars = {}) {
   return has(`${prefix}.${code}`) ? t(`${prefix}.${code}`, vars) : String(code);
 }

@@ -1,26 +1,24 @@
 #!/usr/bin/env python3
 """MaixCAM2(AX630C) 보드 런타임 감시자. 프로세스를 시작 순서대로 띄우고(camerad가 VI와
 AX 공용 풀을 연 뒤 overlayd) 죽으면 다시 띄우며(10초 안에 거듭 죽으면 최대 16초까지 늦춘다), 1초마다
-managerState를 /dev/shm에 낸다. 어떤 프로세스를 띄울지는 EDGEPILOT_ENABLE_CONTROL·EDGEPILOT_ENABLE_PANDA·
-EDGEPILOT_ENABLE_WEB_CONSOLE이 정한다. EDGEPILOT_REPLAY_ROUTE(+ _START, _DURATION 초)를 주면 카메라와 판다 대신 그
-녹화 route를 재생하는 리허설 모드로 돈다(replayd가 camerad 자리를 맡는다).
+managerState를 /dev/shm에 낸다. pandad는 EDGEPILOT_ENABLE_PANDA=1일 때만 띄운다. EDGEPILOT_REPLAY_ROUTE(+ _START,
+_DURATION 초)를 주면 카메라와 판다 대신 그 녹화 route를 재생하는 리허설 모드로 돈다(replayd가 camerad 자리를 맡는다).
 
-시작 전에 보드 UI 런처와 그 앱을 멈춘다(CPU 약 30%를 쓰고 카메라·화면과 겹친다,
-EDGEPILOT_STOP_LAUNCHER=0이면 그대로 둔다). USB-C 역할은 EDGEPILOT_USB_ROLE(host|device)이 있으면
-그대로 고정하고, 없으면 pandad를 띄울 때만 호스트로 바꿨다가 끝낼 때 되돌린다.
+시작 전에 보드 UI 런처와 그 앱을 멈춘다(CPU 약 30%를 쓰고 카메라·화면과 겹친다). USB-C 역할은
+EDGEPILOT_USB_ROLE(host|device)이 있으면 그대로 고정하고, 없으면 pandad를 띄울 때만 호스트로 바꿨다가 끝낼 때 되돌린다.
 EDGEPILOT_LOG_DIR를 주면(부팅 서비스 edgepilot.service) 자식의 출력을 그 디렉터리의 <이름>.log에 남기고
 LOG_MAX_BYTES를 넘으면 <이름>.log.1로 하나 남긴 뒤 비운다(tmpfs에 두어 SD에 쓰지 않는다). 주지 않으면
 터미널로 그대로 나온다.
 
-주행 모델은 인자, EDGEPILOT_MODEL, 웹 콘솔에서 고른 것(params/driving_model.json의 {"model": "<이름>"} =
+주행 모델은 EDGEPILOT_MODEL, 웹 콘솔에서 고른 것(params/driving_model.json의 {"model": "<이름>"} =
 models/<이름>.axmodel), 기본 models/supercombo.axmodel 순으로 정한다. 고르기는 1초마다 다시 읽고, 바뀌면 modeld만 새
-모델로 다시 띄운다(인자나 EDGEPILOT_MODEL이 있으면 고르기는 쓰지 않는다). 고른 모델로 modeld가 거듭 바로 죽으면 기본
-모델로 돌아간다(고르기를 다시 쓰면 다시 해 본다). 쓰는 모델과 그 출처는 /dev/shm/edgepilot_driving_model.json에 낸다.
+모델로 다시 띄운다(EDGEPILOT_MODEL이 있으면 고르기는 쓰지 않는다). 고른 모델로 modeld가 거듭 바로 죽으면 기본 모델로
+돌아간다(고르기를 다시 쓰면 다시 해 본다). 쓰는 모델과 그 출처는 /dev/shm/edgepilot_driving_model.json에 낸다.
 주행 기록용으로 실제로 쓰는 모델(경로, sha256, 출처)을 params/driving_model_running.json에도 남기고, 쓰는 모델이 바뀌면
 recordd도 다시 띄운다. recordd는 route를 열 때만 params를 복사하므로, 이렇게 해야 녹화 중에 바꿔도 새 route가 열리고 각
 route가 실제로 달린 모델 하나만 가리킨다.
 
-사용: python3 manager.py [supercombo.axmodel]
+사용: python3 manager.py
 """
 import hashlib
 import json
@@ -50,10 +48,10 @@ _MANAGER_STATE_BODY = 8 + 4 + 4 + PROCESS.size * MAX_PROCESSES
 MANAGER_STATE_SIZE = (_MANAGER_STATE_BODY + 7) // 8 * 8
 MODEL_DIR = "models"
 DEFAULT_MODEL_PATH = "models/supercombo.axmodel"
-# 웹 콘솔의 주행 모델 카드(web_console/driving_models.py)와 같은 파일·규칙이다. 고르기 파일은 파라미터 디렉터리에 있어
-# recordd가 route마다 녹화한다.
+# 웹 콘솔의 주행 모델 카드(web_console/driving_models.py)도 이 이름과 규칙을 가져다 쓴다. 고르기 파일은 파라미터
+# 디렉터리에 있어 recordd가 route마다 녹화한다.
 MODEL_SELECTION_FILE = "driving_model.json"
-MODEL_STATUS_PATH = "/dev/shm/edgepilot_driving_model.json"  # EDGEPILOT_DRIVING_MODEL_STATUS로 바꿀 수 있다
+MODEL_STATUS_PATH = "/dev/shm/edgepilot_driving_model.json"
 # 실제로 쓰는 모델의 기록(파라미터 디렉터리, recordd가 route를 열 때 복사한다). 내용이 바뀔 때만 쓴다(SD).
 MODEL_RECORD_FILE = "driving_model_running.json"
 MODEL_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}")
@@ -100,45 +98,32 @@ def params_dir() -> str:
     return os.environ.get("EDGEPILOT_PARAMS_DIR") or "params"
 
 
-def model_choice(path: str) -> Tuple[str, str]:
-    """고르기 파일의 (이름, 오류). {"model": "<이름>"}이고, deploy_student.py가 쓰는 "models/<이름>.axmodel" 꼴도 받는다.
-    파일이 없으면 ("", "none")."""
+def model_choice(path: str) -> str:
+    """고르기 파일({"model": "<이름>"})의 이름. 모델을 올리는 도구(deploy_student.py)가 쓰는 "models/<이름>.axmodel"도
+    받는다. 파일이 없거나 쓸 수 없으면 ""이고, 그러면 기본 모델을 쓴다."""
     try:
         with open(path, encoding="utf-8") as file:
-            document = json.load(file)
-    except FileNotFoundError:
-        return "", "none"
-    except (OSError, ValueError):
-        return "", "unreadable"
-    if not isinstance(document, dict):  # JSON 객체가 아니면 깨진 파일과 같다(웹 콘솔 read_json_object)
-        return "", "unreadable"
-    name = document.get("model")
-    if not isinstance(name, str):
-        return "", "no_model"
-    prefix, suffix = MODEL_DIR + "/", ".axmodel"
-    if name.startswith(prefix) and name.endswith(suffix):
-        name = name[len(prefix):-len(suffix)]
-    return (name, "") if MODEL_NAME.fullmatch(name) else ("", "bad_name")
+            name = json.load(file)["model"].removeprefix(f"{MODEL_DIR}/").removesuffix(".axmodel")
+        return name if MODEL_NAME.fullmatch(name) else ""
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
 
 
 @dataclass(frozen=True)
 class ModelChoice:
     path: str  # modeld에 주는 모델
-    source: str  # argument | env | selection | default
-    selected: str = ""  # 고르기 파일의 이름(인자나 EDGEPILOT_MODEL이 있으면 쓰지 않는다)
-    error: str = ""  # 고르기를 쓰지 못한 이유: unreadable, no_model, bad_name, missing(파일 없음), failed(modeld가 죽음)
+    source: str  # env | selection | default
+    selected: str = ""  # 고르기 파일의 이름(EDGEPILOT_MODEL이 있으면 쓰지 않는다)
+    error: str = ""  # 고르기를 쓰지 못한 이유: missing(모델 파일 없음), failed(modeld가 죽음)
 
 
-def resolve_model(argument: Optional[str], selection_path: str, failed: str = "") -> ModelChoice:
-    """인자 > EDGEPILOT_MODEL > 고르기 > 기본. failed는 이번 고르기로 modeld가 거듭 죽은 모델 경로다."""
-    name, error = model_choice(selection_path)
-    error = "" if error == "none" else error
-    if argument:
-        return ModelChoice(argument, "argument", name, error)
+def resolve_model(selection_path: str, failed: str = "") -> ModelChoice:
+    """EDGEPILOT_MODEL > 고르기 > 기본. failed는 이번 고르기로 modeld가 거듭 죽은 모델 경로다."""
+    name = model_choice(selection_path)
     if os.environ.get("EDGEPILOT_MODEL"):
-        return ModelChoice(os.environ["EDGEPILOT_MODEL"], "env", name, error)
+        return ModelChoice(os.environ["EDGEPILOT_MODEL"], "env", name)
     if not name:
-        return ModelChoice(DEFAULT_MODEL_PATH, "default", "", error)
+        return ModelChoice(DEFAULT_MODEL_PATH, "default")
     path = f"{MODEL_DIR}/{name}.axmodel"
     if not os.path.isfile(path):
         return ModelChoice(DEFAULT_MODEL_PATH, "default", name, "missing")
@@ -181,19 +166,18 @@ def write_json_atomic(path: str, document: dict):
 
 
 class DrivingModel:
-    """주행 모델 고르기와 그 기록. 인자 > EDGEPILOT_MODEL > 웹 콘솔의 고르기 > 기본을 정하고(resolve_model), 매니저가
-    1초마다 부르는 poll이 고르기 파일과 modeld의 거듭된 종료를 보고 다시 정한다. 정한 것은 상태 파일(tmpfs, 웹 콘솔이
+    """주행 모델 고르기와 그 기록. EDGEPILOT_MODEL > 웹 콘솔의 고르기 > 기본을 정하고(resolve_model), 매니저가 1초마다
+    부르는 poll이 고르기 파일과 modeld의 거듭된 종료를 보고 다시 정한다. 정한 것은 상태 파일(tmpfs, 웹 콘솔이
     읽는다)과 모델 기록(params, recordd가 route마다 복사한다)에 남긴다. 프로세스를 다시 띄우는 것은 매니저가 한다."""
 
-    def __init__(self, argument: Optional[str], selection_path: str, status_path: str, record_path: str):
-        self.argument = argument
+    def __init__(self, selection_path: str, status_path: str, record_path: str):
         self.selection_path = selection_path
         self.status_path = status_path
         self.record_path = record_path
         self.digests: Dict[str, Tuple[Optional[Tuple[int, int]], str]] = {}  # 경로 -> (파일 stamp, sha256)
         self.selection_stamp = file_stamp(selection_path)
         self.failed = ""  # 이번 고르기로 modeld가 거듭 죽은 모델(고르기 파일이 바뀌면 잊는다)
-        self.choice = resolve_model(argument, selection_path)
+        self.choice = resolve_model(selection_path)
 
     @property
     def path(self) -> str:
@@ -210,7 +194,7 @@ class DrivingModel:
                 and self.failed != self.choice.path):
             print(f"manager: modeld keeps exiting with {self.choice.path}, back to {DEFAULT_MODEL_PATH}", flush=True)
             self.failed = self.choice.path
-        choice = resolve_model(self.argument, self.selection_path, self.failed)
+        choice = resolve_model(self.selection_path, self.failed)
         if choice == self.choice:
             return False
         self.choice = choice
@@ -221,8 +205,7 @@ class DrivingModel:
         choice = self.choice
         try:
             write_json_atomic(self.status_path, {"model": choice.path, "source": choice.source,
-                                                 "selected": choice.selected, "error": choice.error,
-                                                 "unix_time": time.time()})
+                                                 "selected": choice.selected, "error": choice.error})
         except OSError as exc:
             print(f"manager: cannot write {self.status_path}: {exc}", flush=True)
         self.write_record()
@@ -314,7 +297,6 @@ class ProcSpec:
 
 def process_specs(model: str) -> List[ProcSpec]:
     """시작 순서대로. camerad가 VI를 열며 AX 공용 풀을 설정하므로 화면(overlayd)보다 먼저 뜬다."""
-    enable_control = env_enabled("EDGEPILOT_ENABLE_CONTROL", True)
     # 리허설: 녹화 route를 카메라·판다 대신 재생한다(replayd). 나머지는 그대로다.
     replay = os.environ.get("EDGEPILOT_REPLAY_ROUTE")
     camera = (ProcSpec(CAMERA, ["./replayd", replay,
@@ -337,17 +319,15 @@ def process_specs(model: str) -> List[ProcSpec]:
     # Panda는 USB-C를 호스트로 바꿔 쓰므로 명시적으로 켤 때만 띄운다(edgepilot.service가 켠다).
     if env_enabled("EDGEPILOT_ENABLE_PANDA") and not replay:
         specs.append(ProcSpec("pandad", ["./pandad"], -10))
-    if enable_control:
-        specs.append(ProcSpec("controlsd", ["./controlsd"], -8))
-        # OBD-II 포트의 ELM327(블루투스, /dev/rfcomm0)을 맡는다. 지금은 controlsd가 켜 달라는 방향지시등을 게이트웨이에
-        # 켠다. 리허설에는 차가 없다.
-        if not replay:
-            specs.append(ProcSpec("obdd", ["./obdd"], 10))
-    if env_enabled("EDGEPILOT_ENABLE_WEB_CONSOLE", enable_control):
-        specs.append(ProcSpec("web_console", [sys.executable, "-m", "web_console"], 10,
-                              installed="web_console/__main__.py"))
-        # BEV의 실제 영상 보기에 카메라를 JPEG로 보낸다. 보는 페이지가 없으면 하드웨어를 열지 않고 잔다.
-        specs.append(ProcSpec("streamd", ["./streamd"], 15))
+    specs.append(ProcSpec("controlsd", ["./controlsd"], -8))
+    # OBD-II 포트의 ELM327(블루투스, /dev/rfcomm0)을 맡는다. 지금은 controlsd가 켜 달라는 방향지시등을 게이트웨이에
+    # 켠다. 리허설에는 차가 없다.
+    if not replay:
+        specs.append(ProcSpec("obdd", ["./obdd"], 10))
+    specs.append(ProcSpec("web_console", [sys.executable, "-m", "web_console"], 10,
+                          installed="web_console/__main__.py"))
+    # BEV의 실제 영상 보기에 카메라를 JPEG로 보낸다. 보는 페이지가 없으면 하드웨어를 열지 않고 잔다.
+    specs.append(ProcSpec("streamd", ["./streamd"], 15))
     missing = [spec.name for spec in specs if not os.path.exists(spec.installed or spec.cmd[0])]
     if missing:
         print(f"manager: not installed, skipping {', '.join(missing)}", flush=True)
@@ -356,13 +336,12 @@ def process_specs(model: str) -> List[ProcSpec]:
 
 def prepare_board(run_pandad: bool) -> Optional[str]:
     """UI 런처를 멈추고, pandad가 뜨면 USB-C를 호스트로 바꾼다. 바꾸기 전 역할을 돌려준다."""
-    if env_enabled("EDGEPILOT_STOP_LAUNCHER", True):
-        ret = subprocess.run(["systemctl", "stop", "launcher.service"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
-        print(f"manager: launcher.service stop -> {ret}", flush=True)
-        # 런처가 띄운 앱(예: 카메라 앱)이 남아 있으면 카메라·NPU를 쥐고 있다.
-        subprocess.run(["pkill", "-TERM", "-f", "^/maixapp/apps/"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ret = subprocess.run(["systemctl", "stop", "launcher.service"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    print(f"manager: launcher.service stop -> {ret}", flush=True)
+    # 런처가 띄운 앱(예: 카메라 앱)이 남아 있으면 카메라·NPU를 쥐고 있다.
+    subprocess.run(["pkill", "-TERM", "-f", "^/maixapp/apps/"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # EDGEPILOT_USB_ROLE(host|device)를 주면 그 역할로 두고 끝낼 때 되돌리지 않는다(부팅 서비스는
     # host: 차에서 판다를 USB-C 호스트로 붙인다). 없으면 pandad가 뜰 때만 host로 바꾸고 되돌린다.
     fixed = os.environ.get("EDGEPILOT_USB_ROLE", "").strip().lower()
@@ -430,21 +409,12 @@ def child_setup(nice_adjust: int):
 
 
 class Manager:
-    def __init__(self, argv: List[str]):
-        if len(argv) > 2:
-            raise ValueError(
-                f"Usage: {argv[0] if argv else 'manager.py'} [supercombo.axmodel]"
-            )
-        self.driving_model = DrivingModel(
-            argv[1] if len(argv) >= 2 else None, os.path.join(params_dir(), MODEL_SELECTION_FILE),
-            os.environ.get("EDGEPILOT_DRIVING_MODEL_STATUS") or MODEL_STATUS_PATH,
-            os.path.join(params_dir(), MODEL_RECORD_FILE))
+    def __init__(self):
+        self.driving_model = DrivingModel(os.path.join(params_dir(), MODEL_SELECTION_FILE), MODEL_STATUS_PATH,
+                                          os.path.join(params_dir(), MODEL_RECORD_FILE))
         self.model = self.driving_model.path  # modeld에 준 모델
         print(f"manager: model {self.model} ({self.driving_model.choice.source})", flush=True)
         os.environ.setdefault("EDGEPILOT_PANDA_TX", "1")
-        os.environ.setdefault("EDGEPILOT_PANDA_ENGAGED", "1")
-        os.environ.setdefault("EDGEPILOT_PANDA_SAFETY", "hyundaiCommunity")
-        os.environ.setdefault("EDGEPILOT_PANDA_SAFETY_PARAM", "0")
         self.shutdown = False
         self.manager_state = LatestPublisher("/edgepilot_manager_state", MANAGER_STATE_SIZE)
         # 시작 순서 = 상태 테이블 순서. dict는 삽입 순서를 지킨다.
@@ -658,15 +628,15 @@ class Manager:
         return exit_code
 
 
-def main(argv: List[str]) -> int:
+def main() -> int:
     # 실행 파일(./*d)과 models/는 설치 디렉터리 기준이다.
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     try:
-        return Manager(argv).run()
+        return Manager().run()
     except Exception as exc:
         print(f"manager error: {exc}", file=sys.stderr)
         return 1
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(main())

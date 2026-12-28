@@ -45,7 +45,7 @@ export function createDrivingModelCard() {
     latest = s;
     const manager = s.manager;  // 매니저가 돌지 않으면 null
     const using = manager && s.modeld_running ? nameOf(manager.model) : "";
-    const overridden = manager && (manager.source === "env" || manager.source === "argument");
+    const overridden = manager && manager.source === "env";
     syncRows(list, rows, s.models.map(model => model.name), makeRow);
     for (const model of s.models) {
       const row = rows.get(model.name);
@@ -73,8 +73,6 @@ export function createDrivingModelCard() {
         manager?.error === "failed"
           ? note(t("driving_model.fell_back", {model: fileName(manager.selected), fallback: fileName(s.default)}), "bad")
           : null,
-        s.selection_error && s.selection_error !== "none"
-          ? note(codeText("driving_model.selection_error", s.selection_error), "warn") : null,
         about,
       ],
     };

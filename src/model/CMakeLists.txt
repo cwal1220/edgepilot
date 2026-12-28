@@ -1,5 +1,5 @@
 # modeld. 모델 입력 워프, 온라인 보정, 광류 보정 풀이와 프레임 잇기(flow_tracker, 엔진은 넣는다), 앞차 확대율과 추적,
-# ModelState 채우기는 호스트에서도 빌드하고, NPU 세션, 재생 소스, 광류 IVE 작업 스레드(flow_worker)는 보드에서만.
+# ModelState 채우기는 호스트에서도 빌드하고, NPU 세션, 광류 IVE 작업 스레드(flow_worker)는 보드에서만.
 add_edgepilot_library(model
   calibration_service.cc
   calibration_source.cc

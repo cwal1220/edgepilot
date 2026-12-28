@@ -27,8 +27,6 @@
 class SupercomboTemporalState {
 public:
     static constexpr int kDesireHistoryTicks = 132;
-    static constexpr int kDesireTurnLeft = 1;  // 상류 DESIRES의 turnLeft, turnRight
-    static constexpr int kDesireTurnRight = 2;
     static constexpr int kDesirePool = 4;
     static constexpr int kDesireInputTicks = kDesireHistoryTicks / kDesirePool;
     static constexpr int kFeatureHistoryTicks = 128;
@@ -51,11 +49,10 @@ public:
             desire_[i] = current - prev_desire_[i] > 0.99f ? current : 0.0f;
             prev_desire_[i] = current;
         }
-        if (desire != kDesireTurnLeft && desire != kDesireTurnRight) {
-            for (int t = 0; t < kDesireHistoryTicks; ++t) {
-                desire_history_[t * kDesireLen + kDesireTurnLeft] = 0.0f;
-                desire_history_[t * kDesireLen + kDesireTurnRight] = 0.0f;
-            }
+        constexpr int kLeft = static_cast<int>(Desire::TurnLeft), kRight = static_cast<int>(Desire::TurnRight);
+        if (desire != kLeft && desire != kRight) {
+            for (int t = 0; t < kDesireHistoryTicks; ++t)
+                desire_history_[t * kDesireLen + kLeft] = desire_history_[t * kDesireLen + kRight] = 0.0f;
         }
     }
 
@@ -86,7 +83,7 @@ public:
     }
 
     // 실행 직후 raw 출력(kModelOutputFloats)의 hidden_state를 특징 이력 마지막 슬롯에 넣는다. 이력은 128칸 링이라
-    // 가장 오래된 칸에 쓰고 머리만 옮긴다(예전에는 프레임마다 194 KB를 memmove로 밀었다).
+    // 가장 오래된 칸에 쓰고 머리만 옮긴다.
     void push_feature_history(const float *raw_output) {
         std::memcpy(feature_history_.data() + static_cast<size_t>(feature_head_) * kModelFeatureLen,
                     raw_output + kHiddenOffset, sizeof(float) * kModelFeatureLen);

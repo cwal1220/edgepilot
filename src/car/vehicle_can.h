@@ -15,9 +15,7 @@ struct Sas11Values {
 struct Mdps12Values {
     int driver_torque = 0;
     bool toi_unavailable = false;
-    bool toi_active = false;
     bool toi_fault = false;
-    int output_torque = 0;  // CR_Mdps_OutTq: MDPS가 실제로 내는 토크(원시값 - 2048, DBC 0.1 단위)
 };
 
 struct Esp12Values {
@@ -36,7 +34,6 @@ struct WhlSpd11Values {
 };
 
 struct Scc11Values {
-    bool main_mode = false;
     float set_speed_raw = 0.0f;
     bool object_valid = false;
     float object_distance_m = 0.0f;
@@ -174,7 +171,6 @@ struct VehicleCanState {
     bool tpms_warning = false;
     int acc_mode = 0;
     bool has_scc_cruise_state = false;
-    bool cruise_main = false;
     bool cruise_active = false;
     float cruise_set_speed_raw = 0.0f;
     float estimated_cruise_set_speed_kph = 0.0f;
@@ -242,8 +238,11 @@ inline constexpr double VehicleCanState::*kRequiredMessageTimes[] = {
     &VehicleCanState::e_ems11_time_s, &VehicleCanState::elect_gear_time_s, &VehicleCanState::cgw1_time_s,
     &VehicleCanState::cgw2_time_s,    &VehicleCanState::whl_spd11_time_s};
 
+// 차량 CAN 상태가 이보다 묵으면 낡은 것이다
+constexpr double kVehicleStateTimeoutS = 0.5;
+
 // 필수 CAN(kRequiredMessageTimes)이 모두 최신인지 확인한다.
-bool vehicle_state_fresh(const VehicleCanState &state, double now_s, double timeout_s = 0.5);
+bool vehicle_state_fresh(const VehicleCanState &state, double now_s);
 
 // 시험·재생 도구용: 컨트롤러가 읽는 수신 메시지(필수 CAN과 ESP12)를 모두 now_s에 받은 것으로 둔다. 목록을 저마다
 // 손으로 들면 새 메시지가 필수가 됐을 때 재생이 말없이 매 틱 막혔다.
@@ -252,11 +251,11 @@ void stamp_received_messages(VehicleCanState *state, double now_s);
 // LKAS/CLU/MDPS seed frame이 모두 준비됐는지 확인한다.
 bool seed_frames_ready(const VehicleCanState &state);
 
-bool tpms_state_fresh(const VehicleCanState &state, double now_s, double timeout_s = 5.0);
+bool tpms_state_fresh(const VehicleCanState &state, double now_s);
 
 // 브레이크등이 켜져 있는가: 페달을 밟았거나(AHB1 스트로크) ESC가 차를 잡고 있다(TCS13 BrakeLight,
 // AUTO HOLD). 오래된 신호는 꺼진 것으로 본다.
-bool brake_lights_on(const VehicleCanState &state, double now_s, double timeout_s = 0.5);
+bool brake_lights_on(const VehicleCanState &state, double now_s);
 
 // SCC11 설정 속도를 사용하고, 없으면 고정형 크루즈 추정값을 반환한다.
 float cruise_set_speed_kph(const VehicleCanState &state);
@@ -266,7 +265,7 @@ float cluster_speed_kph(const VehicleCanState &state);
 
 // 최신 휠속도 평균. 프레임이 없거나 오래되면 NaN이다(클러스터 속도로 대체하지 않는다: 도메인이 달라
 // 최소 조향 속도 게이트가 뒤집힌다).
-float vehicle_speed_kph(const VehicleCanState &state, double now_s, double timeout_s = 0.5);
+float vehicle_speed_kph(const VehicleCanState &state, double now_s);
 
 // 바퀴가 멈췄다: 앞 왼쪽과 뒤 오른쪽 휠속도가 0.375 km/h 이하(opendbc hyundai carstate의 standstill).
 bool vehicle_standstill(const VehicleCanState &state);

@@ -5,9 +5,7 @@
 // 끌어오지 않게 한다.
 
 #include "common/ipc_messages.h"
-#include "common/projection.h"
 #include "model/calibration_online.h"
 
-ModelState fill_model_state(const ParsedModelOutput &parsed, const ProjectionState &projection,
-                            const OnlineCalibrator::Snapshot &calibration, uint64_t frame_id,
-                            uint64_t capture_timestamp_ns, float model_execution_ms);
+ModelState fill_model_state(const ParsedModelOutput &parsed, const OnlineCalibrator::Snapshot &calibration,
+                            uint64_t frame_id, uint64_t capture_timestamp_ns, float model_execution_ms);

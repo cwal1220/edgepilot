@@ -10,8 +10,6 @@
 // i2c-1에는 터치·RTC·배터리 게이지가 같이 있다. 버스를 붙잡지 않도록 전송은 짧은 결합
 // 전송(레지스터 주소 쓰기 + 읽기) 하나씩이고, 열기에 실패하면 10초마다 다시 시도한다
 // (manager가 1초마다 재시작하는 루프를 만들지 않는다).
-//
-// 환경: EDGEPILOT_IMU_DEV(기본 /dev/i2c-1), EDGEPILOT_IMU_ADDR(기본 0x6B).
 
 #include "common/build_version.h"
 #include "common/ipc_channels.h"
@@ -40,6 +38,8 @@ namespace {
 
 volatile sig_atomic_t g_stop = 0;
 
+constexpr char kI2cBus[] = "/dev/i2c-1";
+constexpr uint16_t kI2cAddress = 0x6B;
 constexpr uint8_t kRegWhoAmI = 0x0F;
 constexpr uint8_t kWhoAmIValue = 0x6C;
 constexpr uint8_t kRegCtrl1Xl = 0x10;
@@ -54,9 +54,9 @@ constexpr uint8_t kCtrl3BduIfInc = 0x44;   // BDU | IF_INC
 constexpr uint8_t kCtrl1Xl104Hz4g = 0x48;  // ODR 104 Hz, FS ±4 g
 constexpr uint8_t kCtrl2G104Hz250 = 0x40;  // ODR 104 Hz, FS ±250 dps
 
-constexpr float kGravity = 9.80665f;
-constexpr float kAccelScale = 0.122e-3f * kGravity;     // m/s^2 / LSB at ±4 g
-constexpr float kGyroScale = 8.75e-3f * kPiF / 180.0f;  // ±250 dps에서 LSB당 rad/s
+constexpr float kStandardGravity = 9.80665f;
+constexpr float kAccelScale = 0.122e-3f * kStandardGravity;  // m/s^2 / LSB at ±4 g
+constexpr float kGyroScale = 8.75e-3f * kPiF / 180.0f;       // ±250 dps에서 LSB당 rad/s
 constexpr uint64_t kPublishIntervalNs = 100'000'000ULL;
 constexpr uint64_t kStatsWindowNs = 10'000'000'000ULL;  // rate 로그 한 줄
 constexpr uint64_t kSamplePeriodNs = 9'615'000ULL;      // 104 Hz
@@ -76,14 +76,13 @@ class Lsm6dso {
 public:
     ~Lsm6dso() { close(); }
 
-    bool open(const std::string &dev, int addr, std::string *error) {
+    bool open(std::string *error) {
         close();
-        fd_ = ::open(dev.c_str(), O_RDWR | O_CLOEXEC);
+        fd_ = ::open(kI2cBus, O_RDWR | O_CLOEXEC);
         if (fd_ < 0) {
-            *error = "open " + dev + ": " + std::strerror(errno);
+            *error = std::string("open ") + kI2cBus + ": " + std::strerror(errno);
             return false;
         }
-        addr_ = addr;
         uint8_t who = 0;
         if (!read(kRegWhoAmI, &who, 1)) {
             *error = "WHO_AM_I read failed: " + std::string(std::strerror(errno));
@@ -146,8 +145,8 @@ private:
 
     bool read(uint8_t reg, uint8_t *buf, uint16_t len) {
         i2c_msg msgs[2] = {
-            {static_cast<uint16_t>(addr_), 0, 1, &reg},
-            {static_cast<uint16_t>(addr_), I2C_M_RD, len, buf},
+            {kI2cAddress, 0, 1, &reg},
+            {kI2cAddress, I2C_M_RD, len, buf},
         };
         i2c_rdwr_ioctl_data xfer = {msgs, 2};
         return ioctl(fd_, I2C_RDWR, &xfer) == 2;
@@ -155,13 +154,12 @@ private:
 
     bool write(uint8_t reg, uint8_t value) {
         uint8_t buf[2] = {reg, value};
-        i2c_msg msg = {static_cast<uint16_t>(addr_), 0, 2, buf};
+        i2c_msg msg = {kI2cAddress, 0, 2, buf};
         i2c_rdwr_ioctl_data xfer = {&msg, 1};
         return ioctl(fd_, I2C_RDWR, &xfer) == 1;
     }
 
     int fd_ = -1;
-    int addr_ = 0;
     float temperature_c_ = 0.0f;
     uint64_t temperature_ns_ = 0;
 };
@@ -171,8 +169,6 @@ private:
 int main() {
     install_stop_signal_handlers(&g_stop);
     log_build_version("imud");
-    const std::string dev = env_string("EDGEPILOT_IMU_DEV", "/dev/i2c-1");
-    const int addr = static_cast<int>(std::strtol(env_string("EDGEPILOT_IMU_ADDR", "0x6B").c_str(), nullptr, 0));
 
     LatestChannel pub;
     if (!pub.open(kImuTopic, sizeof(ImuBatch), true)) {
@@ -193,9 +189,9 @@ int main() {
     while (!g_stop) {
         if (!opened) {
             std::string error;
-            opened = imu.open(dev, addr, &error);
+            opened = imu.open(&error);
             if (opened) {
-                std::fprintf(stderr, "imud: LSM6DSOW on %s 0x%02X, 104 Hz, +-4 g, +-250 dps\n", dev.c_str(), addr);
+                std::fprintf(stderr, "imud: LSM6DSOW on %s 0x%02X, 104 Hz, +-4 g, +-250 dps\n", kI2cBus, kI2cAddress);
                 last_error.clear();
                 consecutive_errors = 0;
                 last_sample_ns = 0;

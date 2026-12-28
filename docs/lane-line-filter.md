@@ -191,8 +191,7 @@ The default is 0.5. It removes most of the ripple, halves the rate-limit
 binding, and costs at most 0.2 cm of lane-centre error. 0.33 removes more, and
 costs 0.4 cm on the night drive.
 
-All three replay tools take `--lane-filter W` to compare weights (1 turns the
-filter off).
+`replay_closed_loop --lane-filter W` compares weights (1 turns the filter off).
 
 **On the road.** The first drive with the filter (2026-10-12--22-37-07-989,
 22 min in town) matched the replays. At 60-90 km/h, with lane changes left
@@ -228,11 +227,6 @@ drives of 2026-10-10, the torque ripple was 2.2% of the maximum against
     golden output that `gtest_lane_line_filter` pins.
   - In the BEV, the drawn lines tremble about 60% less from frame to frame, but
     their slower swing over a second drops only 13-26%.
-
-## Next
-
-Drive more at highway speed with 0.5. If lane keeping holds there too, try
-0.33.
 
 ## Related
 

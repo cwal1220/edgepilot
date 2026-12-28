@@ -1,14 +1,8 @@
 #include "model/model_input_transform.h"
 
+#include "common/app_config.h"
 #include "common/projection.h"
 #include "common/utils_math.h"
-
-ModelInputTransform::ModelInputTransform(const AppConfig &config, ModelFrame model_frame)
-    : fx_(config.input_warp_fx),
-      fy_(config.input_warp_fy),
-      cx_(config.input_warp_cx),
-      cy_(config.input_warp_cy),
-      model_frame_(model_frame) {}
 
 void ModelInputTransform::set_calibration(float roll_rad, float pitch_rad, float yaw_rad) {
     roll_rad_ = roll_rad;
@@ -25,17 +19,15 @@ void ModelInputTransform::projection_matrix(float *projection) const {
     // openpilot get_warp_matrix(common/transformations/model.py, 0.9.4 modeld도 같다):
     //   camera_from_calib = K · view_from_device · device_from_calib(rpy)
     //   calib_from_model  = inv(K_model · view_from_device)
-    // 카메라 중심에서의 순수 회전이다. 예전 구현은 openpilot 0.8 이하의 지면 homography(카메라
-    // 높이 1.22 m 아래 지면 점을 축으로 회전)라 pitch·roll이 있으면 가까운 노면이 어긋났다
-    // (pitch 1°에 최대 1.3 px, roll 1°에 3.6 px, 모델 이미지 기준). rpy가 0이면 둘은 같다.
+    // 카메라 중심에서의 순수 회전이다(openpilot 0.8 이하의 지면 homography와 다르다).
     const bool big = model_frame_ == ModelFrame::SmallBigModel;
     const float model_f = big ? 455.0f : 910.0f;                   // sbigmodel_fl / medmodel_fl
     const float model_cx = 256.0f;                                 // 0.5 * 512
     const float model_cy = big ? 0.5f * (256.0f + 47.6f) : 47.6f;  // MEDMODEL_CY = 47.6
     // clang-format off
     const float k[9] = {
-        fx_, 0.0f, cx_,
-        0.0f, fy_, cy_,
+        kAiCameraFx, 0.0f, kAiCameraCx,
+        0.0f, kAiCameraFy, kAiCameraCy,
         0.0f, 0.0f, 1.0f,
     };
     // clang-format on

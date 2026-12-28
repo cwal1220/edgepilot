@@ -1,5 +1,7 @@
 #include "panda/panda_can_codec.h"
 
+#include "panda/panda_protocol.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <utility>
@@ -22,11 +24,6 @@ uint8_t len_to_dlc(uint8_t len) {
         if (kDlcToLen[dlc] == len) return dlc;
     }
     return 0xff;
-}
-
-uint32_t read_le32(const uint8_t *data) {
-    return static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) |
-           (static_cast<uint32_t>(data[2]) << 16) | (static_cast<uint32_t>(data[3]) << 24);
 }
 
 void write_le32(uint8_t *data, uint32_t value) {

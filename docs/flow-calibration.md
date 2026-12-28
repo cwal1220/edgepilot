@@ -190,9 +190,9 @@ shaped the design (`platform/maixcam2/maix_ive_flow.h`):
 
 `model/calibration_source` picks what the warp uses, each model frame:
 
-- **Setting off (default):** the pose loop's value, unchanged from before.
-- **Setting on, flow estimate usable:** pitch and yaw from the flow estimate,
-  roll from the pose loop (flow cannot see roll).
+- **Setting off:** the pose loop's value.
+- **Setting on (default), flow estimate usable:** pitch and yaw from the flow
+  estimate, roll from the pose loop (flow cannot see roll).
   - Usable means status 2 (3 blocks or more), a standard deviation of the block
     medians under 0.5°, and pitch and yaw inside upstream's calibration limits.
   - Until then the pose loop is used, so a fresh install calibrates the same
@@ -315,9 +315,8 @@ sequenceDiagram
   It also logs `calibration: warp source flow|pose` on every switch.
 - The web console's camera calibration card (vehicle tab) has the source switch.
   It sends `POST /api/calibration/source`, which is refused while engaged. The
-  generic parameter API does not take `calibration_use_flow`. The card shows the
-  warp's value, the flow estimate, the pose loop's estimate and their
-  difference. The HUD's CAL card reads FLOW instead of OK while the flow
+  card shows the warp's value, the flow estimate, the pose loop's estimate and
+  their difference. The HUD's CAL card reads FLOW instead of OK while the flow
   estimate is applied.
 - `EDGEPILOT_FLOW_CALIB=0` turns the calibrator off
   ([Runtime options](runtime-options.md#model-and-calibration)). If the IVE
@@ -326,9 +325,8 @@ sequenceDiagram
   the model distance alone. A stored
   estimate is still recorded and can still be applied.
 
-In `tools/model/recording_reader.py` the layouts are `FLOW_CALIBRATION_STATE`
-and `CALIBRATION_SOURCE_STATE`; `flow_calibration(payload, version)` and
-`calibration_source(payload, version)` read them from any version.
+In a recording both are part of `ModelState`: read the rows with
+`iter_states(route, RECORD_MODEL_STATE)` of `tools/model/recording_reader.py`.
 
 ## Evidence
 
@@ -413,16 +411,6 @@ pitch about 0.0° and yaw -0.27°, with block-median standard deviations of 0.18
 - **Small mount changes.** During a drive, a change under 0.5° is not detected
   as a mount change; it is absorbed by the running mean. Right after boot the
   limit is 0.25°.
-
-## Next
-
-The board has run with `calibration_use_flow` on since 2026-10-12, and it is
-the default since 2026-11-27. One town drive is not much, so compare
-lane-relative position over more drives with the flow source, by day and on
-faster roads. The calibration
-moved the car's mean lane offset by about 8 cm on that drive
-([Road test](#road-test)), so `camera_offset_m` gets rechecked from those
-drives.
 
 ## Related
 

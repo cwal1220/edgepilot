@@ -10,7 +10,6 @@
 #include "controls/control_holds.h"
 #include "controls/controls_tick.h"
 #include "controls/lane_change_request.h"
-#include "localization/lateral_lag.h"
 #include "planning/lateral_planner.h"
 
 #include <gtest/gtest.h>
@@ -296,13 +295,13 @@ TEST(ControlsTick, LaneChangeRequestDuringAModelStallIsDropped) {
 TEST(LaneChangeRequest, FileIsReadOnceAndRemoved) {
     const std::filesystem::path path =
         std::filesystem::temp_directory_path() / ("edgepilot_lane_change_test_" + std::to_string(getpid()));
-    EXPECT_EQ(take_lane_change_request(path.string()), 0) << "파일이 없으면 명령도 없다";
+    EXPECT_EQ(take_lane_change_request(path.c_str()), 0) << "파일이 없으면 명령도 없다";
     const std::pair<const char *, int> cases[] = {{"left\n", -1}, {"right\n", 1}, {"", 0}, {"up\n", 0}};
     for (const auto &[text, expected] : cases) {
         ASSERT_TRUE(write_file_atomic(path.string(), text));
-        EXPECT_EQ(take_lane_change_request(path.string()), expected) << text;
+        EXPECT_EQ(take_lane_change_request(path.c_str()), expected) << text;
         EXPECT_FALSE(std::filesystem::exists(path)) << "읽은 파일은 지운다";
-        EXPECT_EQ(take_lane_change_request(path.string()), 0) << "두 번 읽히지 않는다";
+        EXPECT_EQ(take_lane_change_request(path.c_str()), 0) << "두 번 읽히지 않는다";
     }
 }
 
@@ -327,6 +326,23 @@ TEST(ControlsTick, ControlStateCarriesTheLagdInputs) {
     state = drive.run(0.1, in);
     EXPECT_TRUE(state.hud_flags & kHudFlagLearnerSteeringPressed) << "학습기 판정은 상류처럼 150";
     EXPECT_FALSE(state.hud_flags & kHudFlagSteeringPressed) << "컨트롤러 판정은 설정 문턱(200)";
+}
+
+// min_steer_speed_mps 밑에서는 조향만 쉰다: active가 거짓이라 lagd·HUD·웹은 조향하지 않는 것으로 보고, 비전 크루즈는
+// 결합해 있는 동안 이어진다.
+TEST(ControlsTick, CruiseGoesOnBelowTheMinimumSteerSpeed) {
+    ControlParams params = Drive::laneless_params();
+    params.steering.min_steer_speed_mps = 15.0f;  // 54 km/h
+    Drive drive(params);
+    K7Inputs in;
+    in.speed_kph = 45.0f;
+    ControlState state = drive.run(1.0, in);
+    EXPECT_FALSE(drive.tick().cruise_input().controls_ready) << "결합 전";
+    drive.press(kCruiseButtonSet, in);
+    state = drive.run(0.5, in);
+    EXPECT_TRUE(state.engaged && !state.active);
+    EXPECT_STREQ(state.active_block, "speed_too_low");
+    EXPECT_TRUE(drive.tick().cruise_input().controls_ready);
 }
 
 // 끝낼 때는 마지막 저장 뒤 바뀐 학습값만 내놓고, 그대로면 아무것도 내놓지 않는다
@@ -363,8 +379,6 @@ TEST(ControlsTick, BrakePedalCancelsTheCruiseEstimate) {
     ASSERT_EQ(state.engaged, 1) << "브레이크는 횡제어를 해제하지 않는다";
 }
 
-// locationd 상태를 읽다가 쓰기와 겹친 틱(read 거짓, state는 읽다 만 값)은 상류 SubMaster처럼 마지막으로
-// 온전히 읽은 값을 쓴다. 그 틱에 lagd 지연을 버리면 토크 요청 버퍼를 읽는 위치가 바뀌어 토크가 튄다.
 // CAN 묶음의 신선도는 꺼낸 시각으로 잰다: 그 시각보다 늦은 시각의 묶음은 버리므로, controlsd는 틱 시작 시각이
 // 아니라 꺼낸 직후의 시각을 넘긴다(틱 안에 들어온 묶음을 버리던 문제)
 TEST(ControlsTick, CanBatchFreshnessUsesThePopTime) {
@@ -377,6 +391,8 @@ TEST(ControlsTick, CanBatchFreshnessUsesThePopTime) {
     EXPECT_FALSE(tick.on_can_batch(batch, stamp + 101'000'000ULL, 5.0)) << "100 ms가 지나면 낡았다";
 }
 
+// locationd 상태를 읽다가 쓰기와 겹친 틱(read 거짓, state는 읽다 만 값)은 상류 SubMaster처럼 마지막으로
+// 온전히 읽은 값을 쓴다. 그 틱에 lagd 지연을 버리면 토크 요청 버퍼를 읽는 위치가 바뀌어 토크가 튄다.
 TEST(ControlsTick, TornLocalizationReadKeepsTheLastLagEstimate) {
     ControlParams params;
     params.steering.use_live_delay = true;
@@ -507,11 +523,11 @@ TEST(ControlsTick, ParamWatcherPicksUpAnAtomicRewriteWithinASecond) {
     const uint64_t start_ns = 10'000'000'000ULL;
     ControlParamsWatcher watcher(paths, start_ns);
 
-    ASSERT_TRUE(write_file_atomic(paths.steering, "{\"torque_kp\": 1.25}\n"));
+    ASSERT_TRUE(write_file_atomic(paths.steering, "{\"torque_ki\": 1.25}\n"));
     ControlParams reloaded = params;
     EXPECT_FALSE(watcher.poll(start_ns + 500'000'000ULL, &reloaded)) << "1초가 되기 전에는 보지 않는다";
     ASSERT_TRUE(watcher.poll(start_ns + 1'000'000'000ULL, &reloaded)) << "rename으로 바뀐 파일을 1초 확인에서 읽는다";
-    EXPECT_FLOAT_EQ(reloaded.steering.torque_kp, 1.25f);
+    EXPECT_FLOAT_EQ(reloaded.steering.torque_ki, 1.25f);
     EXPECT_FLOAT_EQ(reloaded.steering.steer_ratio, params.steering.steer_ratio) << "빠진 키는 지금 값 그대로";
     EXPECT_EQ(watcher.generation(), 2U);
     EXPECT_FALSE(watcher.poll(start_ns + 2'000'000'000ULL, &reloaded)) << "그다음 확인은 바뀐 게 없다";

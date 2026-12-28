@@ -98,38 +98,37 @@ struct TickStats {
         const PandaGateOutput &panda = tick.panda();
         const LateralTarget &target = tick.target();
         const VehicleCanState &vehicle = tick.vehicle();
-        const float road_bank_lat_accel = tick.controller().road_bank_lat_accel();
         const AdaptiveCruiseOutput &adaptive_cruise = tick.adaptive_cruise();
         const AdaptiveCruiseInput &cruise_input = tick.cruise_input();  // 크루즈가 받은 앞차(추적이 있으면 그것)
-        std::fprintf(
-            stderr,
-            "controlsd: hz=%.3f work_avg_us=%.1f work_max_us=%.1f wake_max_us=%.1f "
-            "misses=%u can=%u generated=%u errors=%u txFull=%u rxStale=%u "
-            "queue=%llu/%llu params=%u "
-            "engaged=%u active=%u "
-            "panda=%u/%u plan=%u mpc=%u desire=%d "
-            "torque=%d/%d driver=%d angle=%.2f "
-            "curve=%.6f/%.6f curveVm=%.6f curveYaw=%.6f lat=%.2f bank=%.2f long=%.2f "
-            "error=%.6f pathY=%.3f "
-            "laneC=%.3f laneW=%.2f lane=%.2f/%.2f "
-            "lprob=%.2f/%.2f/%.2f lstd=%.2f/%.2f "
-            "cluster=%.1f wheel=%.1f cruise=%u max=%.1f cmd=%.1f target=%.1f "
-            "lead=%u/%.1f/%.1f button=%d pedal=%d/%d block=%s slow=%s nivcsw=%ld\n",
-            ticks / window_s, work_sum_us / std::max(1U, ticks), work_max_us, wake_max_us, misses, can_frames,
-            generated_frames, publish_errors, send_queue_full, stale_can_batches, tx_depth, rx_depth, param_generation,
-            result.engaged ? 1 : 0, result.active ? 1 : 0, panda.ready ? 1 : 0, panda.controls_allowed ? 1 : 0,
-            target.valid ? 1 : 0, target.mpc_solution_valid ? 1 : 0, static_cast<int>(target.desire),
-            result.desired_torque, result.apply_torque, vehicle.driver_torque, vehicle.steering_angle_deg,
-            result.desired_curvature, result.actual_curvature, result.actual_curvature_vm, result.actual_curvature_yaw,
-            vehicle.lat_accel_mps2, road_bank_lat_accel, vehicle.long_accel_mps2, result.curvature_error,
-            target.target_y_m, 0.5 * (target.lane_left_y_m + target.lane_right_y_m), target.lane_width_m,
-            target.lane_left_y_m, target.lane_right_y_m, target.lane_left_prob, target.lane_right_prob,
-            target.lane_d_prob, target.lane_left_std, target.lane_right_std, result.cluster_speed_kph,
-            result.control_speed_kph, adaptive_cruise.active ? 1U : 0U, adaptive_cruise.maximum_speed_kph,
-            adaptive_cruise.commanded_speed_kph, adaptive_cruise.target_speed_kph, adaptive_cruise.lead_valid ? 1U : 0U,
-            cruise_input.vision_lead_distance_m, cruise_input.vision_lead_relative_speed_mps,
-            adaptive_cruise.command_button, vehicle.gas, vehicle.driver_override,
-            block_reason_name(result.active_block), work_names(slowest_work).c_str(), switches);
+        std::fprintf(stderr,
+                     "controlsd: hz=%.3f work_avg_us=%.1f work_max_us=%.1f wake_max_us=%.1f "
+                     "misses=%u can=%u generated=%u errors=%u txFull=%u rxStale=%u "
+                     "queue=%llu/%llu params=%u "
+                     "engaged=%u active=%u "
+                     "panda=%u/%u plan=%u mpc=%u desire=%d "
+                     "torque=%d/%d driver=%d angle=%.2f "
+                     "curve=%.6f/%.6f curveYaw=%.6f lat=%.2f long=%.2f "
+                     "error=%.6f pathY=%.3f "
+                     "laneC=%.3f laneW=%.2f lane=%.2f/%.2f "
+                     "lprob=%.2f/%.2f/%.2f lstd=%.2f/%.2f "
+                     "cluster=%.1f wheel=%.1f cruise=%u max=%.1f cmd=%.1f target=%.1f "
+                     "lead=%u/%.1f/%.1f button=%d pedal=%d/%d block=%s slow=%s nivcsw=%ld\n",
+                     ticks / window_s, work_sum_us / std::max(1U, ticks), work_max_us, wake_max_us, misses, can_frames,
+                     generated_frames, publish_errors, send_queue_full, stale_can_batches, tx_depth, rx_depth,
+                     param_generation, result.engaged ? 1 : 0, result.active ? 1 : 0, panda.ready ? 1 : 0,
+                     panda.controls_allowed ? 1 : 0, target.valid ? 1 : 0, target.mpc_solution_valid ? 1 : 0,
+                     static_cast<int>(target.desire), result.desired_torque, result.apply_torque, vehicle.driver_torque,
+                     vehicle.steering_angle_deg, result.desired_curvature, result.actual_curvature,
+                     result.actual_curvature_yaw, vehicle.lat_accel_mps2, vehicle.long_accel_mps2,
+                     result.curvature_error, target.target_y_m, 0.5 * (target.lane_left_y_m + target.lane_right_y_m),
+                     target.lane_width_m, target.lane_left_y_m, target.lane_right_y_m, target.lane_left_prob,
+                     target.lane_right_prob, target.lane_d_prob, target.lane_left_std, target.lane_right_std,
+                     result.cluster_speed_kph, result.control_speed_kph, adaptive_cruise.active ? 1U : 0U,
+                     adaptive_cruise.maximum_speed_kph, adaptive_cruise.commanded_speed_kph,
+                     adaptive_cruise.target_speed_kph, adaptive_cruise.lead_valid ? 1U : 0U,
+                     cruise_input.vision_lead_distance_m, cruise_input.vision_lead_relative_speed_mps,
+                     adaptive_cruise.command_button, vehicle.gas, vehicle.driver_override,
+                     block_reason_name(result.active_block), work_names(slowest_work).c_str(), switches);
         *this = TickStats{};
     }
 };
@@ -195,11 +194,10 @@ int main() {
         auto next_tick = start;
         auto log_start = start;
         ControlParamsWatcher param_watcher(param_paths, monotonic_now_ns());
-        const std::string lane_change_path = lane_change_request_path();
-        take_lane_change_request(lane_change_path);  // 꺼져 있는 동안 남은 명령은 버린다
+        take_lane_change_request(kLaneChangeRequestPath);  // 꺼져 있는 동안 남은 명령은 버린다
         unsigned lane_change_poll = 0;
         // 틱마다 0으로 채우지 않게 루프 밖에 둔다(CAN 묶음 21.5 KB: pop과 fill_send_batch는 count까지 채운다,
-        // ModelState 3.7 KB: 새 스냅샷일 때만 복사한다)
+        // ModelState 2.6 KB: 새 스냅샷일 때만 복사한다)
         CanBatch can_batch, send_batch;
         ModelState model;
         PandaState panda_state;
@@ -218,7 +216,7 @@ int main() {
 
             // 웹 콘솔의 차선 변경 명령(0.1초마다 본다)
             if (++lane_change_poll % 10 == 0) {
-                if (const int side = take_lane_change_request(lane_change_path); side != 0) {
+                if (const int side = take_lane_change_request(kLaneChangeRequestPath); side != 0) {
                     tick.request_lane_change(side);
                     std::fprintf(stderr, "controlsd: lane change request %s\n", side < 0 ? "left" : "right");
                 }

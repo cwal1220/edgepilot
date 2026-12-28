@@ -120,8 +120,7 @@ inline uint32_t state_color(const HudState &hud) {
 struct LeadInfo {
     bool vision = false;
     bool radar = false;
-    ParsedLeadPoint point{};
-    float probability = 0.0f;
+    ParsedLead model{};
     float distance_m = 0.0f;
     float relative_speed_kph = 0.0f;
 };

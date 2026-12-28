@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """scripts/manager.py 검사. stdlib만 쓴다: 매니저가 쓰는 ManagerState 배치가 src/common/ipc_messages.h와 같은지,
 다시 띄우기 규칙(빨리 죽기를 거듭하면 늦추기, 스스로 멈춘 것은 세지 않기), 끝낼 때 recordd를 더 기다리기, 로그 자르기,
-pandad에 주는 safety 기본값이 controlsd가 기다리는 값과 같은지. ctest가 저장소 루트에서 돌린다."""
+시작 순서, 주행 모델 고르기. ctest가 저장소 루트에서 돌린다."""
 import hashlib
 import json
 import os
@@ -77,18 +77,6 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(m.procs["overlayd"].proc.wait(timeout=5), -signal.SIGKILL, "다른 프로세스는 시한에 내렸다")
         self.assertLess(manager.RECORDD_STOP_TIMEOUT_S, 10.0, "edgepilot.service TimeoutStopSec 안")
 
-    def test_sets_the_safety_mode_controlsd_expects(self):
-        """매니저가 pandad에 주는 safety 모드·인자 기본값이 controlsd가 기다리는 값(control_holds.h)과 같다. 다르면
-        Panda가 준비돼도 결합하지 못한다."""
-        source = read(ROOT / "scripts" / "manager.py")
-        mode = re.search(r'setdefault\("EDGEPILOT_PANDA_SAFETY", "(\w+)"\)', source).group(1)
-        param = re.search(r'setdefault\("EDGEPILOT_PANDA_SAFETY_PARAM", "(\d+)"\)', source).group(1)
-        pandad = read(ROOT / "src" / "panda" / "pandad.cc")
-        constant = re.search(r'if \(mode == "' + mode + r'"\) return (\w+);', pandad).group(1)
-        holds = read(ROOT / "src" / "controls" / "control_holds.h")
-        self.assertIn(f"kExpectedPandaSafetyModel = {constant};", holds)
-        self.assertIn(f"kExpectedPandaSafetyParam = {param};", holds)
-
     def test_trims_a_log_even_when_the_copy_fails(self):
         """.log.1로 남기지 못해도(공간 부족 등) 로그는 비운다. tmpfs가 차는 것이 더 나쁘다."""
         with tempfile.TemporaryDirectory() as directory:
@@ -101,16 +89,38 @@ class ManagerTest(unittest.TestCase):
             m.trim_logs()
             self.assertEqual(log.stat().st_size, 0)
 
-    def test_starts_the_package(self):
-        source = read(ROOT / "scripts" / "manager.py")
-        self.assertIn('ProcSpec("web_console", [sys.executable, "-m", "web_console"]', source)
-        self.assertIn('installed="web_console/__main__.py"', source)
+    def test_starts_the_processes_in_order(self):
+        """camerad가 먼저다(AX 공용 풀). 리허설은 replayd가 camerad 자리를 맡고 차에 붙는 것은 뺀다. 설치되지 않은
+        프로그램은 건너뛴다."""
+        programs = ("camerad", "overlayd", "recordd", "modeld", "imud", "locationd", "gpsd", "pandad", "controlsd",
+                    "obdd")
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = os.getcwd()
+            os.chdir(directory)
+            try:
+                for name in (*programs, "streamd", "replayd"):
+                    Path(name).touch()
+                Path("web_console").mkdir()
+                Path("web_console/__main__.py").touch()
+
+                def names(**env):
+                    with mock.patch.dict(os.environ, env):
+                        return [spec.name for spec in manager.process_specs("m.axmodel")]
+
+                car = {"EDGEPILOT_ENABLE_PANDA": "1", "EDGEPILOT_REPLAY_ROUTE": ""}
+                self.assertEqual(names(**car), [*programs, "web_console", "streamd"])
+                self.assertNotIn("pandad", names(**{**car, "EDGEPILOT_ENABLE_PANDA": ""}))
+                self.assertEqual(names(**{**car, "EDGEPILOT_REPLAY_ROUTE": "/r"}),
+                                 ["camerad", "overlayd", "recordd", "modeld", "controlsd", "web_console", "streamd"])
+                os.remove("obdd")
+                self.assertNotIn("obdd", names(**car))
+            finally:
+                os.chdir(cwd)
         self.assertTrue((ROOT / "scripts" / "web_console" / "__main__.py").is_file())
-        self.assertTrue(hasattr(manager, "ProcSpec"))
 
 
 class DrivingModelTest(unittest.TestCase):
-    """주행 모델: 인자 > EDGEPILOT_MODEL > 웹 콘솔의 고르기(params/driving_model.json) > 기본. 고르기가 바뀌면 modeld만
+    """주행 모델: EDGEPILOT_MODEL > 웹 콘솔의 고르기(params/driving_model.json) > 기본. 고르기가 바뀌면 modeld만
     새 모델로 다시 띄우고, 고른 모델로 modeld가 거듭 바로 죽으면 기본 모델로 돌아간다(고르기를 다시 쓰면 다시 해 본다)."""
 
     def setUp(self):
@@ -136,8 +146,8 @@ class DrivingModelTest(unittest.TestCase):
         stat = self.selection.stat()  # 같은 나노초에 두 번 쓰면 바뀐 것을 못 본다
         os.utime(self.selection, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
 
-    def resolve(self, argument=None, failed=""):
-        choice = manager.resolve_model(argument, str(self.selection), failed)
+    def resolve(self, failed=""):
+        choice = manager.resolve_model(str(self.selection), failed)
         return choice.path, choice.source, choice.selected, choice.error
 
     def test_resolves_in_order(self):
@@ -148,21 +158,18 @@ class DrivingModelTest(unittest.TestCase):
         self.choose("models/ea2a_gnb.axmodel")  # deploy_student.py가 쓰는 꼴
         self.assertEqual(self.resolve(), ("models/ea2a_gnb.axmodel", "selection", "ea2a_gnb", ""))
         self.assertEqual(self.resolve(failed="models/ea2a_gnb.axmodel"), (default, "default", "ea2a_gnb", "failed"))
-        self.assertEqual(self.resolve("/tmp/x.axmodel"), ("/tmp/x.axmodel", "argument", "ea2a_gnb", ""))
         os.environ["EDGEPILOT_MODEL"] = "/root/test.axmodel"
         self.assertEqual(self.resolve(), ("/root/test.axmodel", "env", "ea2a_gnb", ""))
         os.environ["EDGEPILOT_MODEL"] = ""
         self.choose("ea2a_gq")
         self.assertEqual(self.resolve(), (default, "default", "ea2a_gq", "missing"))
-        self.choose("../../etc/x")
-        self.assertEqual(self.resolve(), (default, "default", "", "bad_name"))
-        self.selection.write_text("[]")
-        self.assertEqual(self.resolve(), (default, "default", "", "unreadable"))
+        for text in ('{"model": "../../etc/x"}', '{"model": 3}', "{}", "[]", "{"):  # 쓸 수 없는 고르기는 없는 것과 같다
+            self.selection.write_text(text)
+            self.assertEqual(self.resolve(), (default, "default", "", ""), text)
 
-    def manager_with_modeld(self, argument=None) -> manager.Manager:
+    def manager_with_modeld(self) -> manager.Manager:
         m = object.__new__(manager.Manager)
-        m.driving_model = manager.DrivingModel(argument, str(self.selection),
-                                               str(self.root / "driving_model_status.json"),
+        m.driving_model = manager.DrivingModel(str(self.selection), str(self.root / "driving_model_status.json"),
                                                str(self.root / "params" / manager.MODEL_RECORD_FILE))
         m.model = m.driving_model.path
         state = manager.ProcState(manager.ProcSpec("modeld", ["./modeld", m.model]))
@@ -238,21 +245,22 @@ class DrivingModelTest(unittest.TestCase):
 
         # 모델은 그대로이고 기록의 고르기만 바뀌면(EDGEPILOT_MODEL이 이긴다) recordd는 그대로다
         recordd.proc = subprocess.Popen(["/bin/sh", "-c", "sleep 30"], start_new_session=True)
-        m.driving_model.argument = manager.DEFAULT_MODEL_PATH
+        os.environ["EDGEPILOT_MODEL"] = manager.DEFAULT_MODEL_PATH
         self.choose("supercombo")
         m.check_model_choice()
-        self.assertEqual(self.record(m)["source"], "argument")
+        self.assertEqual(self.record(m)["source"], "env")
         self.assertTrue(recordd.running())
         manager.Manager.terminate_proc(m, recordd, signal.SIGKILL)
         recordd.proc.wait(timeout=5)
 
     def test_override_ignores_the_choice(self):
-        m = self.manager_with_modeld("/tmp/test.axmodel")
+        os.environ["EDGEPILOT_MODEL"] = "/tmp/test.axmodel"
+        m = self.manager_with_modeld()
         self.choose("ea2a_gnb")
         m.check_model_choice()
         self.assertTrue(m.procs["modeld"].running())
         self.assertEqual(m.procs["modeld"].spec.cmd, ["./modeld", "/tmp/test.axmodel"])
-        self.assertEqual((self.status(m)["source"], self.status(m)["selected"]), ("argument", "ea2a_gnb"))
+        self.assertEqual((self.status(m)["source"], self.status(m)["selected"]), ("env", "ea2a_gnb"))
         manager.Manager.terminate_proc(m, m.procs["modeld"], signal.SIGKILL)
         m.procs["modeld"].proc.wait(timeout=5)
 

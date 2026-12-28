@@ -10,6 +10,14 @@
 
 namespace {
 
+// 차간 오차를 목표 속도 보정으로 바꾸는 비율(1/s)과 보정의 한계(m/s)
+constexpr float kGapCorrectionGain = 0.25f;
+constexpr float kMaxSlowdownCorrectionMps = 4.0f;
+constexpr float kMaxSpeedupCorrectionMps = 2.5f;
+constexpr float kLeadHoldS = 0.6f;          // 끊긴 앞차를 있는 것으로 보는 시간
+constexpr float kLeadRestoreDelayS = 2.0f;  // 앞차가 사라진 뒤 상한 속도로 돌아가기까지
+constexpr float kCommandIntervalS = 1.0f;   // 버튼 펄스 사이의 최소 간격
+constexpr int kButtonPulseFrames = 5;       // 버튼 한 번을 이어 보내는 CLU11 프레임 수(상류처럼 상수다)
 constexpr double kAcceleratorReleaseDelayS = 0.5;
 // cruise_active 가 이만큼 꺼져 있어야 세션을 버린다. SCC12와 CLU11 추정이
 // 같은 필드를 쓰므로 한 틱 깜빡임으로 천장을 잃지 않게 유예를 둔다.
@@ -35,18 +43,17 @@ constexpr float kDisplayScaleMax = 1.25f;
 constexpr float kDisplayScaleLearnMinKph = 30.0f;
 // 추정과 클러스터 속도의 어긋남은 크루즈가 속도를 붙잡고 있을 때만 본다: 가속 페달을 이만큼 떼고
 // 있고 클러스터 속도가 이만큼 정착했을 때. 운전자가 페달로 달리는 동안이나 새 설정 속도로 미끄러져
-// 가는 동안의 클러스터 속도는 설정 속도가 아니다. 예전에는 그것을 "SET-이 안 먹었다"로 읽어 추정을
-// 페달 속도로 올리고 30초 쉬었다(2026-10-10 주행 10분에 24번, 앞차에 붙는 동안에도 SET-을 못 냈다).
+// 가는 동안의 클러스터 속도를 설정 속도로 읽으면 "SET-이 안 먹었다"로 보고 쉬게 된다.
 constexpr double kHoldingPedalFreeS = 3.0;
 constexpr double kHoldingSteadyS = 2.0;
 // 차가 이미 설정 속도 쪽으로 움직이면(감속·가속 중) 설정 속도를 실제 속도에서 이보다 멀리 보내지
-// 않는다. 고정형 크루즈의 감속은 설정 속도가 몇 km/h만 아래여도 포화되어(K7 실측 중앙값 약 0.15 m/s²) 더
-// 낮춰도 빨라지지 않고, 상황이 바뀌면 되돌릴 버튼만 늘어난다. 차가 반응하지 않으면 계속 누른다.
+// 않는다. 고정형 크루즈의 감속은 설정 속도가 몇 km/h만 아래여도 포화되어 더 낮춰도 빨라지지 않고, 상황이 바뀌면
+// 되돌릴 버튼만 늘어난다. 차가 반응하지 않으면 계속 누른다.
 constexpr float kResponseLeadKph = 6.0f;
 constexpr float kResponseAccelMps2 = 0.05f;
 constexpr double kSpeedTrendTauS = 1.0;
-// 버튼 판단용 목표 속도는 초당 이만큼만 오른다(내려갈 때는 바로). 앞차 거리·속도 잡음으로 목표가
-// 매초 몇 km/h씩 흔들려 SET-/RES+가 번갈아 나갔다(2026-10-10 18:34 주행 펄스의 36%).
+// 버튼 판단용 목표 속도는 초당 이만큼만 오른다(내려갈 때는 바로): 앞차 측정의 잡음으로 SET-/RES+가 번갈아 나가지
+// 않게 한다.
 constexpr float kTargetRiseKphPerS = 1.0f;
 
 float minimum_speed_kph(bool speed_unit_mph) {
@@ -63,29 +70,18 @@ bool valid_vision_lead(const AdaptiveCruiseInput &input) {
            input.vision_lead_distance_m <= 150.0f && std::fabs(input.vision_lead_relative_speed_mps) <= 40.0f;
 }
 
-}  // namespace
-
-namespace {
-
 constexpr JsonBoolField<AdaptiveCruiseParams> kAdaptiveBools[] = {
     {"enabled", &AdaptiveCruiseParams::enabled},
 };
 constexpr JsonFloatField<AdaptiveCruiseParams> kAdaptiveFloats[] = {
     {"standstill_gap_m", 2.0f, 20.0f, &AdaptiveCruiseParams::standstill_gap_m},
     {"following_time_s", 0.8f, 4.0f, &AdaptiveCruiseParams::following_time_s},
-    {"gap_correction_gain", 0.05f, 1.0f, &AdaptiveCruiseParams::gap_correction_gain},
-    {"max_slowdown_correction_mps", 0.5f, 10.0f, &AdaptiveCruiseParams::max_slowdown_correction_mps},
-    {"max_speedup_correction_mps", 0.0f, 5.0f, &AdaptiveCruiseParams::max_speedup_correction_mps},
     {"deceleration_rate_kph_per_s", 0.2f, 5.0f, &AdaptiveCruiseParams::deceleration_rate_kph_per_s},
-    {"lead_hold_s", 0.1f, 2.0f, &AdaptiveCruiseParams::lead_hold_s},
-    {"lead_restore_delay_s", 1.0f, 10.0f, &AdaptiveCruiseParams::lead_restore_delay_s},
-    {"command_interval_s", 0.5f, 5.0f, &AdaptiveCruiseParams::command_interval_s},
 };
 
 }  // namespace
 
 bool load_adaptive_cruise_params(const std::string &path, AdaptiveCruiseParams *params, std::string *error) {
-    if (!params) return false;
     return load_json_param_file(
         path,
         [params](const JsonValue &root) {
@@ -130,11 +126,10 @@ void AdaptiveCruiseController::DisplayScale::update(const AdaptiveCruiseInput &i
     scale += alpha * (raw - scale);
 }
 
-void AdaptiveCruiseController::LeadFilter::update(const AdaptiveCruiseInput &input,
-                                                  const AdaptiveCruiseParams &params) {
+void AdaptiveCruiseController::LeadFilter::update(const AdaptiveCruiseInput &input) {
     if (!input.vision_lead_updated || !valid_vision_lead(input)) return;
 
-    const bool reacquired = last_valid_s < 0.0 || input.now_s - last_valid_s > params.lead_hold_s;
+    const bool reacquired = last_valid_s < 0.0 || input.now_s - last_valid_s > kLeadHoldS;
     if (reacquired) {
         distance_m = input.vision_lead_distance_m;
         relative_speed_mps = input.vision_lead_relative_speed_mps;
@@ -189,9 +184,8 @@ struct AdaptiveCruiseController::Tick {
 };
 
 // 세션 종료. cruise_active 는 SCC12와 CLU11 추정이 같은 필드를 쓰므로 한 틱
-// 깜빡임이 가능하다. 유예를 두되, 실제로 꺼지면 반드시 버린다 — 예전에는
-// 버리지 않아 다음 결합 때 이전 주행의 천장이 남았다. 앞차 필터도 잊어서
-// 다음 세션은 새로 본 거리에서 시작한다.
+// 깜빡임이 가능하다. 유예를 두되 실제로 꺼지면 버린다: 다음 결합 때 이전 주행의 천장이 남지 않게 한다. 앞차 필터도
+// 잊어서 다음 세션은 새로 본 거리에서 시작한다.
 void AdaptiveCruiseController::teardown_session(const AdaptiveCruiseInput &input, const Tick &tick) {
     if (input.cruise_active) {
         cruise_inactive_since_s_ = -1.0;
@@ -200,7 +194,7 @@ void AdaptiveCruiseController::teardown_session(const AdaptiveCruiseInput &input
     }
     const bool cruise_off_settled = !input.cruise_active && cruise_inactive_since_s_ >= 0.0 &&
                                     input.now_s - cruise_inactive_since_s_ >= kCruiseInactiveTeardownS;
-    if (!input.enabled || tick.driver_main_pressed || cruise_off_settled) {
+    if (!params_.enabled || tick.driver_main_pressed || cruise_off_settled) {
         session_ = Session{};
         lead_.last_valid_s = -1.0;
     }
@@ -218,7 +212,7 @@ void AdaptiveCruiseController::track_driver_adjustment(const AdaptiveCruiseInput
 
 // 세션 시작은 차량이 유효한 설정 속도를 보고한 뒤로 미룬다.
 void AdaptiveCruiseController::begin_session_if_ready(const AdaptiveCruiseInput &input, const Tick &tick) {
-    if (input.enabled && input.cruise_active && !tick.driver_main_pressed && !session_.valid &&
+    if (params_.enabled && input.cruise_active && !tick.driver_main_pressed && !session_.valid &&
         valid_set_speed(input.driver_set_speed_kph)) {
         session_ = Session{};
         session_.valid = true;
@@ -269,25 +263,23 @@ float AdaptiveCruiseController::target_speed(const AdaptiveCruiseInput &input, c
                                              bool *lead_valid) const {
     const Session &s = session_;
     *lead_valid = s.valid && tick.speed_valid && lead_.last_valid_s >= 0.0 && input.now_s >= lead_.last_valid_s &&
-                  input.now_s - lead_.last_valid_s <= params_.lead_hold_s;
+                  input.now_s - lead_.last_valid_s <= kLeadHoldS;
     float target_speed_kph = s.commanded_speed_kph;
     if (s.valid && *lead_valid && display_scale_.valid) {
         const float ego_speed_mps = std::max(0.0f, input.ego_speed_kph / 3.6f);
         const float lead_speed_mps = std::max(0.0f, ego_speed_mps + lead_.relative_speed_mps);
         const float desired_gap_m = params_.standstill_gap_m + params_.following_time_s * ego_speed_mps;
-        const float decel_kph_per_s = std::max(0.1f, params_.deceleration_rate_kph_per_s);
-        const float slowdown_response_s = tick.step_kph / decel_kph_per_s;
-        const float prediction_horizon_s = std::min(2.0f, params_.command_interval_s + 0.5f * slowdown_response_s);
+        const float slowdown_response_s = tick.step_kph / params_.deceleration_rate_kph_per_s;
+        const float prediction_horizon_s = std::min(2.0f, kCommandIntervalS + 0.5f * slowdown_response_s);
         const float predicted_lead_distance_m =
             std::max(1.0f, lead_.distance_m + std::min(0.0f, lead_.relative_speed_mps) * prediction_horizon_s);
-        float gap_correction_mps =
-            clamp_float((predicted_lead_distance_m - desired_gap_m) * params_.gap_correction_gain,
-                        -params_.max_slowdown_correction_mps, params_.max_speedup_correction_mps);
+        float gap_correction_mps = clamp_float((predicted_lead_distance_m - desired_gap_m) * kGapCorrectionGain,
+                                               -kMaxSlowdownCorrectionMps, kMaxSpeedupCorrectionMps);
         // 다가가는 속도는 고정형 크루즈의 약한 감속으로 원하는 차간에 닿기 전에 없앨 수 있는 만큼만
         // 허용한다(v² = 2·a·남은 거리). 비례 보정만 쓰면 10 m 밖에서 2.5 m/s로 다가가 감속이 따라오지
         // 못하고 차간 안쪽으로 밀려 들어갔다.
         if (gap_correction_mps > 0.0f) {
-            const float coast_mps2 = decel_kph_per_s / 3.6f;
+            const float coast_mps2 = params_.deceleration_rate_kph_per_s / 3.6f;
             gap_correction_mps = std::min(gap_correction_mps,
                                           std::sqrt(2.0f * coast_mps2 * (predicted_lead_distance_m - desired_gap_m)));
         }
@@ -296,8 +288,7 @@ float AdaptiveCruiseController::target_speed(const AdaptiveCruiseInput &input, c
         // 계속 나가 설정 속도가 바닥까지 내려갔다.
         target_speed_kph = clamp_float((lead_speed_mps + gap_correction_mps) * 3.6f * display_scale_.scale,
                                        tick.minimum_kph, s.maximum_speed_kph);
-    } else if (s.valid &&
-               (lead_.last_valid_s < 0.0 || input.now_s - lead_.last_valid_s >= params_.lead_restore_delay_s)) {
+    } else if (s.valid && (lead_.last_valid_s < 0.0 || input.now_s - lead_.last_valid_s >= kLeadRestoreDelayS)) {
         target_speed_kph = s.maximum_speed_kph;
     }
     return target_speed_kph;
@@ -337,8 +328,7 @@ int AdaptiveCruiseController::pace_buttons(const AdaptiveCruiseInput &input, con
         output_button = s.command_button;
         --s.command_frames_remaining;
     } else if (command_allowed) {
-        // 데드밴드는 한 스텝. 0.75스텝이면 한 번 누른 결과가 다시 밴드 밖으로
-        // 나가 SET-/RES+가 번갈아 나온다(65 km/h 추종 180초: 87회 -> 37회).
+        // 데드밴드는 한 스텝. 더 좁으면 한 번 누른 결과가 다시 밴드 밖으로 나가 SET-/RES+가 번갈아 나온다.
         const float command_deadband_kph = tick.step_kph;
         // 차가 이미 그쪽으로 움직이고 설정 속도가 실제 속도에서 kResponseLeadKph 넘게 벌어져 있으면
         // 더 누르지 않는다. 더 벌려도 고정형 크루즈는 빨리 줄이지 않고, 앞차가 바뀌면 되돌릴 버튼만 는다.
@@ -350,8 +340,7 @@ int AdaptiveCruiseController::pace_buttons(const AdaptiveCruiseInput &input, con
                                s.commanded_speed_kph > tick.minimum_kph + 0.1f && !set_far_below;
         const bool wants_resume = target_speed_kph >= s.commanded_speed_kph + command_deadband_kph &&
                                   s.commanded_speed_kph < s.maximum_speed_kph - 0.1f && !set_far_above;
-        const bool interval_ready =
-            s.last_command_s < 0.0 || input.now_s - s.last_command_s >= params_.command_interval_s;
+        const bool interval_ready = s.last_command_s < 0.0 || input.now_s - s.last_command_s >= kCommandIntervalS;
 
         if (wants_set && interval_ready) {
             s.command_button = kCruiseButtonSet;
@@ -364,7 +353,7 @@ int AdaptiveCruiseController::pace_buttons(const AdaptiveCruiseInput &input, con
         }
         if (s.command_button != 0) {
             s.last_command_s = input.now_s;
-            s.command_frames_remaining = params_.button_pulse_frames - 1;
+            s.command_frames_remaining = kButtonPulseFrames - 1;
             output_button = s.command_button;
             s.mismatch_since_s = -1.0;
         }
@@ -400,10 +389,10 @@ AdaptiveCruiseOutput AdaptiveCruiseController::update(const AdaptiveCruiseInput 
     begin_session_if_ready(input, tick);
     reanchor_after_driver(input, tick);
     resolve_command_mismatch(input, tick);
-    lead_.update(input, params_);
+    lead_.update(input);
     bool lead_valid = false;
     const float target_speed_kph = smooth_target(tick, target_speed(input, tick, &lead_valid), dt_s);
-    const bool active = input.enabled && session_.valid && input.cruise_active;
+    const bool active = params_.enabled && session_.valid && input.cruise_active;
     const int output_button = pace_buttons(input, tick, target_speed_kph, active);
 
     previous_driver_main_button_ = input.driver_main_button;

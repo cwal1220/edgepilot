@@ -160,8 +160,9 @@ flowchart TB
     deviations.
 - The `modeld` log gets a `leadflow:` line per 1200 lead frames (about a
   minute).
-- `tools/model/recording_reader.py` reads them with
-  `lead_flow(payload, version)` and `lead_track(payload, version)`.
+- In a recording both are part of `ModelState`
+  (`iter_states(route, RECORD_MODEL_STATE)` of
+  `tools/model/recording_reader.py`).
 - The web BEV draws the lead where the track puts it, with the model's own
   distance as a grey bar across the lane, and a card of both over time
   ([BEV tab](runtime-options.md#bev-tab)).

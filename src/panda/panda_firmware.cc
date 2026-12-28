@@ -15,11 +15,6 @@ namespace {
 constexpr uint64_t kControlMaxAgeNs = 1'000'000'000ULL;
 constexpr float kParkedMaxSpeedKph = 1.0f;
 
-uint32_t read_le32(const uint8_t *p) {
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
-
 // 버전 문자열 <대문자 3~8>-<영숫자 8>-<DEBUG|RELEASE>를 찾는다(펌웨어의 gitversion). 앞뒤가
 // 같은 꼴의 글자와 붙어 있으면 아니다.
 std::string find_version(const std::vector<uint8_t> &bytes) {

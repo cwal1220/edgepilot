@@ -13,7 +13,6 @@
 
 namespace {
 
-constexpr double kGravity = 9.81;
 double rad(double deg) { return deg * kPi / 180.0; }
 double deg(double r) { return r * 180.0 / kPi; }
 
@@ -177,8 +176,7 @@ void CarKalman::predict_and_observe(double t, int state, double z, double r) {
 
 VehicleParamsLearner::VehicleParamsLearner(const VehicleModelConstants &c, double steer_ratio, double stiffness_factor,
                                            double angle_offset_rad, const VehicleParamsOptions &options)
-    : c_(c),
-      car_state_every_tick_(options.car_state_every_tick),
+    : car_state_every_tick_(options.car_state_every_tick),
       min_sr_(0.5 * c.steer_ratio),
       max_sr_(2.0 * c.steer_ratio),
       kf_(CarKalman::globals_from(c)) {
@@ -230,10 +228,9 @@ void VehicleParamsLearner::handle_device_motion(const VehicleParamsInput &in) {
             localizer_roll = true;
         }
     }
-    // 상류는 자세 롤이 무효면 0(10°)을 관측한다. 그대로 두면 롤 std가 1.49°(유효 한계 1.5°)에
-    // 붙어 제어 틱 하나만 늦어도 무효 → Hard 해제가 된다(상류는 soft disable). 그 틱은 ESP12
-    // 횡가속 롤로 대신한다.
-    // 요레이트가 무효(0으로 둠)면 구심 가속을 뺄 수 없어 코너링 횡가속이 통째로 롤이 되므로 쓰지 않는다.
+    // 상류는 자세 롤이 무효면 0(10°)을 관측한다. 그대로 두면 롤 std가 1.49°(유효 한계 1.5°)에 붙어 제어 틱 하나만
+    // 늦어도 학습값이 무효가 되고 조향이 풀린다. 그 틱은 ESP12 횡가속 롤로 대신한다. 요레이트가 무효(0으로 둠)면 구심
+    // 가속을 뺄 수 없어 코너링 횡가속이 통째로 롤이 되므로 쓰지 않는다.
     if (!localizer_roll && yaw_rate_valid && in.lat_accel_valid && in.speed_mps > kRollMinSpeed &&
         std::fabs(centripetal) < kRollMaxCentripetal) {
         const double candidate = std::asin(clip((in.lat_accel_mps2 - centripetal) / kGravity, -1.0, 1.0));
@@ -351,16 +348,13 @@ VehicleParamsInit restore_vehicle_params(const std::string &json, const VehicleM
     VehicleParamsInit init;
     init.steer_ratio = c.steer_ratio;
     JsonValue root;
-    float version = 0, wheelbase = 0, cf = 0, tsf = 0, sr = 0, sf = 0, offset = 0, bias = 0;
-    // 2026-10-22까지의 파일에는 mass_kg도 있다. 질량은 차량 모델에서 약분돼(상류도 지웠다) 읽지 않는다.
+    float version = 0, wheelbase = 0, cf = 0, sr = 0, offset = 0, bias = 0;
     const bool parsed = parse_json_object(json, &root) && json_float(root, "version", &version) &&
                         json_float(root, "wheelbase_m", &wheelbase) && json_float(root, "center_to_front_m", &cf) &&
-                        json_float(root, "tire_stiffness_factor", &tsf) && json_float(root, "steer_ratio", &sr) &&
-                        json_float(root, "stiffness_factor", &sf) &&
-                        json_float(root, "angle_offset_average_deg", &offset) &&
+                        json_float(root, "steer_ratio", &sr) && json_float(root, "angle_offset_average_deg", &offset) &&
                         json_float(root, "yaw_bias_rad_s", &bias);
     // 상류 지문 대조 자리. 단일 차종이라 차량 제원(축거, 무게중심)이 같으면 같은 차로 본다. 타이어 강성 계수는
-    // 조정하는 설정이라 대조하지 않는다: 예전에는 바꾸면 배운 조향비·오프셋을 버리고 오프셋 0°에서 다시 배웠다.
+    // 조정하는 설정이라 대조하지 않는다: 바꿔도 배운 조향비·오프셋을 이어 쓴다.
     const bool same_car = parsed && static_cast<int>(version) == kPersistVersion &&
                           near_constant(wheelbase, c.wheelbase_m) && near_constant(cf, c.center_to_front_m);
     // JSON에는 유한한 수만 있다(아니면 parse_json_object가 거부한다)

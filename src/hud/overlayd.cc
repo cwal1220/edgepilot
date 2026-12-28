@@ -71,10 +71,7 @@ struct StageStats {
 
 class HudDisplay {
 public:
-    explicit HudDisplay(const AppConfig &config) : profile_(config.profile) {
-        // 차선 투영도 모델 워프와 같은 카메라 파라미터를 쓴다(EDGEPILOT_CAMERA_INTRINSICS).
-        projection_set_camera_intrinsics(config.camera_fx, config.camera_fy, config.camera_cx, config.camera_cy);
-    }
+    explicit HudDisplay(const AppConfig &config) : profile_(config.profile) {}
 
     int run() {
         if (!model_state_.open(kModelStateTopic)) throw std::runtime_error("open modelState ipc failed");
@@ -160,10 +157,10 @@ private:
         const uint64_t draw_start = profile_ ? monotonic_now_ns() : 0;
         const MaixDisplay::OverlayBuffer buffer = display_.begin_overlay();
         const HudTarget target{buffer.pixels, static_cast<uint32_t>(kOutW), static_cast<uint32_t>(kOutH),
-                               static_cast<uint32_t>(buffer.stride), true};
+                               static_cast<uint32_t>(buffer.stride)};
         // 모델 상태가 없으면 출력이 무효라 투영을 쓰는 장면은 그리지 않는다
         renderer_.draw(target, have_model_state_ ? latest_output_ : ParsedModelOutput{}, latest_projection_, hud_);
-        display_.end_overlay(renderer_.last_damage().data(), renderer_.last_tile_shift());
+        display_.end_overlay(renderer_.last_damage().data());
         if (profile_) {
             overlay_stats_.add(monotonic_now_ns() - draw_start);
             // 모델 출력이 나온 때부터 그 출력을 그리기 시작할 때까지
@@ -173,9 +170,8 @@ private:
     }
 
     // 웹 기기 설정: 백라이트는 overlayd만 쓴다(웹 콘솔은 파일만 쓴다). camerad가 다시 뜰 때마다 overlayd도 다시
-    // 뜨므로 시작할 때 켠 /boot/configs 밝기를 곧바로 이 값으로 바꾼다(예전에는 밤에 꺼 둔 백라이트가 다시
-    // 켜졌다). 알림음 크기는 바뀌면 적용하고 확인음을 한 번 낸다(시작 때 읽은 값은 소리 없이). 차선 변경
-    // 시작음을 낼지는 play_alert가 이 설정에서 읽는다. HUD 진단 카드는
+    // 뜨므로 시작할 때 켠 /boot/configs 밝기를 곧바로 이 값으로 바꾼다. 알림음 크기는 바뀌면 적용하고 확인음을 한 번
+    // 낸다(시작 때 읽은 값은 소리 없이). 차선 변경 시작음을 낼지는 play_alert가 이 설정에서 읽는다. HUD 진단 카드는
     // 설정이 아니라 화면 왼쪽 열을 눌러 켜고 끈다(overlayd가 다시 시작하면 꺼진다). 카메라 장착 오프셋은 modeld가
     // 그 프레임에 쓴 값을 ModelState로 받는다(projection_from_model_state).
     void apply_device_settings(uint64_t now_ns) {
@@ -189,7 +185,7 @@ private:
                 std::fprintf(stderr, "overlayd: cannot set the backlight\n");
         }
         const float percent = device_settings_.alert_volume_percent;
-        if (sound_.enabled() && std::isfinite(percent) && std::fabs(percent - sound_.volume_percent()) > 0.5f) {
+        if (std::isfinite(percent) && std::fabs(percent - sound_.volume_percent()) > 0.5f) {
             sound_.set_volume_percent(percent);
             std::fprintf(stderr, "overlayd: alert volume %.0f%%\n", sound_.volume_percent());
             if (device_settings_read_) sound_.play(AlertSoundId::Engage);  // 바꾼 크기를 들려준다

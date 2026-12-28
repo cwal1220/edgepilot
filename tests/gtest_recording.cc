@@ -644,7 +644,9 @@ TEST(StateRecorder, WritesEachNewSnapshotOnce) {
         const void *payloads[] = {&model, &control, &panda, &learner, &imu, &localization, &gps};
         for (int i = 0; i < 7; ++i) pubs[i].publish(payloads[i], sizes[i]);
         recorder.record(writer);
+        recorder.record_control(writer, 0);
         recorder.record(writer);  // 새 스냅샷이 없으면 쓰지 않는다
+        recorder.record_control(writer, 0);
 
         control.timestamp_ns = t0 + 7;
         pubs[1].publish(&control, sizeof(control));
@@ -652,6 +654,7 @@ TEST(StateRecorder, WritesEachNewSnapshotOnce) {
         imu.count = 0;  // 빈 IMU 묶음은 남기지 않는다
         pubs[4].publish(&imu, sizeof(imu));
         recorder.record(writer);
+        recorder.record_control(writer, 0);
         writer.set_enabled(false, t0 + 9);
         writer.close();
     }
@@ -667,12 +670,12 @@ TEST(StateRecorder, WritesEachNewSnapshotOnce) {
     };
     const Expected expected[] = {
         {RecordType::ModelState, t0 + 1, sizeof(ModelState)},
-        {RecordType::ControlState, t0 + 2, sizeof(ControlState)},
         {RecordType::PandaState, t0 + 3, sizeof(PandaState)},
         {RecordType::LearnerState, t0 + 4, sizeof(LearnerState)},
         {RecordType::Imu, t0 + 5, offsetof(ImuBatch, samples) + 2 * sizeof(ImuSample)},
         {RecordType::Localization, t0 + 6, sizeof(LocalizationState)},
         {RecordType::GpsLocation, t0 + 6, sizeof(GpsLocation)},
+        {RecordType::ControlState, t0 + 2, sizeof(ControlState)},
         {RecordType::ControlState, t0 + 7, sizeof(ControlState)},
     };
     EventRecordHeader header{};

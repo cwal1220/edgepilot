@@ -111,11 +111,9 @@ they are.
 
 The controller gets what controlsd gets, apart from the steering angle:
 
-- **ESP12** (yaw rate and lateral acceleration): decoded from the recorded CAN
-  with controlsd's filter and parser, plus the extra turning of the simulated
-  car (the path-curvature difference times `v` for the yaw rate, times `v²` for
-  the lateral acceleration). The road-bank estimate (`lat_accel + yaw_rate * v`)
-  therefore comes out as recorded, and with it `live_bank_compensation`.
+- **Yaw rate** (ESP12): decoded from the recorded CAN with controlsd's filter
+  and parser, plus the extra turning of the simulated car (the path-curvature
+  difference times `v`).
 - **lagd delay:** from the recorded `LocalizationState`, used while it is
   estimated (`ControlsTick::on_localization`).
 - **Plan age:** from the frame's capture time, as controlsd measures it.

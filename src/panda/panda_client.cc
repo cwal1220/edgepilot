@@ -24,7 +24,7 @@ constexpr uint32_t kMaxConsecutiveMalformedRx = 3;
 
 PandaClient::~PandaClient() { close(); }
 
-bool PandaClient::connect(const std::string &serial) {
+bool PandaClient::connect() {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     close();
     int err = libusb_init(&ctx_);
@@ -51,16 +51,8 @@ bool PandaClient::connect(const std::string &serial) {
         unsigned char desc_serial[64] = {};
         const int serial_len =
             libusb_get_string_descriptor_ascii(handle, desc.iSerialNumber, desc_serial, sizeof(desc_serial));
-        const std::string found_serial =
-            serial_len > 0 ? std::string(reinterpret_cast<char *>(desc_serial), static_cast<size_t>(serial_len))
-                           : std::string();
-        if (!serial.empty() && serial != found_serial) {
-            libusb_close(handle);
-            continue;
-        }
-
+        if (serial_len > 0) usb_serial_.assign(reinterpret_cast<char *>(desc_serial), static_cast<size_t>(serial_len));
         dev_handle_ = handle;
-        usb_serial_ = found_serial;
         break;
     }
     libusb_free_device_list(dev_list, 1);
@@ -93,8 +85,6 @@ bool PandaClient::connect(const std::string &serial) {
         close();
         return false;
     }
-    health_packet_version_ = packet_versions[0];
-    can_packet_version_ = packet_versions[1];
 
     uint8_t hw_query = 0;
     if (control_read(kPandaRequestHwType, 0, 0, &hw_query, sizeof(hw_query))) hw_type_ = hw_query;
@@ -126,8 +116,6 @@ void PandaClient::close() {
     usb_serial_.clear();
     firmware_version_.clear();
     hw_type_ = 0;
-    health_packet_version_ = 0;
-    can_packet_version_ = 0;
     comms_healthy_ = true;
     rx_stream_ = PandaRxStream{};
 }

@@ -41,12 +41,12 @@ const LANE_WIDTH_INDEX = 6;             // hud_scene.cc kLaneRulerIndex: 카메�
 // hud_scene.cc draw_scene: 차선선과 경로는 계획이 닿는 데까지, 10~100 m
 const DRAW = {min: 10, max: 100};
 const PLAN_NOW_INDEX = 2;               // 계획의 현재 속도: 첫 점의 잡음을 지난 0.04 s 지점
-export const GAS_PRESS_HORIZON = 1;     // controls_tick.cc가 출발 알림에 넣는 gas_press_probs[1], 2 s 후
+const GAS_PRESS_HORIZON = 1;            // controls_tick.cc가 출발 알림에 넣는 gas_press_probs[1], 2 s 후
 const DRIVE_GEAR = 5;                   // can_frame.h kGearDrive: 출발 알림은 D에서만 본다
 const REVERSE_GEAR = 7;                 // can_frame.h kGearReverse: 자차의 후진등
 const STEER_MAX = 384;                  // hyundai_can.h kHyundaiSteerMax: normalized_output·steer_torque_limit의 눈금
 export const HISTORY_S = 10;            // 출발 알림 카드가 입력을 얼마나 남겨 두는지
-export const DEPARTURE_ALERT = {none: 0, leadDeparted: 1, greenLight: 2};  // departure_alert.h DepartureAlertType
+export const DEPARTURE_ALERT = {none: 0, leadDeparted: 1, greenLight: 2};  // ipc_messages.h DepartureAlertType
 // 앞차 카드: 최근 LEAD_HISTORY_S 동안 앞차의 거리와 자차 대비 상대 속도를 모델, 광류(속도만), modeld의
 // 앞차 추적(둘을 융합한 것)에서 가져와 모델 자체 거리의 추세와 견준다. 추세는 앞차 하나의 ±half s에 맞춘
 // 직선이다(끊김 없이, jump m보다 큰 튐 없이, 양 끝에서 edge s 안까지 닿는 points 프레임 이상).
@@ -160,7 +160,7 @@ function readModel(at, bytes) {
     path: linePoints(plan[0], plan[1], reach, speeds),
     planNow: speeds[PLAN_NOW_INDEX],
     planEnd,
-    gas: Array.from({length: 6}, (_, i) => f32(at.gas_press_probs + 4 * i)),
+    gas: f32(at.gas_press_probs + 4 * GAS_PRESS_HORIZON),
     lanes, reach,
     egoLines: [lines[1], lines[2]],     // 차선선 필터(BevStream)에 넣을 자차 차선선의 모델 점
     edges,
@@ -209,15 +209,6 @@ function readControl(at, flags, bytes) {
   };
 }
 
-// 스트림 조각 하나를 STREAM_SILENCE_MS까지만 기다린다(카메라 스트림도 쓴다). 넘으면 오류로 끝내고, loop가 응답을 닫고 다시 연결한다.
-export function silenceLimited(read) {
-  let timer;
-  const silence = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(t("bev.silent", {seconds: STREAM_SILENCE_MS / 1000}))), STREAM_SILENCE_MS);
-  });
-  return Promise.race([read, silence]).finally(() => clearTimeout(timer));
-}
-
 const ageOf = (now, stamp) => stamp ? Number(now - stamp) / 1e9 : Infinity;
 
 // controlsd가 없거나 낡았을 때 scene()이 쓰는 제어 상태(readControl의 꼴)
@@ -243,7 +234,7 @@ const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false,
 //   blinkers {left, right} (둘 다면 비상등), controlsd가 없으면 null. controlsd는 램프가 마지막으로 깜박인
 //   뒤 0.5 s 동안 각각을 켜 두므로, 램프가 깜박이는 동안 켜진 채로 있다
 //   brakeLights: 자차의 브레이크등(페달을 밟았거나 AUTO HOLD: vehicle_can brake_lights_on), reverse: 후진 기어
-//   departure {drive (D 단), armed, alert (DEPARTURE_ALERT), gas [0, 2, … 10 s],
+//   departure {drive (D 단), armed, alert (DEPARTURE_ALERT), gas (2 s 가속 페달 확률),
 //   plan10 (m, 10 s의 모델 x), history [[t s, gas 2 s, plan10]]}: departure_alert.cc가 판단에 쓰는 것
 //   camera {t (캡처 시각 s), rollRate (rad/s, 오른쪽이 내려가면 +), yawRate (rad/s, 왼쪽 +), roll, pitch, yaw, height,
 //   offset}: 모델의 카메라 장착과 움직임(bev_odometry.js Motion, bev_camera.js), 모델이 없으면 null
@@ -277,7 +268,7 @@ function scene(model, control, now, history = []) {
     curvature: Number.isFinite(c.desired) && Number.isFinite(c.actual) ? {desired: c.desired, actual: c.actual} : null,
     blinkers: live ? {left: live.left, right: live.right} : null,
     brakeLights: c.braking, reverse: c.reverse,
-    departure: {drive: c.drive, armed: c.armed, alert: c.alert, gas: shown ? shown.gas : [],
+    departure: {drive: c.drive, armed: c.armed, alert: c.alert, gas: shown ? shown.gas : NaN,
                 plan10: shown ? shown.planEnd : NaN, history},
   };
 }
@@ -302,11 +293,72 @@ function trendAt(rows, i) {
   return [slope, (sx - slope * st) / n];
 }
 
-export function concat(a, b) {
+// 스트림 조각 하나를 STREAM_SILENCE_MS까지만 기다린다. 넘으면 오류로 끝내고, Stream이 응답을 닫고 다시 연결한다.
+function silenceLimited(read) {
+  let timer;
+  const silence = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(t("bev.silent", {seconds: STREAM_SILENCE_MS / 1000}))), STREAM_SILENCE_MS);
+  });
+  return Promise.race([read, silence]).finally(() => clearTimeout(timer));
+}
+
+function concat(a, b) {
   const joined = new Uint8Array(a.length + b.length);
   joined.set(a);
   joined.set(b, a.length);
   return joined;
+}
+
+// start()부터 stop()까지 스스로 다시 연결하는 스트림(BevStream, bev_camera.js CameraStream). 실패할 때마다 더 오래
+// 기다리고, 한 번 이어지면 처음부터 센다. 물려받는 쪽이 open(signal)(응답), parse(바이트)(읽고 남은 것을 돌려준다),
+// closed(오류, 서버가 끝냈으면 null)를 둔다.
+export class Stream {
+  run = 0;
+  abort = null;
+
+  start() {
+    if (this.abort) return;
+    this.loop(++this.run);
+  }
+
+  stop() {
+    this.run++;
+    if (this.abort) this.abort.abort();
+    this.abort = null;
+  }
+
+  async loop(run) {
+    let wait = RETRY_MS[0];
+    while (run === this.run) {
+      const abort = this.abort = new AbortController();
+      try {
+        const response = await this.open(abort.signal);
+        if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+        wait = RETRY_MS[0];
+        await this.read(response.body.getReader(), run);
+        if (run === this.run) this.closed(null);
+      } catch (error) {
+        if (run !== this.run) return;
+        this.closed(error);
+      } finally {
+        // 읽다 실패해도(잘못된 프레임) 그 응답을 닫는다: 열린 채 두면 다시 연결할 때마다 연결이 하나씩
+        // 쌓여 브라우저의 호스트당 연결(6개)을 다 쓰고 콘솔의 다른 요청까지 멈춘다
+        abort.abort();
+      }
+      if (run !== this.run) return;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      wait = Math.min(2 * wait, RETRY_MS[1]);
+    }
+  }
+
+  async read(reader, run) {
+    let pending = new Uint8Array(0);
+    for (;;) {
+      const {value, done} = await silenceLimited(reader.read());
+      if (done || run !== this.run) return;
+      pending = this.parse(pending.length ? concat(pending, value) : value);
+    }
+  }
 }
 
 // 최근 seconds 동안의 행, 오래된 것부터. timeOf(행)이 그 시각(s)이고, 시각이 거꾸로 가면(보드 재부팅) 처음부터
@@ -331,16 +383,14 @@ class Recent {
 }
 
 // BEV 탭이 보이는 동안의 스트림: 프레임마다 onScene(scene()), 알릴 내용이 바뀌면 onStatus({state, text}). state는
-// good(모델과 controlsd가 다 온다), warn(모델만), bad(끊김, 모델 없음·멈춤), wait(연결 중)이다. 스스로 다시
-// 연결하며, 실패할 때마다 더 오래 기다린다. 연결할 때마다 필드 위치(/api/bev)부터 다시 받는다: 서버가 다시 뜨며
-// 배치가 바뀌었으면 옛 위치로 읽지 않는다.
-export class BevStream {
+// good(모델과 controlsd가 다 온다), warn(모델만), bad(끊김, 모델 없음·멈춤), wait(연결 중)이다. 연결할 때마다 필드
+// 위치(/api/bev)부터 다시 받는다: 서버가 다시 뜨며 배치가 바뀌었으면 옛 위치로 읽지 않는다.
+export class BevStream extends Stream {
   constructor({onScene, onStatus}) {
+    super();
     Object.assign(this, {onScene, onStatus});
     this.layout = null;
     this.model = this.control = null;
-    this.run = 0;
-    this.abort = null;
     this.arrivals = new Recent(1, (time) => time);              // 모델 프레임이 페이지에 온 시각, s
     this.history = new Recent(HISTORY_S, (row) => row[0]);      // 모델 프레임의 [t s, gas 2 s, plan10]
     this.leads = new Recent(LEAD_HISTORY_S, (row) => row.t);    // 앞차 카드의 행(scene().leads), 모델 프레임마다 하나
@@ -349,70 +399,38 @@ export class BevStream {
     this.said = "";
   }
 
-  start() {
-    if (this.abort) return;
-    this.loop(++this.run);
-  }
-
-  stop() {
-    this.run++;
-    if (this.abort) this.abort.abort();
-    this.abort = null;
-  }
-
   status(state, text) {
     if (state + text === this.said) return;
     this.said = state + text;
     this.onStatus({state, text});
   }
 
-  async loop(run) {
-    let wait = RETRY_MS[0];
-    while (run === this.run) {
-      const abort = this.abort = new AbortController();
-      try {
-        this.status("wait", t("bev.connecting"));
-        const layout = await api.get("/api/bev", {signal: abort.signal});
-        const missing = Object.entries(NEEDS).flatMap(([part, keys]) => keys.filter((key) => !(key in (layout[part] || {}))));
-        if (missing.length) throw new Error(t("bev.version_mismatch", {fields: missing.join(", ")}));
-        this.layout = layout;
-        const response = await fetch("/api/bev/stream", {cache: "no-store", signal: abort.signal});
-        if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-        await this.read(response.body.getReader(), run);
-        wait = RETRY_MS[0];
-        if (run === this.run) this.status("wait", t("bev.reconnecting"));
-      } catch (error) {
-        if (run !== this.run) return;
-        this.status("bad", t("bev.disconnected", {error: error.message || error}));
-      } finally {
-        // 읽다 실패해도(잘못된 프레임) 그 응답을 닫는다: 열린 채 두면 다시 연결할 때마다 연결이 하나씩
-        // 쌓여 브라우저의 호스트당 연결(6개)을 다 쓰고 콘솔의 다른 요청까지 멈춘다
-        abort.abort();
-      }
-      if (run !== this.run) return;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-      wait = Math.min(2 * wait, RETRY_MS[1]);
-    }
+  async open(signal) {
+    this.status("wait", t("bev.connecting"));
+    const layout = await api.get("/api/bev", {signal});
+    const missing = Object.entries(NEEDS).flatMap(([part, keys]) => keys.filter((key) => !(key in (layout[part] || {}))));
+    if (missing.length) throw new Error(t("bev.version_mismatch", {fields: missing.join(", ")}));
+    this.layout = layout;
+    return fetch("/api/bev/stream", {cache: "no-store", signal});
   }
 
-  async read(reader, run) {
-    let pending = new Uint8Array(0);
-    for (;;) {
-      const {value, done} = await silenceLimited(reader.read());
-      if (done || run !== this.run) return;
-      pending = pending.length ? concat(pending, value) : value;
-      let at = 0;
-      while (pending.length - at >= HEADER) {
-        const head = new DataView(pending.buffer, pending.byteOffset + at, HEADER);
-        if (head.getUint32(0, true) !== MAGIC) throw new Error(t("bev.bad_frame"));
-        const model = head.getUint16(4, true), control = head.getUint16(6, true), end = at + HEADER + model + control;
-        if (end > pending.length) break;
-        this.frame(pending.subarray(at + HEADER, at + HEADER + model), pending.subarray(at + HEADER + model, end),
-                   head.getBigUint64(8, true));
-        at = end;
-      }
-      pending = pending.subarray(at);
+  closed(error) {
+    if (error) this.status("bad", t("bev.disconnected", {error: error.message || error}));
+    else this.status("wait", t("bev.reconnecting"));
+  }
+
+  parse(pending) {
+    let at = 0;
+    while (pending.length - at >= HEADER) {
+      const head = new DataView(pending.buffer, pending.byteOffset + at, HEADER);
+      if (head.getUint32(0, true) !== MAGIC) throw new Error(t("bev.bad_frame"));
+      const model = head.getUint16(4, true), control = head.getUint16(6, true), end = at + HEADER + model + control;
+      if (end > pending.length) break;
+      this.frame(pending.subarray(at + HEADER, at + HEADER + model), pending.subarray(at + HEADER + model, end),
+                 head.getBigUint64(8, true));
+      at = end;
     }
+    return pending.subarray(at);
   }
 
   // 모델 프레임 하나의 앞차를 앞차 카드(scene().leads)에 넣는다. 행의 trend와 level은 그보다 TREND.half s
@@ -460,7 +478,7 @@ export class BevStream {
       this.filterLanes(this.model, now);
       this.arrivals.add(performance.now() / 1000);
       stamp = Number(this.model.stamp) / 1e9;
-      this.history.add([stamp, this.model.gas[GAS_PRESS_HORIZON], this.model.planEnd]);
+      this.history.add([stamp, this.model.gas, this.model.planEnd]);
     }
     const shown = scene(this.model, this.control, now, this.history.rows);
     if (fresh) this.addLead(stamp, shown.lead);

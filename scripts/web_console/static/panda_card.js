@@ -1,10 +1,8 @@
 // 기기 설정 탭의 Panda 펌웨어 카드. pandad가 쓰는 상태를 1초마다 읽고, 주차 중일 때만 설치된 이미지로 플래싱을
-// 요청한다(쓰는 것은 pandad이고, 그쪽도 같은 조건을 다시 본다). 서버는 막는 이유(blocker)·단계·이미지 문제를 코드로
-// 낸다.
+// 요청한다(쓰는 것은 pandad이고, 그쪽도 같은 조건을 다시 본다). 서버는 막는 이유(blocker)와 단계를 코드로 낸다.
 import {codeText, locale, t} from "./i18n.js";
 import {actionButton, api, DASH, el, helpText, note, pollingCard, section} from "./ui.js";
 
-const imageError = image => codeText("panda.image", image.error, {max_bytes: image.max_bytes});
 const bytes = size => t("panda.bytes", {size: size.toLocaleString(locale)});
 
 // conditions: 플래싱 조건의 긴 안내(한 번 만든 helpText, 펼친 상태가 1초마다 접히지 않게)
@@ -28,7 +26,6 @@ function describe(p, conditions) {
       el("dt", {text: t("panda.installed_image")}),
       el("dd", {}, el("code", {text: p.image.present ? (p.image.version || DASH) : t("panda.none")}),
          p.image.present ? el("small", {text: bytes(p.image.size)}) : null)),
-    p.image.present && !p.image.valid ? note(imageError(p.image), "warn") : null,
     p.mode === "app" && /-RELEASE$/.test(p.firmware_version || "") ? note(t("panda.release_warning"), "warn") : null,
     flashing ? note(t("panda.flashing_note", {step}), "prior")
       : flash.state === "failed"

@@ -14,12 +14,12 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 namespace {
@@ -35,16 +35,16 @@ constexpr uint64_t kRequestCheckNs = 500'000'000ULL;
 constexpr uint64_t kLogIntervalNs = 10'000'000'000ULL;
 constexpr unsigned kRetrySleepUs = 5'000'000;  // 인코더를 열지 못했을 때
 
-CameraJpegHeader header_for(const AppConfig &config, const RoadAiFrame &frame, size_t jpeg_bytes) {
+CameraJpegHeader header_for(const RoadAiFrame &frame, size_t jpeg_bytes) {
     CameraJpegHeader header;
     header.frame_id = frame.frame_id;
     header.capture_timestamp_ns = frame.timestamp_ns;
     header.width = frame.width;
     header.height = frame.height;
-    header.fx = config.input_warp_fx;
-    header.fy = config.input_warp_fy;
-    header.cx = config.input_warp_cx;
-    header.cy = config.input_warp_cy;
+    header.fx = kAiCameraFx;
+    header.fy = kAiCameraFy;
+    header.cx = kAiCameraCx;
+    header.cy = kAiCameraCy;
     header.jpeg_bytes = static_cast<uint32_t>(jpeg_bytes);
     return header;
 }
@@ -56,8 +56,6 @@ int main() {
     log_build_version("streamd");
 
     try {
-        AppConfig config = AppConfig::from_env_defaults();
-        const std::string request_path = camera_stream_request_path();
         FrameRing ring;
         LatestChannel jpeg_pub;
         if (!jpeg_pub.open(kCameraJpegTopic, sizeof(CameraJpegHeader) + kCameraJpegMaxBytes, true))
@@ -75,7 +73,7 @@ int main() {
             const uint64_t now_ns = monotonic_now_ns();
             if (now_ns >= next_request_check_ns) {
                 next_request_check_ns = encoder ? now_ns + kRequestCheckNs : 0;
-                if (!camera_stream_requested(request_path, now_ns)) {
+                if (!camera_stream_requested(kCameraStreamRequestPath, now_ns)) {
                     if (encoder) std::fprintf(stderr, "streamd: no viewer, encoder closed\n");
                     encoder.reset();
                     usleep(kIdleSleepUs);
@@ -88,7 +86,6 @@ int main() {
             }
             if (!encoder) {
                 try {
-                    config.set_warp_source(ring.width(), ring.height());
                     encoder =
                         std::make_unique<JpegEncoder>(static_cast<int>(ring.width()), static_cast<int>(ring.height()),
                                                       kJpegQuality, kCameraJpegMaxBytes);
@@ -100,11 +97,16 @@ int main() {
                 }
                 next_log_ns = now_ns + kLogIntervalNs;
             }
+            if (now_ns >= next_log_ns) {
+                std::fprintf(stderr, "streamd: sent=%u (%.0f kB each) torn=%u failed=%u\n", sent,
+                             static_cast<double>(sent_bytes) / std::max(sent, 1u) / 1000.0, torn, failed);
+                next_log_ns = now_ns + kLogIntervalNs;
+                sent = torn = failed = 0;
+                sent_bytes = 0;
+            }
             if (!frames.poll(100)) continue;
             const RoadAiFrame &frame = frames.latest();
-            if (frame.slot >= ring.slot_count() || frame.width != ring.width() || frame.height != ring.height() ||
-                frame.timestamp_ns - last_capture_ns < kMinFrameGapNs)
-                continue;
+            if (frame.timestamp_ns - last_capture_ns < kMinFrameGapNs) continue;
 
             // 링 슬롯은 8개(0.4초)라 인코딩 한 번(수 ms) 동안 덮어써지지 않지만, 끝난 뒤 seqlock으로 확인한다.
             uint64_t slot_seq = 0;
@@ -121,21 +123,13 @@ int main() {
                 ++torn;
                 continue;
             }
-            const CameraJpegHeader header = header_for(config, frame, encoder->size());
+            const CameraJpegHeader header = header_for(frame, encoder->size());
             std::memcpy(message.data(), &header, sizeof(header));
             std::memcpy(message.data() + sizeof(header), encoder->data(), encoder->size());
             jpeg_pub.publish(message.data(), sizeof(header) + encoder->size());
             last_capture_ns = frame.timestamp_ns;
             ++sent;
             sent_bytes += encoder->size();
-
-            if (now_ns >= next_log_ns) {
-                std::fprintf(stderr, "streamd: sent=%u (%.0f kB each) torn=%u failed=%u\n", sent,
-                             static_cast<double>(sent_bytes) / sent / 1000.0, torn, failed);
-                next_log_ns = now_ns + kLogIntervalNs;
-                sent = torn = failed = 0;
-                sent_bytes = 0;
-            }
         }
         std::fprintf(stderr, "streamd: stopped\n");
         return 0;

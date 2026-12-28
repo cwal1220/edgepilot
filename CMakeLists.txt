@@ -3,7 +3,6 @@ cmake_minimum_required(VERSION 3.16)
 project(edgepilot LANGUAGES C CXX)
 
 option(EDGEPILOT_BUILD_DIAGNOSTICS "Build the host unit tests and diagnostic tools" OFF)
-option(EDGEPILOT_BUILD_PANDA "Build optional panda USB/CAN bridge" ON)
 option(EDGEPILOT_BUILD_RUNTIME "Build AX630C runtime binaries" ON)
 option(EDGEPILOT_WERROR "Treat compiler warnings in edgepilot code as errors" OFF)
 option(EDGEPILOT_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (host tests)" OFF)
@@ -17,13 +16,10 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-foreach(config_type DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${config_type} "${CMAKE_BINARY_DIR}/bin")
-endforeach()
 
 # MaixCAM2(AX630C) 보드 이미지의 NPU 런타임. 엔진 헤더는 MSP SDK에 없어 src/model/ax_engine_api.h로 선언한다.
 set(AX_LIB_DIR "/opt/lib" CACHE PATH "AX630C runtime library directory to link against")
-set(AX_RPATH "/opt/lib" CACHE PATH "where the board keeps libax_engine/libax_sys at run time")
+set(AX_RPATH "/opt/lib")  # 보드에서 libax_engine과 libax_sys가 있는 곳
 
 set(PROJECT_WARNINGS -Wall -Wextra)
 # 경고가 없는 지금 상태를 고정할 때(-DEDGEPILOT_WERROR=ON). 외부 코드(SDK·googletest)는 이 목록을 쓰지 않는다.
@@ -55,14 +51,8 @@ function(add_host_tool target)
 endfunction()
 
 if(EDGEPILOT_BUILD_RUNTIME)
-  find_package(PkgConfig QUIET)
-  if(EDGEPILOT_BUILD_PANDA)
-    if(PkgConfig_FOUND)
-      pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
-    else()
-      message(FATAL_ERROR "PkgConfig is required when EDGEPILOT_BUILD_PANDA=ON")
-    endif()
-  endif()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
 
   find_library(AX_ENGINE_LIB ax_engine PATHS "${AX_LIB_DIR}" NO_DEFAULT_PATH)
   find_library(AX_SYS_LIB ax_sys PATHS "${AX_LIB_DIR}" NO_DEFAULT_PATH)

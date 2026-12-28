@@ -1,6 +1,6 @@
 #pragma once
 
-// 수학 도우미: 원주율과 각도 변환, 클램프, openpilot interp, 3x3 행렬 곱.
+// 수학 도우미: 원주율·중력가속도, 각도 변환, 클램프, openpilot interp, 3x3 행렬 곱.
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +9,8 @@
 constexpr double kPi = 3.14159265358979323846;
 constexpr float kPiF = static_cast<float>(kPi);
 constexpr double kRadToDeg = 180.0 / kPi;
+constexpr double kGravity = 9.81;  // m/s², 상류 ACCELERATION_DUE_TO_GRAVITY
+constexpr float kGravityF = static_cast<float>(kGravity);
 
 inline float clamp_float(float value, float lo, float hi) {
     if (!std::isfinite(value)) return lo;
@@ -32,6 +34,18 @@ inline float interp(float x, std::initializer_list<float> xp, std::initializer_l
     for (size_t i = 1; i < n; ++i)
         if (x <= xs[i]) return fs[i - 1] + (x - xs[i - 1]) * (fs[i] - fs[i - 1]) / (xs[i] - xs[i - 1]);
     return fs[n - 1];
+}
+
+// 배열 판(칸 n개). xp가 겹친 칸에서는 뒤의 값이다(make_monotonic으로 평평하게 만든 축).
+template <class T>
+T interp(T x, const T *xp, const T *fp, int n) {
+    if (x <= xp[0]) return fp[0];
+    for (int i = 1; i < n; ++i) {
+        if (!(x <= xp[i])) continue;
+        const T span = xp[i] - xp[i - 1];
+        return span > T(0) ? fp[i - 1] + (x - xp[i - 1]) / span * (fp[i] - fp[i - 1]) : fp[i];
+    }
+    return fp[n - 1];
 }
 
 // row-major 3x3 곱. 결합 순서는 k 내부 누적이다.

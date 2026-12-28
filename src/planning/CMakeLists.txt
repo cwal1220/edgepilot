@@ -3,6 +3,7 @@ add_edgepilot_library(planning
   desire_helper.cc
   lane_keeping_law.cc
   lane_line_filter.cc
+  lane_split.cc
   lateral_mpc.cc
   lateral_planner.cc
 )

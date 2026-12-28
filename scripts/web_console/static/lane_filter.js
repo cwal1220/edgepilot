@@ -42,10 +42,6 @@ export class LaneLineFilter {
   // 곡률(1/m, 오른쪽이 +)이다. 거른 y를 돌려준다.
   update(t, x, y, v, curvature) {
     const n = x.length;
-    if (![...x, ...y].every(Number.isFinite)) {
-      this.have = false;
-      return Array.from(y);
-    }
     const dt = t - this.t;
     let restart = !this.have || !(dt > 0) || dt > MAX_GAP_S || this.weight >= 1;
     const predicted = new Array(n);

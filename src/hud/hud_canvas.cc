@@ -112,38 +112,34 @@ struct RowCoverage {
 }  // namespace
 
 HudCanvas::HudCanvas(void *pixels, int width, int height, int stride_bytes, std::vector<uint16_t> &coverage,
-                     std::vector<uint32_t> &damage, bool transpose)
+                     std::vector<uint32_t> &damage)
     : base_(static_cast<uint8_t *>(pixels)),
       width_(width),
       height_(height),
-      buffer_w_(transpose ? height : width),
-      buffer_h_(transpose ? width : height),
+      buffer_w_(height),
+      buffer_h_(width),
       stride_(stride_bytes),
-      transpose_(transpose),
       coverage_(coverage),
       damage_(damage) {
     if (static_cast<int>(coverage_.size()) < buffer_w_) coverage_.assign(buffer_w_, 0);
     if (static_cast<int>(damage_.size()) < buffer_h_) damage_.assign(buffer_h_, 0);
-    while ((buffer_w_ - 1) >> tile_shift_ >= 31) ++tile_shift_;  // 칸이 31개 안에 들게(hud_tiles.h)
 }
 
 uint32_t *HudCanvas::row(int y) const { return reinterpret_cast<uint32_t *>(base_ + static_cast<size_t>(y) * stride_); }
 
-HudPoint HudCanvas::to_buffer(HudPoint p) const { return transpose_ ? HudPoint{p.y, p.x} : p; }
-
 void HudCanvas::mark(int y, int x0, int x1) {
-    const uint32_t first = static_cast<uint32_t>(x0) >> tile_shift_;
-    const uint32_t last = static_cast<uint32_t>(x1 - 1) >> tile_shift_;
+    const uint32_t first = static_cast<uint32_t>(x0) >> kHudTileShift;
+    const uint32_t last = static_cast<uint32_t>(x1 - 1) >> kHudTileShift;
     damage_[y] |= (2U << last) - (1U << first);
 }
 
 // 이어진 칸은 memset 한 번으로 지운다.
 void HudCanvas::clear(bool only_damaged) {
-    const uint32_t all = (2U << ((buffer_w_ - 1) >> tile_shift_)) - 1;
+    const uint32_t all = (2U << ((buffer_w_ - 1) >> kHudTileShift)) - 1;
     for (int y = 0; y < buffer_h_; ++y) {
         uint32_t *pixels = row(y);
         for_each_tile_run(only_damaged ? damage_[y] : all, [&](int first, int end) {
-            const int x0 = first << tile_shift_, x1 = std::min(buffer_w_, end << tile_shift_);
+            const int x0 = first << kHudTileShift, x1 = std::min(buffer_w_, end << kHudTileShift);
             std::memset(pixels + x0, 0, static_cast<size_t>(x1 - x0) * 4);
         });
         damage_[y] = 0;
@@ -151,12 +147,8 @@ void HudCanvas::clear(bool only_damaged) {
 }
 
 void HudCanvas::fill_rect(int x, int y, int w, int h, uint32_t color) {
-    const HudPoint p = to_buffer({static_cast<float>(x), static_cast<float>(y)});
-    const HudPoint q = to_buffer({static_cast<float>(x + w), static_cast<float>(y + h)});
-    const int x0 = std::max(0, static_cast<int>(std::min(p.x, q.x))),
-              x1 = std::min(buffer_w_, static_cast<int>(std::max(p.x, q.x)));
-    const int y0 = std::max(0, static_cast<int>(std::min(p.y, q.y))),
-              y1 = std::min(buffer_h_, static_cast<int>(std::max(p.y, q.y)));
+    const int x0 = std::max(0, y), x1 = std::min(buffer_w_, y + h);
+    const int y0 = std::max(0, x), y1 = std::min(buffer_h_, x + w);
     if (x0 >= x1) return;
     const uint32_t rgb = color & 0x00ffffffu, a = color >> 24;
     for (int yy = y0; yy < y1; ++yy) {
@@ -165,10 +157,9 @@ void HudCanvas::fill_rect(int x, int y, int w, int h, uint32_t color) {
     }
 }
 
-// 모서리 넷을 시계 방향(오른쪽 위부터)으로 이은 다각형. 곧은 부분을 따로 칠할 때는 버퍼 행을 따라 자른다:
-// 가로 버퍼는 위 모서리 둘과 아래 모서리 둘을, 세로 패널 버퍼(버퍼 행 = 화면 x)는 왼쪽 모서리 둘과 오른쪽
-// 모서리 둘을 따로 칠하고 그 사이를 fill_rect로 채운다. 둘을 잇는 변은 버퍼에서 수평이라 커버리지에 끼지
-// 않는다.
+// 모서리 넷을 시계 방향(오른쪽 위부터)으로 이은 다각형. 곧은 부분을 따로 칠할 때는 버퍼 행(화면 x)을 따라 자른다:
+// 왼쪽 모서리 둘과 오른쪽 모서리 둘을 따로 칠하고 그 사이를 fill_rect로 채운다. 둘을 잇는 변은 버퍼에서 수평이라
+// 커버리지에 끼지 않는다.
 void HudCanvas::fill_round_rect(float x, float y, float w, float h, float radius, uint32_t color) {
     radius = std::clamp(radius, 0.0f, std::min(w, h) / 2);
     const HudPoint centers[] = {{x + w - radius, y + radius},
@@ -193,32 +184,26 @@ void HudCanvas::fill_round_rect(float x, float y, float w, float h, float radius
     };
     const bool integral = x == std::floor(x) && y == std::floor(y) && w == std::floor(w) && h == std::floor(h) &&
                           radius == std::floor(radius);
-    if (!integral || (transpose_ ? w : h) <= 2 * radius) {
+    if (!integral || w <= 2 * radius) {
         corners({0, 1, 2, 3});
         return;
     }
     const int ix = static_cast<int>(x), iy = static_cast<int>(y), iw = static_cast<int>(w), ih = static_cast<int>(h);
     const int r = static_cast<int>(radius);
-    if (transpose_) {
-        corners({2, 3});
-        fill_rect(ix + r, iy, iw - 2 * r, ih, color);
-        corners({0, 1});
-    } else {
-        corners({3, 0});
-        fill_rect(ix, iy + r, iw, ih - 2 * r, color);
-        corners({1, 2});
-    }
+    corners({2, 3});
+    fill_rect(ix + r, iy, iw - 2 * r, ih, color);
+    corners({0, 1});
 }
 
 // 버퍼 행마다 부표본 행 4개가 변과 만나는 x로 짝홀 구간을 구한다. 변은 위 끝 순으로 정렬해 지금
 // 걸친 변만 본다(띠는 66변 중 둘). 네 부표본 행이 모두 구간 하나면(이 HUD의 도형은 거의 다)
 // 넷 다 덮는 안쪽은 바로 합성하고 양쪽 가장자리 띠만 커버리지로 쌓는다. 아니면 구간 전부를
-// 쌓는다. 흐림은 화면 높이(near_y → far_y)를 따른다: 가로 버퍼에서는 행마다, 세로 패널 버퍼
-// 에서는 화면 높이가 버퍼 열이라 열마다 알파를 미리 센다. near_y == far_y면 줄이지 않는다.
+// 쌓는다. 흐림은 화면 높이(near_y → far_y)를 따른다: 화면 높이가 버퍼 열이라 열마다 알파를 미리 센다.
+// near_y == far_y면 줄이지 않는다.
 void HudCanvas::fill_polygon(const HudPoint *screen_points, int count, uint32_t color, float near_y, float far_y,
                              float far_alpha) {
     HudPoint points[kHudMaxPolygonPoints];
-    for (int i = 0; i < count; ++i) points[i] = to_buffer(screen_points[i]);
+    for (int i = 0; i < count; ++i) points[i] = {screen_points[i].y, screen_points[i].x};
     Edge edges[kHudMaxPolygonPoints];
     int edge_count = 0;
     float max_y = points[0].y;
@@ -241,9 +226,8 @@ void HudCanvas::fill_polygon(const HudPoint *screen_points, int count, uint32_t 
         const float t = std::clamp((near_y - screen_y) / (near_y - far_y), 0.0f, 1.0f);
         return static_cast<uint32_t>(alpha * (1.0f - t * (1.0f - far_alpha)) + 0.5f);
     };
-    const bool fade_columns = faded && transpose_;
     std::array<uint8_t, kMaxFadeColumns> column_alpha;
-    if (fade_columns) {
+    if (faded) {
         for (int bx = 0; bx < buffer_w_; ++bx)
             column_alpha[bx] = static_cast<uint8_t>(fade(static_cast<float>(bx) + 0.5f));
     }
@@ -302,9 +286,7 @@ void HudCanvas::fill_polygon(const HudPoint *screen_points, int count, uint32_t 
         }
         if (inner_l >= inner_r && cover.max < cover.min) continue;
 
-        const uint32_t row_a =
-            !faded || fade_columns ? static_cast<uint32_t>(alpha + 0.5f) : fade(static_cast<float>(y) + 0.5f);
-        auto a = [&](int x) { return fade_columns ? column_alpha[x] : row_a; };
+        auto a = [&](int x) { return faded ? column_alpha[x] : color >> 24; };
         uint32_t *pixels = row(y);
         auto blend_covered = [&](int from, int to) {
             for (int x = from; x <= to; ++x) {
@@ -336,11 +318,9 @@ int HudCanvas::text(int x, int y, std::string_view text, const HudFont &font, ui
     return width;
 }
 
-// 글리프 화소를 버퍼로 옮겨 합성한다. 가로 버퍼에서는 글리프 줄이, 세로 패널 버퍼에서는 글리프
-// 열이 버퍼 행 하나가 되도록 돌아 버퍼 쪽 쓰기가 이어진다.
+// 글리프 화소를 버퍼로 옮겨 합성한다. 글리프 열이 버퍼 행 하나가 되도록 돌아 버퍼 쪽 쓰기가 이어진다.
 void HudCanvas::glyphs(int x, int y, std::string_view text, const HudFont &font, uint32_t color) {
     const uint32_t rgb = color & 0x00ffffffu, a = color >> 24;
-    const bool transpose = transpose_;
     for (char c : text) {
         const HudGlyph *g = font.glyph(c);
         if (!g) continue;
@@ -348,19 +328,13 @@ void HudCanvas::glyphs(int x, int y, std::string_view text, const HudFont &font,
         const int col0 = std::max(0, -gx), col1 = std::min<int>(g->w, width_ - gx);  // 화면 안의 열·줄
         const int line0 = std::max(0, -gy), line1 = std::min<int>(g->h, height_ - gy);
         const uint8_t *bitmap = font.pixels + g->offset;
-        // 바깥 고리 하나가 버퍼 행 하나: 가로면 줄, 세로 패널이면 열
-        const int outer0 = transpose ? col0 : line0, outer1 = transpose ? col1 : line1;
-        const int inner0 = transpose ? line0 : col0, inner1 = transpose ? line1 : col1;
-        for (int outer = outer0; inner0 < inner1 && outer < outer1; ++outer) {
-            const int by = transpose ? gx + outer : gy + outer;
-            const int origin = transpose ? gy : gx;  // 이 버퍼 행에서 글리프가 시작하는 버퍼 열
-            uint32_t *pixels = row(by);
-            for (int inner = inner0; inner < inner1; ++inner) {
-                const int line = transpose ? inner : outer, col = transpose ? outer : inner;
+        for (int col = col0; line0 < line1 && col < col1; ++col) {
+            uint32_t *pixels = row(gx + col);
+            for (int line = line0; line < line1; ++line) {
                 const uint8_t coverage = bitmap[static_cast<size_t>(line) * g->w + col];
-                if (coverage) blend(pixels[origin + inner], rgb, div255(a * coverage));
+                if (coverage) blend(pixels[gy + line], rgb, div255(a * coverage));
             }
-            mark(by, origin + inner0, origin + inner1);
+            mark(gx + col, gy + line0, gy + line1);
         }
         x += g->advance;
     }

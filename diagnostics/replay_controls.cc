@@ -5,11 +5,10 @@
 // 실제 출력과의 대조에 쓴다. 보드와 틱 경계(10 ms 격자의 위상)가 다르므로 녹화 출력과 틱마다 같지는 않다. 2026-10-13
 // 전 녹화에서는 보드가 새 플랜을 한 틱 늦게 썼으므로(플래너 작업 스레드) 모델 프레임의 첫 틱이 그만큼 더 다르다.
 // 사용: replay_controls [--steering s.json] [--cruise c.json] [--vehicle-json j] [--torque-cache c.bin]
-//                       [--force-engaged] [--lane-filter W] [--dump out.txt] <events.bin...>
+//                       [--force-engaged] [--dump out.txt] <events.bin...>
 //   --vehicle-json과 --torque-cache는 controlsd가 시작할 때 복원하는 paramsd·torqued 저장값이다(route/params의
 //   live_parameters.json, live_torque_parameters.bin). 없으면 학습기는 사전값에서 새로 시작한다(보드와 다르다).
 //   --force-engaged는 EDGEPILOT_FORCE_ENGAGED처럼 버튼 없이 결합한다(녹화 전에 결합해 둔 route용).
-//   --lane-filter는 차선선 시간 필터의 새 측정 가중이다(planning/lane_line_filter, 1이면 끈다).
 //   마지막 줄에 출력 전체의 FNV-1a 다이제스트와, 녹화된 ControlState와의 일치율을 쓴다.
 #include "cli_args.h"
 #include "common/ipc_messages.h"
@@ -69,7 +68,6 @@ struct Digest {
 int main(int argc, char **argv) {
     std::string steering_path, cruise_path, vehicle_json_path, torque_cache_path, dump_path;
     bool force_engaged = false;
-    double lane_filter = 0.0;  // 0이면 코드 기본값
     std::vector<std::string> events;
     ArgReader args(argc, argv);
     while (args.next()) {
@@ -85,8 +83,6 @@ int main(int argc, char **argv) {
             dump_path = args.value();
         else if (args.is("--force-engaged"))
             force_engaged = true;
-        else if (args.is("--lane-filter"))
-            args.read(&lane_filter, 0.0, 1.0);
         else if (args.is_option())
             args.fail();
         else
@@ -96,7 +92,7 @@ int main(int argc, char **argv) {
         std::fprintf(stderr,
                      "usage: %s [--steering s.json] [--cruise c.json] [--vehicle-json live_parameters.json] "
                      "[--torque-cache live_torque_parameters.bin] "
-                     "[--force-engaged] [--lane-filter W] [--dump out.txt] <events.bin...>\n",
+                     "[--force-engaged] [--dump out.txt] <events.bin...>\n",
                      argv[0]);
         return 2;
     }
@@ -135,7 +131,6 @@ int main(int argc, char **argv) {
     ControlsTick tick(params, force_engaged, vehicle_json, torque_cache);
     if (!torque_cache.empty() && tick.learners().torque_restore_status() != TorqueRestore::Restored)
         std::fprintf(stderr, "warning: torqued cache not restored (corrupt, other tuning or other source)\n");
-    if (lane_filter > 0.0) tick.planner().set_lane_filter_weight(lane_filter);
     uint64_t tick_ns = first_record_ns;
     const uint64_t start_ns = tick_ns;
 
@@ -213,12 +208,12 @@ int main(int argc, char **argv) {
         if (dump) {
             std::fprintf(dump,
                          "%lu eng=%u act=%u block=%s torque=%d/%d curv=%a/%a desire=%u cruise=%u/%a/%a hud=%x "
-                         "angle=%.1f driver=%d ff=%.4f ts=%llu bank=%.4f",
+                         "angle=%.1f driver=%d ff=%.4f ts=%llu",
                          ticks, state.engaged, state.active, state.active_block, state.desired_torque,
                          state.apply_torque, state.desired_curvature, state.actual_curvature, state.desire,
                          state.cruise_active, state.cruise_max_speed_kph, state.cruise_command_speed_kph,
                          state.hud_flags, state.steering_angle_deg, state.driver_torque, result.feedforward,
-                         static_cast<unsigned long long>(tick_ns), tick.controller().road_bank_lat_accel());
+                         static_cast<unsigned long long>(tick_ns));
             if (send)
                 for (const CanFrame &frame : result.frames) {
                     std::fprintf(dump, " %x@%u:", frame.address, frame.bus);

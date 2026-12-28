@@ -80,7 +80,7 @@ the board agree. openpilot_c2 built every version as `DEV-23456789-DEBUG`.
 
 The board flashes the Panda over the USB-C port it is already on, with the image
 `upload_to_board.sh` installs as `firmware/panda.bin.signed` in the install
-directory (`EDGEPILOT_PANDA_FIRMWARE` overrides the path).
+directory.
 
 The web console's device settings tab has a Panda firmware card: the version
 the Panda runs, the installed image, and a flash button.

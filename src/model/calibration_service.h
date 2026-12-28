@@ -2,15 +2,13 @@
 
 // 모델 입력 워프의 카메라 보정. 모델 포즈 보정기(OnlineCalibrator, upstream calibrationd)를 돌리고, 웹 기기
 // 설정이 광류면 광류 추정(FlowSource, 보드에서는 광류 워커)의 pitch·yaw로 바꿔 쓴다(CalibrationSourceSelector).
-// projection·input_rpy·snapshot은 언제나 워프에 쓰는 값이다. 포즈 보정기는 자기 값이 워프를 맡을 때만 돈다
+// input_rpy·snapshot은 언제나 워프에 쓰는 값이다. 포즈 보정기는 자기 값이 워프를 맡을 때만 돈다
 // (upstream 루프는 모델이 자기 값으로 워프된 영상을 봤다고 가정한다). 포즈 보정은 calibration.json, 광류 블록은
 // flow_calibration.json에 저장하고(SD가 바빠도 모델 루프가 서지 않게 BackgroundWriter로), 웹 콘솔의 초기화는 둘 다
 // 지운다(광류 측정원에도 알린다). 설정을 읽는 것은 프로세스(modeld)이고, 여기서는 인자로 받는다.
 
-#include "common/app_config.h"
 #include "common/background_writer.h"
 #include "common/model_output.h"
-#include "common/projection.h"
 #include "model/calibration_online.h"
 #include "model/calibration_source.h"
 #include "model/flow_calibration.h"
@@ -21,7 +19,9 @@
 class CalibrationService {
 public:
     // requested: 시작할 때의 보정 출처 설정(display.json calibration_use_flow). 첫 프레임 워프부터 맞춘다.
-    explicit CalibrationService(const AppConfig &config, CalibrationSource requested = CalibrationSource::Pose);
+    // reset_request_path: 웹 콘솔(calibration_control.py)이 쓰는 초기화 요청 파일. 시험이 바꾼다.
+    explicit CalibrationService(CalibrationSource requested = CalibrationSource::Pose,
+                                std::string reset_request_path = "/dev/shm/edgepilot_calibration_reset");
     ~CalibrationService();
     CalibrationService(const CalibrationService &) = delete;
     CalibrationService &operator=(const CalibrationService &) = delete;
@@ -33,7 +33,6 @@ public:
     // 보정 출처 설정.
     void update(const ParsedModelOutput &output, float v_ego, bool engaged = false,
                 CalibrationSource requested = CalibrationSource::Pose);
-    ProjectionState projection() const { return projection_; }
     // 워프에 쓴 보정의 상태(ModelState.calibration). 출처가 광류면 Calibrated다.
     OnlineCalibrator::Snapshot snapshot() const { return applied_snapshot_; }
     void input_rpy(float rpy[3]) const;
@@ -49,16 +48,12 @@ private:
     void maybe_persist(const OnlineCalibrator::Output &result);
     void poll_flow_source(std::chrono::steady_clock::time_point now);
     void maybe_persist_flow(std::chrono::steady_clock::time_point now, bool flush);
-    void set_fixed_projection();
     void apply_selection(float dt_s);
     void poll_reset_request();
     void reset_online();
 
-    bool auto_enabled_ = true;  // 끄면(EDGEPILOT_CALIB_AUTO=0) 저장된 보정을 고정해 쓴다(fixed_rpy_)
     bool has_persisted_ = false;
-    float fixed_rpy_[3] = {};
-    float online_rpy_[3] = {};   // 포즈 보정기 출력
-    float applied_rpy_[3] = {};  // 워프에 쓰는 값
+    float online_rpy_[3] = {};  // 포즈 보정기 출력
     float persisted_rpy_[3] = {};
     std::string calibration_path_;
     std::string flow_path_;
@@ -69,7 +64,6 @@ private:
     OnlineCalibrator calibrator_;
     OnlineCalibrator::Snapshot last_snapshot_{};     // 포즈 보정기
     OnlineCalibrator::Snapshot applied_snapshot_{};  // 워프에 쓴 값
-    ProjectionState projection_;
 
     // 광류 출처
     FlowSource *flow_source_ = nullptr;

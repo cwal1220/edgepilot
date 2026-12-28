@@ -21,8 +21,10 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))  # 보드처럼 매니저(manager.py)를 바로 import한다
 
 from cpp_headers import cpp_constant, cpp_flags, cpp_offsets, cpp_size, cpp_string  # noqa: E402
+from manager import MODEL_SELECTION_FILE  # noqa: E402
 from scripts.web_console.bev_camera import (
     CAMERA_CHUNK,
     CAMERA_CHUNK_MAGIC,
@@ -41,10 +43,9 @@ from scripts.web_console.calibration_control import (
     FLOW_CALIBRATION_STATE,
     CalibrationControl,
 )
-from scripts.web_console.lane_change import LANE_CHANGE_REQUEST_PATH, OBD_LINKS, OBD_STATUS_PATH, \
+from scripts.web_console.lane_change import LANE_CHANGE_REQUEST_PATH, MIN_SPEED_KPH, OBD_LINKS, OBD_STATUS_PATH, \
     REASONS as LANE_CHANGE_REASONS, SIDES, LaneChangeControl
 from scripts.web_console.learner_monitor import (
-    GRAVITY,
     LEARNER_FIELDS,
     LEARNER_FLAGS,
     LEARNER_STATE,
@@ -56,16 +57,9 @@ from scripts.web_console.learner_monitor import (
     LearnerMonitor,
     LocalizationReader,
 )
-from scripts.web_console.driving_models import DEFAULT_MODEL as DEFAULT_DRIVING_MODEL
-from scripts.web_console.driving_models import MODEL_DIR as DRIVING_MODEL_DIR
-from scripts.web_console.driving_models import NAME_PATTERN as DRIVING_NAME_PATTERN
-from scripts.web_console.driving_models import SELECTION_FILE as DRIVING_SELECTION_FILE
-from scripts.web_console.driving_models import STATUS_PATH as DRIVING_STATUS_PATH
 from scripts.web_console.driving_models import DrivingModels
-from scripts.web_console.driving_models import read_choice as read_driving_choice
 from scripts.web_console.panda_update import (
     CONSOLE_REASONS,
-    IMAGE_ERRORS,
     PANDA_APP_MAX_BYTES,
     PANDA_FLASHABLE_HW,
     PANDA_FLASH_REQUEST_PATH,
@@ -205,7 +199,7 @@ def control_payload(**values) -> bytes:
 RUNTIME_CLAMP_TABLES = {
     "steering": ("src/controls/control_params.cc", ("kSteeringInts", "kSteeringFloats")),
     "adaptive_cruise": ("src/controls/adaptive_cruise.cc", ("kAdaptiveFloats",)),
-    "recording": ("src/recording/recordd.cc", ("kRecordingInts",)),
+    "recording": ("src/recording/recordd.cc", ()),
     "display": ("src/common/device_settings.h", ("kDeviceSettingsFloats",)),
 }
 
@@ -214,7 +208,7 @@ def runtime_clamps(group: str) -> dict:
     """그룹의 로더 표에 있는 {키: (최저, 최고)}."""
     source, tables = RUNTIME_CLAMP_TABLES[group]
     text = (ROOT / source).read_text(encoding="utf-8")
-    row = re.compile(r'\{"(\w+)",\s*(-?[\d.]+)f?,\s*(-?[\d.]+)f?,\s*&\w+::\w+\}')
+    row = re.compile(r'\{"(\w+)",\s*(-?[\d.]+)f?,\s*(-?[\d.]+)f?,\s*&\w+::\1\}')
     clamps = {}
     for table in tables:
         body = re.search(table + r"\[\] = \{(.*?)\n\};", text, re.S).group(1)
@@ -225,7 +219,9 @@ def runtime_clamps(group: str) -> dict:
 def metadata_keys(group: str, key: str, meta: dict) -> set:
     """항목 하나의 메타데이터에서 나오는 문구 키(param_state.js describe가 만든다). unit.<단위>는 언어마다 다르게 쓰는
     단위에만 있어 따로 본다."""
-    fields = ["label", "description", "increase", "decrease"] + (["learned_role"] if meta.get("learned") else [])
+    fields = ["label", "description"] + (["learned_role"] if meta.get("learned") else [])
+    if not (meta.get("labels") or meta.get("card")):  # 항목 카드가 없는 스위치에는 "바꾸면"이 없다
+        fields += ["increase", "decrease"]
     keys = {f"param.{group}.{key}.{field}" for field in fields}
     keys.update(f"toggle.{name}" for name in meta.get("labels", []))
     keys.add(f"section.{meta['section']}")
@@ -242,7 +238,7 @@ class ParamStoreTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.paths = group_paths(self.root / "params")
         documents = {
-            "steering": {"torque_kp": 1.0, "enabled": True},
+            "steering": {"torque_ki": 1.0, "enabled": True},
             "adaptive_cruise": {"following_time_s": 1.8},
             "recording": {"enabled": False},
             "display": {"enabled": True, "brightness_percent": 100},
@@ -264,32 +260,18 @@ class ParamStoreTest(unittest.TestCase):
 
     def test_atomic_single_value_update_reports_the_reader(self):
         """파일만 바꾼다(controlsd가 1초 안에 스스로 다시 읽는다). 읽는 프로세스가 도는지만 알린다."""
-        result = self.store.update("steering", {"torque_kp": 1.2})
+        result = self.store.update("steering", {"torque_ki": 1.2})
         self.assertIs(result["reader_running"], True)
         self.assertEqual(self.checked, ["controlsd"])
-        self.assertEqual(self.store.read_group("steering"), {"torque_kp": 1.2, "enabled": True})
+        self.assertEqual(self.store.read_group("steering"), {"torque_ki": 1.2, "enabled": True})
         self.assertEqual(list(self.paths["steering"].parent.glob("*.tmp")), [])
-        stopped = ParamStore(self.paths, running=lambda name: False).update("steering", {"torque_kp": 1.3})
+        stopped = ParamStore(self.paths, running=lambda name: False).update("steering", {"torque_ki": 1.3})
         self.assertIs(stopped["reader_running"], False, "controlsd가 없으면 저장만 됐다고 알린다")
-        self.assertEqual(self.store.read_group("steering")["torque_kp"], 1.3)
-        self.assertNotIn("kill", (WEB_CONSOLE / "process_status.py").read_text(encoding="utf-8"), "신호를 보내지 않는다")
-
-    def test_card_managed_setting_is_changed_only_through_its_card(self):
-        """전용 카드가 바꾸는 항목(메타데이터 card)은 일반 경로로 받지 않는다. 카드의 API가 받을 조건을
-        건너뛰지 않게."""
-        self.paths["display"].write_text(
-            json.dumps({"enabled": True, "brightness_percent": 100, "calibration_use_flow": False}), encoding="utf-8")
-        with self.assertRaises(Refusal) as refused:
-            self.store.update("display", {"calibration_use_flow": True})
-        self.assertEqual((refused.exception.code, refused.exception.status), ("error.param_managed", 400))
-        self.assertIs(self.store.read_group("display")["calibration_use_flow"], False)
-        self.store.update("display", {"calibration_use_flow": True}, allow_managed=True)
-        self.assertIs(self.store.read_group("display")["calibration_use_flow"], True)
+        self.assertEqual(self.store.read_group("steering")["torque_ki"], 1.3)
 
     def test_unknown_parameter_is_rejected(self):
         for group, values, code, status in (("adaptive_cruise", {"unknown": 1}, "error.param_unknown", 404),
-                                            ("nonexistent", {"following_time_s": 1}, "error.param_unknown", 404),
-                                            ("adaptive_cruise", {}, "error.param_no_values", 400)):
+                                            ("nonexistent", {"following_time_s": 1}, "error.param_unknown", 404)):
             with self.assertRaises(Refusal) as refused:
                 self.store.update(group, values)
             self.assertEqual((refused.exception.code, refused.exception.status), (code, status), (group, values))
@@ -304,27 +286,23 @@ class ParamStoreTest(unittest.TestCase):
                                                  encoding="utf-8")
         self.paths["display"].write_text(json.dumps({"enabled": True, "brightness_percent": 100}), encoding="utf-8")
         cases = (
-            ("steering", {"enabled": 1}, "error.param_invalid.boolean"),
-            ("steering", {"enabled": None}, "error.param_invalid.boolean"),
-            ("steering", {"torque_kp": True}, "error.param_invalid.number"),
-            ("steering", {"torque_kp": None}, "error.param_invalid.number"),
-            ("steering", {"torque_kp": float("nan")}, "error.param_invalid.number"),
-            ("steering", {"torque_kp": float("inf")}, "error.param_invalid.number"),
-            ("steering", {"torque_kp": "12"}, "error.param_invalid.number"),
-            # strtof의 범위 오류: float 밖의 큰 수, 정규화되지 않는 작은 수, float로 바꿀 수도 없는 정수
-            ("steering", {"torque_kp": 1e39}, "error.param_invalid.number"),
-            ("steering", {"torque_kp": 1e-40}, "error.param_invalid.number"),
-            ("steering", {"torque_kp": 10 ** 400}, "error.param_invalid.number"),
-            ("adaptive_cruise", {"following_time_s": 9.0}, "error.param_invalid.range"),
-            ("display", {"brightness_percent": 50.5}, "error.param_invalid.integer"),
+            ("steering", {"enabled": 1}),
+            ("steering", {"enabled": None}),
+            ("steering", {"torque_ki": True}),
+            ("steering", {"torque_ki": None}),
+            ("steering", {"torque_ki": "12"}),
+            ("steering", {"torque_ki": float("nan")}),
+            ("steering", {"torque_ki": float("inf")}),
+            ("adaptive_cruise", {"following_time_s": 9.0}),
+            ("display", {"brightness_percent": 50.5}),
         )
-        for group, values, code in cases:
+        for group, values in cases:
             before = self.store.read_group(group)
             with self.assertRaises(Refusal) as refused:
                 self.store.update(group, values)
-            self.assertEqual((refused.exception.code, refused.exception.status), (code, 400), values)
+            self.assertEqual((refused.exception.code, refused.exception.status), ("error.param_invalid", 400), values)
             self.assertEqual(self.store.read_group(group), before, values)
-        self.store.update("steering", {"torque_kp": 0})  # 0은 범위 오류가 아니다
+        self.store.update("steering", {"torque_ki": 0})
         self.store.update("adaptive_cruise", {"standstill_gap_m": 5.5})  # step 0.5: 처음 값이 정수여도 소수를 받는다
         self.assertEqual(self.store.read_group("adaptive_cruise")["standstill_gap_m"], 5.5)
         self.store.update("adaptive_cruise", {"following_time_s": 2})
@@ -349,8 +327,6 @@ class ParamStoreTest(unittest.TestCase):
         self.assertIs(result["reader_running"], True)
         self.assertEqual(self.checked, [])
         self.assertEqual(json.loads(self.paths["display"].read_text())["brightness_percent"], 35)
-        self.assertNotIn("backlight", (WEB_CONSOLE / "param_store.py").read_text(encoding="utf-8").lower()
-                         .split('"""', 2)[2], "파라미터 저장은 백라이트를 다루지 않는다")
 
     def test_backlight_status_reads_the_pwm(self):
         """페이지의 백라이트 표시는 sysfs의 실제 값이다. 밝기는 보드 최대치로 나눠 설정 값과 같은 눈금으로 보인다."""
@@ -378,15 +354,15 @@ class ParamStoreTest(unittest.TestCase):
     def test_runtime_keys_follow_the_defaults(self):
         """빠진 키는 기본값으로 채우고 기본값에서 사라진 키는 지운다. 남은 키의 튜닝은 그대로."""
         defaults = self.root / "adaptive.defaults.json"
-        defaults.write_text(json.dumps({"following_time_s": 1.8, "deceleration_rate_kph_per_s": 1.5}),
+        defaults.write_text(json.dumps({"following_time_s": 1.8, "standstill_gap_m": 1.5}),
                             encoding="utf-8")
         self.paths["adaptive_cruise"].write_text(json.dumps({"following_time_s": 2.2, "retired": 1}),
                                                  encoding="utf-8")
         store = ParamStore(self.paths, {"adaptive_cruise": defaults}, running=self.running)
         self.assertEqual(store.read_group("adaptive_cruise"),
-                         {"following_time_s": 2.2, "deceleration_rate_kph_per_s": 1.5})
+                         {"following_time_s": 2.2, "standstill_gap_m": 1.5})
         self.assertEqual(store.defaults(), {"adaptive_cruise": {"following_time_s": 1.8,
-                                                                "deceleration_rate_kph_per_s": 1.5}})
+                                                                "standstill_gap_m": 1.5}})
 
     def test_defaults_sit_next_to_the_params_directory(self):
         """EDGEPILOT_PARAMS_DIR(없으면 params/)와 그 옆의 <이름>.defaults/(업로드 스크립트가 채운다)."""
@@ -409,7 +385,7 @@ class ParamStoreTest(unittest.TestCase):
             self.assertEqual(set(spec), {"sections", "reader"}, group)
         self.assertEqual(snapshot["paths"]["steering"], str(self.paths["steering"]))
         # 같은 버전이면 값만 달라진다: 페이지는 탭 구성이나 메타데이터가 달라지면 새 버전이 떴다고 본다(param_state.js)
-        self.store.update("steering", {"torque_kp": 1.4})
+        self.store.update("steering", {"torque_ki": 1.4})
         changed = ParamStore(self.paths, running=lambda name: False).snapshot()
         self.assertEqual({key for key in snapshot if changed[key] != snapshot[key]}, {"params"})
 
@@ -513,9 +489,9 @@ class ParamMetadataTest(unittest.TestCase):
         """로더는 Json*Field 표대로 값을 자른다. 편집기도 같은 min/max를 보여야 하고, 아니면 런타임이 말없이
         바꾸는 값을 받아들인다."""
         self.assertEqual(set(RUNTIME_CLAMP_TABLES), set(PARAM_GROUPS))
-        for group in PARAM_GROUPS:
+        for group, (_, tables) in RUNTIME_CLAMP_TABLES.items():
             runtime = runtime_clamps(group)
-            self.assertTrue(runtime, f"{group}: no rows parsed")
+            self.assertEqual(bool(runtime), bool(tables), f"{group}: no rows parsed")
             ui = {key: meta for key, meta in PARAM_METADATA[group].items() if "min" in meta}
             self.assertEqual(set(runtime), set(ui), group)
             for key, (low, high) in runtime.items():
@@ -620,10 +596,9 @@ class I18nCatalogTest(unittest.TestCase):
             if f"group.{group}.note" in keys:
                 used.add(f"group.{group}.note")
         used.update(f"section.{name}" for name in VEHICLE_TAB["sections"])
-        # 서버의 코드: Panda 사유·단계·이미지 문제와 거부(Refusal)
+        # 서버의 코드: Panda 사유·단계와 거부(Refusal)
         used.update(f"panda.reason.{code}" for code in REASONS + CONSOLE_REASONS)
         used.update(f"panda.step.{code}" for code in STEPS)
-        used.update(f"panda.image.{code}" for code in IMAGE_ERRORS if code)
         for module in WEB_CONSOLE.glob("*.py"):
             text = module.read_text(encoding="utf-8")
             for code in re.findall(r'Refusal\(\s*"([^"]+)"', text):
@@ -772,15 +747,15 @@ class LearnerStateTest(unittest.TestCase):
         self.assertEqual([row[0] for row in monitor.trend()["rows"]], [1.0, 2.0])
         self.assertAlmostEqual(status["trend_row"][LEARNER_TREND_COLUMNS.index("lat_accel_factor")], 4.40, places=5)
 
-    def test_trend_columns_and_bank_match_the_page(self):
-        """추이 행의 열과 편경사 롤 환산은 서버(learner_trend_row)와 페이지(vehicle_view.js TREND_COLUMNS, 편경사 보정
-        카드의 GRAVITY 식)가 따로 안다: 열마다 그 이름의 값이 들어가고, 페이지의 열 이름·순서와 식이 같아야 한다."""
+    def test_trend_columns_match_the_page(self):
+        """추이 행의 열은 서버(learner_trend_row)와 페이지(vehicle_view.js TREND_COLUMNS)가 따로 안다: 열마다 그 이름의
+        값이 들어가고, 페이지의 열 이름·순서가 같아야 한다."""
         self.publish(2, timestamp_ns=3_000_000_000, steer_ratio=15.5, angle_offset_average_deg=0.25,
-                     angle_offset_deg=0.5, roll_rad=0.01, road_bank_lat_accel=-0.2, lat_accel_factor_raw=2.5,
+                     angle_offset_deg=0.5, roll_rad=0.01, lat_accel_factor_raw=2.5,
                      lat_accel_factor=2.75)
         row = dict(zip(LEARNER_TREND_COLUMNS, self.monitor().status()["trend_row"]))
         expected = {"time_s": 3.0, "steer_ratio": 15.5, "angle_offset_average_deg": 0.25, "angle_offset_deg": 0.5,
-                    "roll_deg": math.degrees(0.01), "bank_roll_deg": math.degrees(0.2 / GRAVITY),
+                    "roll_deg": math.degrees(0.01),
                     "lat_accel_factor_raw": 2.5, "lat_accel_factor": 2.75}
         self.assertEqual(set(row), set(expected))
         for name, value in expected.items():
@@ -792,8 +767,6 @@ class LearnerStateTest(unittest.TestCase):
         series = re.findall(r'\["(\w+)", "\w+"\]', charts)
         self.assertTrue(series)
         self.assertLessEqual(set(series), set(columns) - {"time_s"})
-        self.assertEqual(float(re.search(r"const GRAVITY = ([\d.]+);", page).group(1)), GRAVITY)
-        self.assertIn("deg(-s.road_bank_lat_accel / GRAVITY)", page)
 
     def test_monitor_trend_rows_are_a_second_apart_and_cut_by_time(self):
         monitor = self.monitor()
@@ -884,8 +857,7 @@ class CalibrationControlTest(unittest.TestCase):
         self.assertEqual(FLOW_CALIBRATION_STATE.size, cpp_size("FlowCalibrationState"))
         self.assertEqual(CALIBRATION_SOURCE_STATE.size, cpp_size("CalibrationSourceState"))
         self.assertEqual(cpp_flags("kCalibrationSource"), {"FlowUsable": 0, "Pending": 1, "Ramping": 2})
-        service = cpp(ROOT / "src" / "model" / "calibration_service.cc")
-        self.assertRegex(service, rf'"EDGEPILOT_CALIBRATION_RESET_PATH",\s*"{re.escape(CALIBRATION_RESET_PATH)}"')
+        self.assertIn(f'"{CALIBRATION_RESET_PATH}"', cpp(ROOT / "src" / "model" / "calibration_service.h"))
 
     def test_status_decodes_model_state(self):
         missing = self.calibration.status()
@@ -893,7 +865,7 @@ class CalibrationControlTest(unittest.TestCase):
         self.publish_model(1, 7, [0.0, 0.29, -0.18])
         status = self.calibration.status()
         self.assertEqual((status["available"], status["stale"]), (True, False))
-        self.assertEqual((status["status"], status["valid_blocks"]), ("calibrated", 7))
+        self.assertEqual(status["status"], "calibrated")
         self.assertAlmostEqual(status["rpy_deg"][1], 0.29, places=3)
         self.assertAlmostEqual(status["rpy_deg"][2], -0.18, places=3)
 
@@ -927,8 +899,8 @@ class CalibrationControlTest(unittest.TestCase):
         self.assertTrue(self.request.exists())
 
     def test_source_is_changed_only_while_disengaged(self):
-        """보정 출처는 이 카드만 바꾸고(파라미터 API는 받지 않는다) 결합 중에는 받지 않는다. 상태의 use_flow는 modeld가
-        다시 읽기 전에도 고른 값을 보이게 설정 파일에서 읽는다."""
+        """결합 중에는 보정 출처를 바꾸지 않는다. 상태의 use_flow는 modeld가 다시 읽기 전에도 고른 값을 보이게 설정
+        파일에서 읽는다."""
         self.publish_control(engaged=1)
         with self.assertRaises(Refusal):
             self.calibration.set_source(True)
@@ -942,12 +914,6 @@ class CalibrationControlTest(unittest.TestCase):
         self.assertFalse(self.calibration.engaged())
         self.publish_control(engaged=1, stamp=boottime_ns() - 5_000_000_000)
         self.assertFalse(self.calibration.engaged())
-
-    def test_empty_reset_path_variable_means_the_default(self):
-        """C++ env_string처럼 빈 변수는 없는 것이다(빈 경로가 "."이 되어 초기화 요청이 늘 걸려 있는 것처럼 보였다)."""
-        with mock.patch.dict(os.environ, {"EDGEPILOT_CALIBRATION_RESET_PATH": ""}):
-            calibration = CalibrationControl(self.store, str(self.model), str(self.control))
-        self.assertEqual(str(calibration.request_path), CALIBRATION_RESET_PATH)
 
 
 # ------------------------------------------------------------ Panda 펌웨어
@@ -970,12 +936,7 @@ class LaneChangeControlTest(unittest.TestCase):
         self.control = root / "edgepilot_control_state"
         self.request = root / "edgepilot_lane_change_request"
         self.obd = root / "edgepilot_obd.json"
-        paths = group_paths(root / "params")
-        paths["steering"].parent.mkdir()
-        paths["steering"].write_text(json.dumps({"enabled": True, "lane_change_min_speed_kph": 30}),
-                                     encoding="utf-8")
-        self.lane_change = LaneChangeControl(ParamStore(paths, running=lambda name: True), str(self.control),
-                                             str(self.request), str(self.obd))
+        self.lane_change = LaneChangeControl(str(self.control), str(self.request), str(self.obd))
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -988,10 +949,11 @@ class LaneChangeControlTest(unittest.TestCase):
     def test_request_file_matches_cpp(self):
         header = (ROOT / "src" / "controls" / "lane_change_request.h").read_text(encoding="utf-8")
         self.assertIn(f'"{LANE_CHANGE_REQUEST_PATH}"', header)
-        self.assertIn('"EDGEPILOT_LANE_CHANGE_REQUEST_PATH"', header)
         # controlsd는 첫 글자로 방향을 읽는다
         self.assertEqual([side[0] for side in SIDES], ["l", "r"])
         self.assertIn("side == 'l' ? -1 : side == 'r' ? 1 : 0", header)
+        helper = (ROOT / "src" / "planning" / "desire_helper.h").read_text(encoding="utf-8")
+        self.assertIn(f"kLaneChangeMinSpeedKph = {MIN_SPEED_KPH};", helper)
 
     def test_request_writes_the_side(self):
         self.publish_control()
@@ -1046,9 +1008,9 @@ class LaneChangeControlTest(unittest.TestCase):
                 self.assertIn(f"lane_change.reason.{reason}", catalog(lang))
 
     def test_blinker_status(self):
-        """obdd의 상태: 파일이 없거나 낡으면 none, ELM327 링크, 지금 켠 등, 최근 30초 안의 게이트웨이 거절."""
+        """obdd의 상태: 파일이 없거나 낡으면 none, ELM327 링크, 최근 30초 안의 게이트웨이 거절."""
         self.publish_control()
-        self.assertEqual(self.lane_change.status()["blinker"], {"link": "none", "lamp": None, "refused": None})
+        self.assertEqual(self.lane_change.status()["blinker"], {"link": "none", "refused": None})
         now = boottime_ns()
         blinker = {"wanted": -1, "lamp": -1, "refused_nrc": 0, "refused_ns": 0}
         status = {"stamp_ns": now, "link": "ready", "blinker": blinker}
@@ -1057,10 +1019,10 @@ class LaneChangeControlTest(unittest.TestCase):
             self.obd.write_text(json.dumps(status), encoding="utf-8")
 
         write()
-        self.assertEqual(self.lane_change.blinker(), {"link": "ready", "lamp": "left", "refused": None})
+        self.assertEqual(self.lane_change.blinker(), {"link": "ready", "refused": None})
         blinker.update(lamp=0, refused_nrc=0x22, refused_ns=now - int(5e9))
         write()
-        self.assertEqual(self.lane_change.blinker(), {"link": "ready", "lamp": None, "refused": 0x22})
+        self.assertEqual(self.lane_change.blinker(), {"link": "ready", "refused": 0x22})
         blinker.update(refused_ns=now - int(40e9))
         write()
         self.assertIsNone(self.lane_change.blinker()["refused"], "오래된 거절은 보이지 않는다")
@@ -1070,10 +1032,9 @@ class LaneChangeControlTest(unittest.TestCase):
         status.update(stamp_ns=now - int(5e9))
         write()
         self.assertEqual(self.lane_change.blinker()["link"], "none", "낡은 상태는 obdd가 없는 것이다")
-        # obdd와 같은 경로·변수·링크 이름·필드
+        # obdd와 같은 경로·링크 이름·필드
         source = (ROOT / "src" / "obd" / "obdd.cc").read_text(encoding="utf-8")
         self.assertIn(f'"{OBD_STATUS_PATH}"', source)
-        self.assertIn('"EDGEPILOT_OBD_STATUS_PATH"', source)
         self.assertIn('\\"blinker\\":{\\"wanted\\":%d,\\"lamp\\":%d,', source)
         for link in OBD_LINKS[1:]:
             self.assertIn(f'"{link}"', source)
@@ -1096,15 +1057,6 @@ class LaneChangeControlTest(unittest.TestCase):
         self.lane_change.request("left", now - int(1.5e9))
         self.assertTrue(self.request.exists(), "2초 안이면 받는다")
 
-    def test_server_and_page_use_the_card(self):
-        server = (WEB_CONSOLE / "console_server.py").read_text(encoding="utf-8")
-        self.assertEqual(server.count('"/api/lane_change"'), 2)
-        self.assertIn('side: Literal["left", "right"]', server)
-        card = (STATIC_DIR / "lane_change_card.js").read_text(encoding="utf-8")
-        self.assertIn('api.post("/api/lane_change", {side, seen_ns: seen})', card)
-        self.assertIn("seen_ns: int", server)
-        self.assertIn('const SIDES = ["left", "right"];', card)
-
 
 class DrivingModelsTest(unittest.TestCase):
     """주행 모델 카드: models/*.axmodel 목록(기본 먼저, 규칙 밖 이름은 뺀다, 체크섬), 고르기 파일(이름과 체크섬), 결합·주행
@@ -1117,34 +1069,13 @@ class DrivingModelsTest(unittest.TestCase):
         self.models_dir.mkdir()
         (self.models_dir / "supercombo.axmodel").write_bytes(b"shipped")
         (self.models_dir / "ea2a_gnb.axmodel").write_bytes(b"student")
-        self.selection = root / "params" / DRIVING_SELECTION_FILE
+        self.selection = root / "params" / MODEL_SELECTION_FILE
         self.status_file = root / "status.json"
         self.control = root / "edgepilot_control_state"
         self.models = DrivingModels(self.models_dir, self.selection, str(self.status_file), str(self.control))
 
     def tearDown(self):
         self.temporary.cleanup()
-
-    def test_paths_and_name_rule_match_the_manager(self):
-        from scripts import manager
-        self.assertEqual(DRIVING_MODEL_DIR.as_posix(), manager.MODEL_DIR)
-        self.assertEqual(f"{manager.MODEL_DIR}/{DEFAULT_DRIVING_MODEL}.axmodel", manager.DEFAULT_MODEL_PATH)
-        self.assertEqual(DRIVING_SELECTION_FILE, manager.MODEL_SELECTION_FILE)
-        self.assertEqual(DRIVING_STATUS_PATH, manager.MODEL_STATUS_PATH)
-        self.assertEqual(DRIVING_NAME_PATTERN.pattern, manager.MODEL_NAME.pattern)
-        self.selection.parent.mkdir()
-        self.assertEqual(read_driving_choice(self.selection), ("", "none"))
-        self.assertEqual(manager.model_choice(str(self.selection)), ("", "none"))
-        documents = ({"model": "ea2a_gnb"}, {"model": "models/ea2a_gnb.axmodel"}, {"model": "../x"},
-                     {"model": "models/../x.axmodel"}, {"model": 3}, {}, [])
-        for document in documents:
-            self.selection.write_text(json.dumps(document))
-            self.assertEqual(read_driving_choice(self.selection), manager.model_choice(str(self.selection)), document)
-        self.selection.write_text(json.dumps({"model": "models/ea2a_gnb.axmodel"}))
-        self.assertEqual(read_driving_choice(self.selection), ("ea2a_gnb", ""), "deploy_student.py의 경로 꼴")
-        self.selection.write_text("{")
-        self.assertEqual(read_driving_choice(self.selection), ("", "unreadable"))
-        self.assertEqual(manager.model_choice(str(self.selection)), ("", "unreadable"))
 
     def test_lists_models_default_first_with_checksums(self):
         for name in ("aa.axmodel", ".hidden.axmodel", "notes.txt"):
@@ -1159,7 +1090,7 @@ class DrivingModelsTest(unittest.TestCase):
 
     def test_select_writes_name_and_checksum_and_refuses_unknown(self):
         status = self.models.status(manager_running=True, modeld_running=True)
-        self.assertEqual((status["selected"], status["selection_error"], status["default"]), ("", "none", "supercombo"))
+        self.assertEqual((status["selected"], status["default"]), ("", "supercombo"))
         self.models.select("ea2a_gnb")
         document = json.loads(self.selection.read_text())
         self.assertEqual((document["model"], document["axmodel_sha256"]),
@@ -1192,20 +1123,10 @@ class DrivingModelsTest(unittest.TestCase):
 
     def test_status_reports_the_manager_only_while_it_runs(self):
         self.status_file.write_text(json.dumps({"model": "models/ea2a_gnb.axmodel", "source": "selection",
-                                                "selected": "ea2a_gnb", "error": "", "unix_time": 1}))
+                                                "selected": "ea2a_gnb", "error": ""}))
         status = self.models.status(manager_running=True, modeld_running=False)
         self.assertEqual((status["manager"]["model"], status["modeld_running"]), ("models/ea2a_gnb.axmodel", False))
         self.assertIsNone(self.models.status(manager_running=False, modeld_running=False)["manager"])
-
-    def test_server_and_page_use_the_card(self):
-        server = (WEB_CONSOLE / "console_server.py").read_text(encoding="utf-8")
-        self.assertEqual(server.count('"/api/driving_model"'), 2)
-        self.assertEqual(server.count("return driving_model_status()"), 2)
-        page = (STATIC_DIR / "console.js").read_text(encoding="utf-8")
-        self.assertIn("steering: () => [createLaneChangeCard(), createDrivingModelCard()]", page)
-        card = (STATIC_DIR / "driving_model_card.js").read_text(encoding="utf-8")
-        self.assertIn('url: "/api/driving_model"', card)
-        self.assertIn('api.post("/api/driving_model", {model: name})', card)
 
 
 class RecordingsTest(unittest.TestCase):
@@ -1318,7 +1239,7 @@ class RecordingsTest(unittest.TestCase):
         self.assertTrue((self.root / "notes").is_dir() and self.outside.is_dir(), "route가 아닌 것은 그대로")
 
     def test_delete_refuses_and_deletes_nothing(self):
-        cases = (([], "error.recordings_none", 400), ([self.OLD, "../notes"], "error.recording_bad_name", 400),
+        cases = (([self.OLD, "../notes"], "error.recording_bad_name", 400),
                  ([self.OLD, "2026-10-16"], "error.recording_bad_name", 400),
                  ([self.OLD, self.BUSY], "error.recording_busy", 409),
                  ([self.OLD, self.NEW], "error.recording_busy", 409),
@@ -1366,7 +1287,7 @@ class PandaUpdateTest(unittest.TestCase):
         pandad = cpp(ROOT / "src" / "panda" / "pandad.cc")
         self.assertIn(f'kFirmwareStatusPath[] = "{PANDA_STATUS_PATH}";', pandad)
         self.assertIn(f'kFlashRequestPath[] = "{PANDA_FLASH_REQUEST_PATH}";', pandad)
-        self.assertIn('kDefaultFirmwarePath[] = "firmware/panda.bin.signed";', pandad)
+        self.assertIn('kFirmwarePath[] = "firmware/panda.bin.signed";', pandad)
         # 플래싱 조건(panda_flash_allowed)과 지원 보드(panda_hw_type_flashable)도 같아야 한다
         firmware = cpp(ROOT / "src" / "panda" / "panda_firmware.cc")
         max_age_ns = int(re.search(r"kControlMaxAgeNs = ([\d']+)ULL;", firmware).group(1).replace("'", ""))
@@ -1388,7 +1309,7 @@ class PandaUpdateTest(unittest.TestCase):
         self.assertFalse(panda_image_info(str(self.image))["present"])
         self.image.write_bytes(panda_image())
         info = panda_image_info(str(self.image))
-        self.assertTrue(info["valid"], info["error"])
+        self.assertTrue(info["valid"])
         self.assertEqual((info["version"], info["size"]), ("EDGE-f9907afb-DEBUG", 1024 + PANDA_SIGNATURE_BYTES))
         broken = bytearray(panda_image())
         broken[0] ^= 4
@@ -1441,7 +1362,6 @@ class PandaUpdateTest(unittest.TestCase):
         with self.assertRaises(Refusal):
             self.panda.request_flash("EDGE-f9907afb-DEBUG")
         self.publish_pandad(hw_type=7)
-        self.assertFalse(self.panda.status()["hw_supported"])
         with self.assertRaises(Refusal) as refused:
             self.panda.request_flash("EDGE-f9907afb-DEBUG")
         self.assertEqual(refused.exception.code, "panda.reason.hw_unsupported")
@@ -1463,7 +1383,6 @@ class PandaUpdateTest(unittest.TestCase):
         status = self.panda.status()
         self.assertTrue(status["up_to_date"])
         self.assertEqual((status["flash"]["error"], status["flash"]["step"]), ("app_timeout", "write"))
-        self.assertTrue(status["hw_supported"])
         # 서버는 코드만 낸다: 글자는 페이지의 panda.reason.<코드>, panda.step.<단계> 문구
         self.assertFalse([key for key in status if key.endswith("_text")])
 
@@ -1630,7 +1549,7 @@ class BevTest(unittest.TestCase):
                          cpp_value(cpp(ROOT / "src" / "car" / "hyundai_can.h"), "kHyundaiSteerMax"))
         # 출발 알림 종류의 번호(DepartureAlertType)와, controlsd가 출발 알림에 넣는 가속 확률의 칸(2초 뒤)
         alert_enum = re.search(r"enum class DepartureAlertType : uint32_t \{([^}]*)\};",
-                               cpp(ROOT / "src" / "controls" / "departure_alert.h")).group(1)
+                               cpp()).group(1)
         cpp_alerts = {name: float(value) for name, value in re.findall(r"(\w+) = (\d+)", alert_enum)}
         page_alerts = js_object(data, "DEPARTURE_ALERT")
         self.assertEqual({name.lower(): value for name, value in page_alerts.items()},
@@ -1730,7 +1649,7 @@ class BevTest(unittest.TestCase):
         for field in ("roll", "pitch", "yaw"):
             self.assertIn(f"{field}: f32(mount + {fields[('CalibrationState', field)]})", data)
         request = cpp(ROOT / "src" / "camera" / "stream_request.h")
-        self.assertIn(f'"EDGEPILOT_CAMERA_STREAM_REQUEST_PATH", "{CAMERA_REQUEST_PATH}"', request)
+        self.assertIn(f'"{CAMERA_REQUEST_PATH}"', request)
         self.assertGreaterEqual(cpp_constant("kCameraStreamRequestTimeoutNs", request), 2 * CAMERA_REQUEST_PERIOD_S * 1e9)
         silence_ms = int(re.search(r"const STREAM_SILENCE_MS = (\d+);", data).group(1))
         self.assertGreaterEqual(silence_ms, 2 * CAMERA_IDLE_S * 1000)
@@ -1997,6 +1916,22 @@ class StaticPageTest(unittest.TestCase):
             path = re.sub(r"\$\{[^}]+\}", "x", url).split("?", 1)[0]
             self.assertTrue(any(method == route_method and pattern.match(path) for route_method, pattern in routes),
                             f"{method} {url}")
+
+    def test_page_posts_the_fields_the_server_reads(self):
+        """버튼마다 보내는 본문의 필드가 그 라우트의 요청 모델(console_server.py)과 같다."""
+        tree = ast.parse((WEB_CONSOLE / "console_server.py").read_text(encoding="utf-8"))
+        models = {node.name: {item.target.id for item in node.body if isinstance(item, ast.AnnAssign)}
+                  for node in tree.body if isinstance(node, ast.ClassDef)}
+        wanted = {}
+        for node in ast.walk(tree):
+            route = node.decorator_list[0] if isinstance(node, ast.FunctionDef) and node.decorator_list else None
+            if route is not None and ".post(" in ast.unparse(route):
+                arguments = [ast.unparse(item.annotation) for item in node.args.args]
+                wanted[route.args[0].value] = models[arguments[0]] if arguments else set()
+        pages = "\n".join(path.read_text(encoding="utf-8") for path in page_modules())
+        sent = {url: set(re.findall(r"(?:^|, )(\w+)", body or "")) for url, body in
+                re.findall(r'api\.post\("([^"]+)"(?:, \{([^}]*)\})?\)', pages)}
+        self.assertEqual(sent, wanted)
 
 
 if __name__ == "__main__":

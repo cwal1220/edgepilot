@@ -84,18 +84,17 @@ What goes into the homography, and what comes out:
 ```mermaid
 flowchart TB
     measured["measured camera matrix<br>1920x1080, kCamera*"] --> k["K at the capture size<br>scaled by width and height"]
-    override["EDGEPILOT_CAMERA_INTRINSICS"] -.-> k
     k --> h["homography per view<br>medmodel f 910, sbigmodel f 455"]
     rpy["calibration rpy<br>pose or flow calibrator"] --> h
     mount["camera mount<br>offset and height"] --> h
     h --> gdc["GDC warp<br>two 512x256 NV12 views"]
-    gdc --> yuv6["YUV6 planes<br>6 x 128x256 per view"
+    gdc --> yuv6["YUV6 planes<br>6 x 128x256 per view"]
     classDef pixel fill:#e7f5f4,stroke:#1f9e9a,color:#1f2328
     classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
     class h,gdc,yuv6 pixel
     class rpy compute
-    class measured,override,k,mount proc
+    class measured,k,mount proc
 ```
 
 Between the rotation and the model frame sits the camera mount. The device
@@ -153,8 +152,6 @@ scaling, so the values scale to any capture size. Distortion stays around 1% at
 the corners, so the warp stays pinhole. The camera's horizontal field of view
 is 80.6°, so 720p gives 13.2 px/° against the 17.9 px/° of the camera
 supercombo was trained on.
-
-`EDGEPILOT_CAMERA_INTRINSICS` overrides the matrix, for another camera module.
 
 ## Temporal inputs
 

@@ -18,22 +18,6 @@ inline bool env_flag(const char *name, bool default_value = false) {
     return !(lowered == "0" || lowered == "false" || lowered == "no" || lowered == "off" || lowered == "n");
 }
 
-inline unsigned env_unsigned(const char *name, unsigned default_value) {
-    const char *value = std::getenv(name);
-    if (!value || value[0] == '\0') return default_value;
-    char *end = nullptr;
-    const unsigned long parsed = std::strtoul(value, &end, 10);
-    return end == value ? default_value : static_cast<unsigned>(parsed);
-}
-
-inline float env_float(const char *name, float default_value) {
-    const char *value = std::getenv(name);
-    if (!value || value[0] == '\0') return default_value;
-    char *end = nullptr;
-    const float parsed = std::strtof(value, &end);
-    return end == value ? default_value : parsed;
-}
-
 inline std::string env_string(const char *name, const char *fallback = "") {
     const char *value = std::getenv(name);
     return value && value[0] ? value : fallback;

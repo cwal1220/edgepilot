@@ -49,6 +49,7 @@ enum class BlockKind : uint8_t {
     X(PandaControlsOff, "panda_controls_off", "PANDA CTRL OFF", BlockKind::Transient)                 \
     X(Stopped, "stopped", "STOPPED", BlockKind::Availability)                                         \
     X(PathInvalid, "path_invalid", "PATH INVALID", BlockKind::Availability)                           \
+    X(SpeedTooLow, "speed_too_low", "SPEED LOW", BlockKind::Availability)                             \
     X(ModelLost, "model_lost", "MODEL LOST", BlockKind::Interrupt)                                    \
     X(LateralPlanInvalid, "lateral_plan_invalid", "PLAN INVALID", BlockKind::Interrupt)               \
     X(LateralPlanStale, "lateral_plan_stale", "PLAN STALE", BlockKind::Interrupt)                     \

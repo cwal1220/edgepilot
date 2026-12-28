@@ -32,11 +32,8 @@ directories are generated output and are not tracked:
 
 The runtime build produces `camerad`, `modeld`, `overlayd`, `controlsd`,
 `obdd`, `pandad`, `panda_flash`, `recordd`, `imud`, `locationd`,
-`gpsd`, `streamd` and `replayd`. `-DEDGEPILOT_BUILD_PANDA=OFF` drops `pandad`,
-`panda_flash` and the libusb dependency; the manager skips a binary that is not
-installed.
-`-DEDGEPILOT_BUILD_DIAGNOSTICS=ON` adds the tools in
-[diagnostics/](../diagnostics/README.md) without changing the runtime.
+`gpsd`, `streamd` and `replayd`. `-DEDGEPILOT_BUILD_DIAGNOSTICS=ON` adds the
+tools in [diagnostics/](../diagnostics/README.md) without changing the runtime.
 
 > [!WARNING]
 > Do not build the runtime on the board: a native build runs out of its 1 GB
@@ -141,10 +138,6 @@ flashed from the web console or with `panda_flash`.
   `deps/ax630/maix/libmaixcam_lib.so` (the 1.2.5 copy the build links against),
   the script installs that copy as `/usr/lib/libmaixcam_lib.so.1.2.5` and points
   `libmaixcam_lib.so` at it. A stock file is kept as `libmaixcam_lib.so.stock`.
-- It does not upload `replayd` or `obdd`. Copy them into the install
-  directory by hand
-  ([Rehearsal](rehearsal.md#1-copy-replayd-to-the-board),
-  [`obdd`](runtime.md#obdd)).
 - `EDGEPILOT_BOARD_DIR` changes the install directory and `EDGEPILOT_BIN_DIR`
   the binary directory. `EDGEPILOT_BOARD` stands in for the board argument, as
   in every script that reaches the board.
@@ -156,7 +149,7 @@ scripts/run_host_tests.sh
 ```
 
 Builds `build-host/` with the runtime off and runs every test through `ctest`:
-438 googletest cases, `check_web_console.py`, `check_manager.py`,
+every googletest case, `check_web_console.py`, `check_manager.py`,
 `check_recording_reader.py`, `check_drive_summary.py` and `check_docs.py`.
 It needs neither the board nor `deps/`; googletest is downloaded on the first
 configure. See [Host tests](../tests/README.md).

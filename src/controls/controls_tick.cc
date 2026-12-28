@@ -4,7 +4,6 @@
 #include "common/model_output.h"
 #include "common/utils_time.h"
 #include "learners/localizer_inputs.h"
-#include "localization/lateral_lag.h"
 
 #include <algorithm>
 #include <array>
@@ -88,13 +87,14 @@ DepartureAlertInput make_alert_input(double now_s, const VehicleCanState &vehicl
     return input;
 }
 
-AdaptiveCruiseInput make_adaptive_input(double now_s, bool enabled, const VehicleCanState &vehicle,
+AdaptiveCruiseInput make_adaptive_input(double now_s, const VehicleCanState &vehicle,
                                         const LateralControlOutput &result, const PandaGateOutput &panda,
                                         bool model_updated, const VisionLead &lead, float ego_speed_kph) {
     AdaptiveCruiseInput input;
     input.now_s = now_s;
-    input.enabled = enabled;
-    input.controls_ready = result.active && panda.ready && panda.controls_allowed && vehicle.has_clu11_seed;
+    // 속도가 낮아 조향만 쉬는 동안에도 크루즈는 앞차를 따라간다
+    const bool controls = result.active || result.active_block == BlockReason::SpeedTooLow;
+    input.controls_ready = controls && panda.ready && panda.controls_allowed && vehicle.has_clu11_seed;
     input.cruise_active = vehicle.cruise_active;
     input.brake_pressed = vehicle.brake_pressed;
     input.gas_pressed = vehicle.gas_pressed;
@@ -205,17 +205,13 @@ void ControlsTick::update_events(const PathHoldOutput &held, uint64_t now_ns) {
     const ModelState &model = model_;
     EngageEvents &e = events_;
     if (result.engage_rejected) {
-        if (++e.reject_id == 0) e.reject_id = 1;
+        ++e.reject_id;
         // 녹화 바이트가 직전 이름의 꼬리를 남기지 않게 비우고 쓴다
         std::memset(e.reject_block, 0, sizeof(e.reject_block));
         std::snprintf(e.reject_block, sizeof(e.reject_block), "%s", block_reason_name(result.active_block));
         std::fprintf(stderr, "controlsd: engage rejected block=%s event=%u\n", e.reject_block, e.reject_id);
     } else if (e.have_previous && result.engaged != e.previous_engaged) {
-        if (result.engaged) {
-            if (++e.engage_id == 0) e.engage_id = 1;
-        } else {
-            if (++e.disengage_id == 0) e.disengage_id = 1;
-        }
+        ++(result.engaged ? e.engage_id : e.disengage_id);
         std::fprintf(stderr,
                      "controlsd: engaged transition %u->%u "
                      "active=%u block=%s button=%d gear=%d "
@@ -252,19 +248,17 @@ void ControlsTick::update_events(const PathHoldOutput &held, uint64_t now_ns) {
 
 LearnerState ControlsTick::make_learner_state() const {
     const LateralLearners &learners = learners_;
-    const SteeringParams &params = steering();
     const VehicleParams &v = learners.vehicle_params();
     const TorqueParams &t = learners.torque_params();
-    const LiveLateralParams live = learners.live();
+    const LiveLateralParams live = controller_.live_params();
     LearnerState state;
     state.flags = (v.inputs_ok ? kLearnerVehicleInputsOk : 0U) | (v.valid ? kLearnerVehicleValid : 0U) |
                   (v.sensor_valid ? kLearnerSensorValid : 0U) | (v.steer_ratio_valid ? kLearnerSteerRatioValid : 0U) |
                   (v.stiffness_factor_valid ? kLearnerStiffnessValid : 0U) |
                   (v.angle_offset_average_valid ? kLearnerOffsetAverageValid : 0U) |
                   (v.angle_offset_valid ? kLearnerOffsetValid : 0U) | (t.inputs_ok ? kLearnerTorqueInputsOk : 0U) |
-                  (t.valid ? kLearnerTorqueValid : 0U) |
-                  (live.vehicle_learned && params.use_live_vehicle_params ? kLearnerUseVehicle : 0U) |
-                  (live.torque_learned && params.use_live_torque_params ? kLearnerUseTorque : 0U) |
+                  (t.valid ? kLearnerTorqueValid : 0U) | (live.vehicle_learned ? kLearnerUseVehicle : 0U) |
+                  (live.torque_learned ? kLearnerUseTorque : 0U) |
                   (learners.vehicle_restored() ? kLearnerVehicleRestored : 0U) |
                   (learners.torque_restore_status() == TorqueRestore::Restored ? kLearnerTorqueRestored : 0U) |
                   (controller_.live_delay_in_use() ? kLearnerUseDelay : 0U) |
@@ -289,7 +283,6 @@ LearnerState ControlsTick::make_learner_state() const {
     state.max_resets = static_cast<float>(t.max_resets);
     state.total_bucket_points = t.total_bucket_points;
     state.cal_perc = t.cal_perc;
-    state.road_bank_lat_accel = controller_.road_bank_lat_accel();
     state.prior_steer_ratio = static_cast<float>(learners.prior_steer_ratio());
     state.prior_lat_accel_factor = static_cast<float>(learners.torque_estimator().tuning().lat_accel_factor);
     state.prior_friction = static_cast<float>(learners.torque_estimator().tuning().friction);
@@ -301,8 +294,7 @@ LearnerState ControlsTick::make_learner_state() const {
 
 ControlsTick::ControlsTick(const ControlParams &params, bool force_engaged, const std::string &vehicle_learn_json,
                            const std::string &torque_learn_cache)
-    : cruise_(params.cruise),
-      planner_(params.steering),
+    : planner_(params.steering),
       controller_(LateralControllerConfig{force_engaged, params.steering}),
       learners_(params.steering, vehicle_learn_json, torque_learn_cache),
       adaptive_cruise_controller_(params.cruise),
@@ -310,10 +302,9 @@ ControlsTick::ControlsTick(const ControlParams &params, bool force_engaged, cons
       saved_torque_data_(torque_learn_cache) {}
 
 void ControlsTick::update_params(const ControlParams &params) {
-    cruise_ = params.cruise;
     controller_.update_params(params.steering);
     planner_.update_params(params.steering);
-    adaptive_cruise_controller_.update_params(cruise_);
+    adaptive_cruise_controller_.update_params(params.cruise);
 }
 
 bool ControlsTick::on_can_batch(const CanBatch &batch, uint64_t now_ns, double now_s) {
@@ -372,13 +363,13 @@ ControlState ControlsTick::update(double now_s, uint64_t now_ns) {
     update_events(held, now_ns);
 
     const bool radar_lead_fresh = signal_time_fresh(vehicle_.scc11_time_s, now_s, kRadarLeadTimeoutS);
-    // 크루즈·이탈 경보·발행 속도(modeld 보정, locationd도 읽는다)도 컨트롤러가 거른 vEgo를 쓴다. 휠 속도가
+    // 크루즈·출발 알림·발행 속도(modeld 보정, locationd도 읽는다)도 컨트롤러가 거른 vEgo를 쓴다. 휠 속도가
     // kVehicleStateTimeoutS(0.5 s)보다 낡으면 NaN이다.
     const float ego_speed_kph = last_result_.control_speed_kph;
     const float ego_speed_mps = ego_speed_kph / 3.6f;
     const VisionLead lead = observe_vision_lead(model_, now_ns, ego_speed_mps);
     alert_input_ = make_alert_input(now_s, vehicle_, last_result_, model_, model_updated_, lead, ego_speed_mps);
-    cruise_input_ = make_adaptive_input(now_s, cruise_.enabled, vehicle_, last_result_, panda_, model_updated_,
+    cruise_input_ = make_adaptive_input(now_s, vehicle_, last_result_, panda_, model_updated_,
                                         observe_cruise_lead(lead, model_.lead_track), ego_speed_kph);
     adaptive_cruise_ = adaptive_cruise_controller_.update(cruise_input_);
 
@@ -412,7 +403,7 @@ ControlState ControlsTick::update(double now_s, uint64_t now_ns) {
 LearnerOutput ControlsTick::update_learners(double now_s) {
     // 학습기는 이번 틱에 실제로 보낸 토크로 갱신하고, 컨트롤러는 다음 틱에 쓴다. torqued 지연은
     // 컨트롤러와 같은 조향 지연(상류는 lateralDelay). 조향 여부는 상류 latActive다: MDPS 일시 고장·정차·큰 조향각
-    // 요청 끔 동안의 점은 torqued가 거른다(예전에는 active를 넘겨 그 점도 들어갔다).
+    // 요청 끔 동안의 점은 torqued가 거른다.
     learners_.set_lateral_delay(controller_.plan_delay_s());
     learners_.update(vehicle_, now_s, last_result_.vehicle_fresh, last_result_.esp12_fresh,
                      last_result_.control_speed_kph / 3.6f, last_result_.lat_active, last_result_.apply_torque);

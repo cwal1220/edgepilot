@@ -233,7 +233,7 @@ TEST(PandaSafety, SteeringLimitsAndFramesMatchTheFirmware) {
     std::vector<CanFrame> frames;
     for (int frame = 0; frame < 2; ++frame) {
         const std::vector<CanFrame> lateral = build_lateral_can_frames(HyundaiLkas11Values{}, HyundaiClu11Values{}, {},
-                                                                       HyundaiLkasCommand{}, true, false, frame);
+                                                                       HyundaiLkasCommand{}, true, frame);
         frames.insert(frames.end(), lateral.begin(), lateral.end());
     }
     frames.push_back(create_cruise_button_frame(HyundaiClu11Values{}, 1, 0));

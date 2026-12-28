@@ -17,7 +17,6 @@ flowchart LR
     subgraph host["host"]
         planner["replay_planner<br>planner"]
         controls["replay_controls<br>controlsd tick"]
-        dataset["extract_lateral_dataset<br>CSV for fits"]
         bench["lane_benchmark.py<br>stock lane comparison"]
         summary["drive_summary.py<br>per-drive summary"]
         hud["hud_tools.py, hud_snapshot<br>HUD frames"]
@@ -27,7 +26,6 @@ flowchart LR
     end
     route --> planner
     route --> controls
-    route --> dataset
     route --> bench
     route --> summary
     route --> hud
@@ -37,17 +35,16 @@ flowchart LR
     classDef group fill:#ffffff,stroke:#d1d9e0,color:#59636e
     class host,board group
     class rehearsal compute
-    class route,planner,controls,dataset,bench,summary,hud proc
+    class route,planner,controls,bench,summary,hud proc
 ```
 
 The replay tools never write onto a recording. An output path (the first
-argument of `replay_planner`, `replay_closed_loop`, `replay_localization` and
-`extract_lateral_dataset`, and the `--dump`, `--outputs`, `--torque-outputs`
-and `--torque-cache` files) that is an event log or frame index, or lies inside
-a route folder (one with `events/` or `manifest.json`, up to three levels up),
-is refused with exit code 2 (`diagnostics/tool_output.h`). A forgotten output
-argument used to truncate the route's `events/000.bin` (2026-10-17, 10-21).
-Write outputs elsewhere, and copy a route's
+argument of `replay_planner`, `replay_closed_loop` and `replay_localization`,
+and the `--dump`, `--outputs`, `--torque-outputs` and `--torque-cache` files)
+that is an event log or frame index, or lies inside a route folder (one with
+`events/` or `manifest.json`, up to three levels up), is refused with exit code
+2 (`diagnostics/tool_output.h`). A forgotten output argument used to truncate
+the route's `events/000.bin`. Write outputs elsewhere, and copy a route's
 `params/live_torque_parameters.bin` before handing it to
 `replay_lateral_learners --torque-cache`.
 
@@ -168,53 +165,6 @@ Results on the six drives of 2026-10-10 to 10-15, 121 minutes compared:
   was on the paint in 10 and the stock camera's in 3;
 - road text, overpass shadows and lane widening pulled the stock line inward.
 
-## Lateral dataset extraction
-
-`extract_lateral_dataset` replays a recording and writes one CSV row per
-`ControlState` record: 100 Hz from 2026-10-19; before that `recordd` read the
-latest snapshot once per loop and missed about 4 % of them, in short runs where
-it handled a video frame. It joins the CAN
-state decoded by the runtime's own `vehicle_can`, so signs and scaling match
-the board exactly. Records are read in time order
-(`recording/time_ordered_events.h`), so each row sees the CAN that had arrived
-by then:
-
-```sh
-cmake --build build-host --target extract_lateral_dataset -j2
-./build-host/bin/extract_lateral_dataset out.csv <route>/events/*.bin
-```
-
-A file truncated by the tmpfs fill stops at the zero-filled gap, with the byte
-offset on stderr.
-
-The columns are:
-
-- time, wheel speed, `active`/`desire`/`block`, steering angle;
-- driver and applied torque (`tq_norm` is sign-corrected and divided by
-  the torque limit, 384);
-- ESP12 lateral and longitudinal acceleration and yaw rate;
-- the live bank estimate and its roll equivalent;
-- requested and measured curvature;
-- the EPS state from MDPS12: `toi_active` (the MDPS takes the LKAS torque),
-  `steer_fault`, and `eps_out_tq`, the torque the MDPS actually applies (raw
-  minus 2048, in the DBC's 0.1 units; 0 while MDPS12 is stale);
-- `blinker`, 1 while either turn signal is on.
-
-The event log is not in time order: recordd writes the queued CAN first and
-then the latest state snapshots, each stamped by its publisher. On the 10-15
-route a `ControlState` is written up to 14 ms after the CAN that follows it.
-`ModelState` is up to 21 ms out of order there, and `Localization` up to
-39 ms. Read in file order, a quarter of the rows lost the speed and the EPS
-state, because the CAN looked newer than the row.
-
-One deviation from the runtime is deliberate: the bank filter runs at row rate
-with a `dt`-derived alpha, rather than the controller's fixed 100 Hz step.
-
-The output was checked against known results. Straight-line bank reproduces
--0.178 on the 2026-08-28 route (logged: -0.176), and the total-least-squares
-torque fit over the 2026-08-19 route returns `latAccelFactor` 4.00, the value
-that route was fit to.
-
 ## HUD snapshots
 
 `hud_snapshot` runs the HUD renderer off-line, either on synthetic scenes or on
@@ -244,8 +194,8 @@ writes each frame as an `EDGEARGB` file and prints the draw timings:
 ./hud_snapshot --out /tmp/hud
 ```
 
-- **Portrait.** To check the board's drawing path, draw with `--portrait`
-  ([Diagnostic tools](../diagnostics/README.md#tools)).
+- **Board path.** It draws into the panel's portrait buffer as `overlayd` does,
+  and turns the picture upright when it writes the file.
 - **Builds.** The renderer needs no board library, so the tool builds on the
   host as well as in the container build with
   `-DEDGEPILOT_BUILD_DIAGNOSTICS=ON`. Time it on the board, where the numbers
@@ -319,7 +269,7 @@ The numbers of the current model are in
 - [Model package](../models/README.md): the model a swap replaces, its
   contract and its board numbers
 - [Runtime options](runtime-options.md): the runtime's switches
-- [Departure alerts](departure-alerts.md): which events sound the alerts that
-  `alert_sound_preview` writes
+- [Departure alerts](departure-alerts.md): the lead-departure and green-light
+  alerts at a stop
 - [K7 Panda port](k7-panda-port.md): the K7 CAN signals that the replays decode
   with `vehicle_can`

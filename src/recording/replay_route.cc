@@ -117,21 +117,16 @@ uint64_t RecordedCameraDelay::at(uint64_t capture_ns) {
     return delay_ns_;
 }
 
-bool read_h264_frame(FILE *file, uint64_t header_bytes, uint64_t offset, uint32_t size, bool keyframe,
-                     bool segment_first, std::vector<uint8_t> *out) {
-    const uint64_t begin = keyframe && segment_first ? 0 : offset;
-    const uint64_t prefix = keyframe && !segment_first ? header_bytes : 0;
-    out->resize(prefix + (offset + size - begin));
-    if (prefix) {
-        std::fseek(file, 0, SEEK_SET);
-        if (std::fread(out->data(), 1, prefix, file) != prefix) return false;
-    }
-    std::fseek(file, static_cast<long>(begin), SEEK_SET);
-    return std::fread(out->data() + prefix, 1, out->size() - prefix, file) == out->size() - prefix;
-}
-
 bool ReplayRoute::read_frame(const VideoFrame &frame, std::vector<uint8_t> *out) {
     Segment &s = segments[frame.segment];
     if (!s.file && !(s.file = std::fopen(s.video_path.c_str(), "rb"))) return false;
-    return read_h264_frame(s.file, s.header_bytes, frame.offset, frame.size, frame.keyframe, frame.segment_first, out);
+    const uint64_t begin = frame.keyframe && frame.segment_first ? 0 : frame.offset;
+    const uint64_t prefix = frame.keyframe && !frame.segment_first ? s.header_bytes : 0;
+    out->resize(prefix + (frame.offset + frame.size - begin));
+    if (prefix) {
+        std::fseek(s.file, 0, SEEK_SET);
+        if (std::fread(out->data(), 1, prefix, s.file) != prefix) return false;
+    }
+    std::fseek(s.file, static_cast<long>(begin), SEEK_SET);
+    return std::fread(out->data() + prefix, 1, out->size() - prefix, s.file) == out->size() - prefix;
 }

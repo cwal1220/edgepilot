@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -38,8 +39,8 @@ constexpr unsigned kMinimumFreePercent = 10;
 constexpr uint64_t kRetryMarginBytes = 1ULL * 1024 * 1024 * 1024;
 constexpr size_t kFileBufferBytes = 1024 * 1024;
 // 스테이징(tmpfs, 곧 RAM)이 이보다 커지면 SD가 기록을 따라오지 못하는 것이다. 기록을 멈춰 RAM을 지킨다: 보드의
-// /tmp는 224 MB이고 스왑이 없다. 8 Mbit/s에서는 닫힌 세그먼트를 옮기는 동안 최대 약 106 MiB다(옮긴 파일은 다 복사한
-// 뒤에야 지운다). 그래서 recordd의 비트레이트 상한은 10 Mbit/s다.
+// /tmp는 224 MB이고 스왑이 없다. 8 Mbit/s(recordd의 kRecordingBitrate)에서는 닫힌 세그먼트를 옮기는 동안 최대 약
+// 106 MiB다(옮긴 파일은 다 복사한 뒤에야 지운다). 10 Mbit/s를 넘기면 이 안에 들지 않는다.
 constexpr uint64_t kMaxStagingBytes = 160ULL << 20;
 // 스테이징 때문에 멈춘 뒤에는 상한의 절반 밑으로 내려와야 다시 시작한다(SD 쪽 kRetryMarginBytes와 같은 이유: 상한
 // 바로 밑에서 다시 시작하면 몇 초 만에 다시 멈추며 짧은 route를 되풀이해 만든다).
@@ -62,22 +63,9 @@ uint64_t tree_bytes(const std::string &path) {
 }
 
 bool make_directories(const std::string &path) {
-    if (path.empty()) return false;
-    std::string current;
-    if (path.front() == '/') current = "/";
-    size_t start = path.front() == '/' ? 1 : 0;
-    while (start <= path.size()) {
-        const size_t slash = path.find('/', start);
-        const std::string component = path.substr(start, slash - start);
-        if (!component.empty()) {
-            if (!current.empty() && current.back() != '/') current += '/';
-            current += component;
-            if (mkdir(current.c_str(), 0775) != 0 && errno != EEXIST) return false;
-        }
-        if (slash == std::string::npos) break;
-        start = slash + 1;
-    }
-    return true;
+    std::error_code error;
+    std::filesystem::create_directories(path, error);
+    return !error;
 }
 
 // route 이름: 시스템 시각(Unix ns)의 KST "YYYY-MM-DD--HH-MM-SS-mmm". 보드의 시간대와 상관없이 주행을 되짚는 사람이

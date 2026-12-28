@@ -31,7 +31,7 @@ public:
     PandaClient() = default;
     ~PandaClient();
 
-    bool connect(const std::string &serial = "");
+    bool connect();
     void close();
     bool connected() const {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -62,19 +62,12 @@ public:
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         return hw_type_;
     }
-    uint8_t health_packet_version() const {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
-        return health_packet_version_;
-    }
-    uint8_t can_packet_version() const {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
-        return can_packet_version_;
-    }
     uint32_t usb_tx_timeouts() const { return usb_tx_timeouts_; }
     uint32_t usb_tx_retries() const { return usb_tx_retries_; }
     uint32_t malformed_rx_batches() const { return malformed_rx_batches_; }
 
     bool set_safety_model(uint16_t safety_model, uint16_t safety_param);
+    // 동봉한 펌웨어(firmware/panda)는 engaged를 읽지 않고 끊김 타이머만 되돌린다
     bool send_heartbeat(bool engaged);
     bool get_health(PandaHealthPacket *health);
     bool receive(std::vector<PandaCanFrame> *frames, int timeout_ms = 10);
@@ -100,8 +93,6 @@ private:
     std::string usb_serial_;
     std::string firmware_version_;
     uint8_t hw_type_ = 0;
-    uint8_t health_packet_version_ = 0;
-    uint8_t can_packet_version_ = 0;
     std::atomic<bool> comms_healthy_{true};
     std::atomic<uint32_t> usb_tx_timeouts_{0};
     std::atomic<uint32_t> usb_tx_retries_{0};

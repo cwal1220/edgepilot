@@ -7,8 +7,6 @@
 //
 // 모듈 출력(GGA·RMC·GST와 수신 진단용 GSA·GSV·안테나 TXT, 115200 bps, 1 Hz)은 모듈 플래시에 저장해 두었고 보드 → 모듈
 // RX선은 끊었다. 그래서 tty를 읽기만 한다(설정을 바꾸려면 docs/gps.md). 진단용 문장은 NmeaAssembler가 넘긴다.
-//
-// 환경: EDGEPILOT_GPS_PORT(모듈이 붙은 tty, 기본 /dev/ttyS2: 앞 2×6 헤더의 UART2).
 
 #include "common/build_version.h"
 #include "common/ipc_channels.h"
@@ -44,12 +42,13 @@ constexpr size_t kMaxLineBytes = 128;             // NMEA 문장은 82바이트�
 constexpr uint64_t kSilentNs = 5'000'000'000ULL;  // 이만큼 아무 바이트도 없으면 모듈이 조용하다고 알린다
 constexpr uint64_t kStatsNs = 60'000'000'000ULL;
 constexpr uint64_t kSaveClockNs = 60'000'000'000ULL;  // 저장 시각을 남기는 간격(systemd 250+ SaveIntervalSec 기본값)
+constexpr char kPort[] = "/dev/ttyS2";                // 모듈이 붙은 tty: 앞 2×6 헤더의 UART2
 constexpr char kSavedClockPath[] = "/var/lib/systemd/timesync/clock";
 
 // tty를 115200 8N1 원시 모드로, 읽기만 하게 연다. 위성 목록까지 1초 약 690바이트는 9600 bps(초당 960바이트)에
 // 빠듯하다. poll로 기다리므로 read는 있는 만큼만 읽고 돌아온다(VMIN = VTIME = 0).
-int open_uart(const std::string &path) {
-    const int fd = open(path.c_str(), O_RDONLY | O_NOCTTY | O_CLOEXEC);
+int open_uart() {
+    const int fd = open(kPort, O_RDONLY | O_NOCTTY | O_CLOEXEC);
     if (fd < 0) return -1;
     termios tio{};
     if (tcgetattr(fd, &tio) != 0) {
@@ -127,13 +126,12 @@ int main() {
         std::fprintf(stderr, "gpsd: cannot open %s\n", kGpsLocationTopic);
         return 1;
     }
-    const std::string port = env_string("EDGEPILOT_GPS_PORT", "/dev/ttyS2");
-    const int fd = open_uart(port);
+    const int fd = open_uart();
     if (fd < 0) {
-        std::fprintf(stderr, "gpsd: cannot open %s: %s\n", port.c_str(), std::strerror(errno));
+        std::fprintf(stderr, "gpsd: cannot open %s: %s\n", kPort, std::strerror(errno));
         return 1;
     }
-    std::fprintf(stderr, "gpsd: reading NMEA from %s\n", port.c_str());
+    std::fprintf(stderr, "gpsd: reading NMEA from %s\n", kPort);
 
     const uint64_t start_ns = monotonic_now_ns();
     NmeaAssembler assembler;
@@ -176,7 +174,7 @@ int main() {
             if (count <= 0) {
                 // poll이 깨웠는데 읽을 바이트가 없으면 tty가 끊겼다(hangup). 이 fd로는 다시 못 읽고 poll이 곧바로 돌아와
                 // 헛돈다(2026-12-10: 세션 리더로 돈 stty가 이 tty를 잡았다 놓자 CPU 76 %). 끝내면 매니저가 다시 띄워 연다.
-                std::fprintf(stderr, "gpsd: %s hung up\n", port.c_str());
+                std::fprintf(stderr, "gpsd: %s hung up\n", kPort);
                 break;
             }
             for (ssize_t i = 0; i < count; ++i) {
@@ -189,14 +187,14 @@ int main() {
                     line.clear();
                 }
             }
-            if (silent) std::fprintf(stderr, "gpsd: NMEA from %s again\n", port.c_str());
+            if (silent) std::fprintf(stderr, "gpsd: NMEA from %s again\n", kPort);
             silent = false;
             last_byte_ns = now;
         } else if (ready == 0 && assembler.flush(&fix)) {
             publish(fix);
         }
         if (!silent && now - last_byte_ns >= kSilentNs) {
-            std::fprintf(stderr, "gpsd: no NMEA from %s for %.0f s\n", port.c_str(), kSilentNs / 1e9);
+            std::fprintf(stderr, "gpsd: no NMEA from %s for %.0f s\n", kPort, kSilentNs / 1e9);
             silent = true;
         }
         if (window.close_if_due(now)) {

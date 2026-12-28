@@ -1,17 +1,16 @@
 // 녹화된 ModelState/ControlState로 LateralPlanner를 재실행한다(기록 시각 순, RouteEvents).
 // 녹화된 인지 결과에 대해 플래너가 무엇을 요구했는지 오프라인으로 재현한다.
-// 사용: replay_planner [--laneless|--lane] [--exact] [--vehicle] [--steering s.json] [--lane-filter W]
+// 사용: replay_planner [--laneless|--lane] [--exact] [--vehicle] [--steering s.json]
 //                      <out.csv> <events.bin...>
 //   --exact     계획과 지연 보정 곡률을 %a(비트 그대로)로 쓴다. 리팩토링 전후 출력이 비트 단위로 같은지
 //               비교할 때 쓴다. blinker_request, model_psis, 갈라짐 붙이기와 차로 유지 법칙의 필드는 없다.
 // 지연 보정 곡률(des_replay)은 controlsd처럼 plan 나이를 촬영 시각부터 재고(modeld 지연 포함), 녹화된
-// LearnerState의 경로 지연(lagd를 쓰고 있었으면 그 추정)에 읽기 앞섬(path_read_lead_s)을 더한 값과 롤을 쓴다.
+// LearnerState의 경로 지연(lagd를 쓰고 있었으면 그 추정)에 읽기 앞섬(path_read_lead)을 더한 값과 롤을 쓴다.
 // 경로 지연이 없는 예전 녹화는 steer_actuator_delay를 쓴다.
-//   --vehicle   녹화한 CAN(깜빡이·운전자 토크·사각지대)과 ControlState의 active를 플래너에 준다.
+//   --vehicle   녹화한 CAN(깜빡이·운전자 토크)과 ControlState의 active를 플래너에 준다.
 //               없으면 깜빡이·개입 없음, active로 돌려 차선 변경이 돌지 않는다.
 //   --steering  조향 파라미터 파일(예: route의 params 스냅샷). 없으면 기본값.
 //   --laneless, --lane     파라미터 파일과 상관없이 Laneless 또는 Lane 모드로 돌린다.
-//   --lane-filter  차선선 시간 필터의 새 측정 가중(planning/lane_line_filter, 1이면 끈다).
 #include "car/vehicle_can.h"
 #include "cli_args.h"
 #include "common/ipc_messages.h"
@@ -66,7 +65,6 @@ int main(int argc, char **argv) {
     SteeringParams steering;
     bool force_laneless = false, force_lane = false, exact = false, use_vehicle = false;
     std::string steering_path;
-    float lane_filter = 0.0f;  // 0이면 코드 기본값
     std::vector<const char *> positional;
     ArgReader args(argc, argv);
     while (args.next()) {
@@ -80,8 +78,6 @@ int main(int argc, char **argv) {
             use_vehicle = true;
         else if (args.is("--steering"))
             steering_path = args.value();
-        else if (args.is("--lane-filter"))
-            args.read(&lane_filter, 0.0, 1.0);
         else if (args.is_option())
             args.fail();
         else
@@ -90,7 +86,7 @@ int main(int argc, char **argv) {
     if (args.error() || (force_laneless && force_lane) || positional.size() < 2) {
         std::fprintf(stderr,
                      "usage: %s [--laneless|--lane] [--exact] [--vehicle] [--steering s.json] "
-                     "[--lane-filter W] <out.csv> <events.bin...>\n",
+                     "<out.csv> <events.bin...>\n",
                      argv[0]);
         return 2;
     }
@@ -102,7 +98,6 @@ int main(int argc, char **argv) {
     if (force_laneless) steering.laneless_mode = true;
     if (force_lane) steering.laneless_mode = false;
     LateralPlanner planner(steering);
-    if (lane_filter > 0.0f) planner.set_lane_filter_weight(lane_filter);
 
     VehicleCanState vehicle{};  // --vehicle이 아니면 깜빡이·개입 없음
     if (!tool_output_allowed(positional[0])) return 2;

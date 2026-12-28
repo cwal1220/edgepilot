@@ -7,8 +7,6 @@ import {
 import {clock, confirmAction, el, helpText, note, segmented, toast, withUnit} from "./ui.js";
 
 export function formatValue(value, meta) {
-  const choice = meta.choices?.find(item => item.value === value);
-  if (choice) return choice.label;
   if (typeof value === "boolean") return value ? t("common.on") : t("common.off");
   return withUnit(value, meta.unit);
 }
@@ -49,7 +47,7 @@ export function paramEditor(group, key, {card = null, onSaved = () => {}} = {}) 
     status.className = "param-status";
     status.textContent = t("params.saving");
     try {
-      const {readerRunning} = await saveParam(group, key, next);
+      const readerRunning = await saveParam(group, key, next);
       status.className = `param-status ${readerRunning ? "good" : "warn"}`;
       status.textContent = readerRunning ? t("params.saved", {time: clock()}) : t("params.saved_not_running", {process: reader});
       if (card) {
@@ -92,11 +90,10 @@ export function paramEditor(group, key, {card = null, onSaved = () => {}} = {}) 
   return {meta, control, status, modifiedBadge, resetButton, refresh, save};
 }
 
-// 접힌 "바꾸면": 값을 줄이거나 끄면, 키우거나 켜면 어떻게 되는지. 이름을 붙인 켜고 끄기는 그 이름으로(ESP12, locationd).
+// 접힌 "바꾸면": 값을 줄이거나 끄면, 키우거나 켜면 어떻게 되는지.
 export function effectsDetails(meta, boolean) {
-  const named = value => meta.choices?.find(item => item.value === value)?.label;
-  const down = named(false) || (boolean ? t("params.when_off") : t("params.when_lower"));
-  const up = named(true) || (boolean ? t("params.when_on") : t("params.when_higher"));
+  const down = boolean ? t("params.when_off") : t("params.when_lower");
+  const up = boolean ? t("params.when_on") : t("params.when_higher");
   return el("details.param-effects",
     {},
     el("summary", {text: t("params.effects")}),

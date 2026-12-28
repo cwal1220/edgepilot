@@ -29,7 +29,7 @@ TEST(K7Can, LkasFramesMatchOpendbc) {
         command.right_lane_depart = g.right_lane_depart;
         command.lkas_msg_count = g.lkas_msg_count;
         const std::vector<CanFrame> frames =
-            build_lateral_can_frames(decode_lkas11(g.seed), HyundaiClu11Values{}, {}, command, false, false, 0);
+            build_lateral_can_frames(decode_lkas11(g.seed), HyundaiClu11Values{}, {}, command, false, 0);
         ASSERT_GE(frames.size(), 2u);
         for (int bus = 0; bus < 2; ++bus) {
             EXPECT_EQ(frames[bus].address, kHyundaiLkas11Address);
@@ -47,8 +47,8 @@ TEST(K7Can, Clu11AndMdps12MatchOpendbc) {
             << "버튼 " << g.button << " 프레임 " << g.frame;
     }
     for (const Mdps12Golden &g : kMdps12Golden) {
-        const std::vector<CanFrame> frames = build_lateral_can_frames(
-            HyundaiLkas11Values{}, HyundaiClu11Values{}, g.seed, HyundaiLkasCommand{}, false, false, g.frame);
+        const std::vector<CanFrame> frames = build_lateral_can_frames(HyundaiLkas11Values{}, HyundaiClu11Values{},
+                                                                      g.seed, HyundaiLkasCommand{}, false, g.frame);
         EXPECT_EQ(frames.back().address, kHyundaiMdps12Address);
         EXPECT_EQ(frames.back().data, g.expected) << "프레임 " << g.frame;
     }
@@ -100,18 +100,6 @@ TEST(K7Can, TorqueLimiterPassesThePandaChecks) {
 // MDPS가 받는 버스 1 사본이 먼저 나가야 한다(예전 순서에서는 버스 1 사본이 거절됐다: 10-14~10-22 기록 거절
 // 송신 프레임이 모두 버스 1의 0x340).
 TEST(K7Can, MdpsCopyPassesThePandaWhileTheDriverOverrides) {
-    // driver_limit_check 전사(현대 상수, 운전자 토크 표본 하나)
-    const auto panda_rejects = [](int value, int last, int driver) {
-        const int highest_rate = std::max(last, 0) + kHyundaiSteerDeltaUp;
-        const int lowest_rate = std::min(last, 0) - kHyundaiSteerDeltaUp;
-        const int driver_max =
-            kHyundaiSteerMax + (kHyundaiSteerDriverAllowance + driver) * kHyundaiSteerDriverMultiplier;
-        const int driver_min =
-            -kHyundaiSteerMax + (-kHyundaiSteerDriverAllowance + driver) * kHyundaiSteerDriverMultiplier;
-        const int highest = std::min(highest_rate, std::max(last - kHyundaiSteerDeltaDown, std::max(driver_max, 0)));
-        const int lowest = std::max(lowest_rate, std::min(last + kHyundaiSteerDeltaDown, std::min(driver_min, 0)));
-        return value < lowest || value > highest;
-    };
     constexpr int kDriver = -300;  // 운전자가 반대로 민다
     int applied = 280, panda_last = 280, mdps_rejected = 0, other_rejected = 0;
     for (int tick = 0; tick < 20; ++tick) {
@@ -120,9 +108,9 @@ TEST(K7Can, MdpsCopyPassesThePandaWhileTheDriverOverrides) {
         command.apply_steer = applied;
         command.steer_req = true;
         for (const CanFrame &f :
-             build_lateral_can_frames(HyundaiLkas11Values{}, HyundaiClu11Values{}, {}, command, true, false, tick)) {
+             build_lateral_can_frames(HyundaiLkas11Values{}, HyundaiClu11Values{}, {}, command, true, tick)) {
             if (f.address != kHyundaiLkas11Address) continue;
-            const bool rejected = panda_rejects(applied, panda_last, kDriver);
+            const bool rejected = firmware_violation(applied, panda_last, kDriver, kDriver);
             panda_last = applied;  // Panda는 거절해도 desired_torque_last를 바꾼다
             (f.bus == kMdpsBus ? mdps_rejected : other_rejected) += rejected ? 1 : 0;
         }
@@ -140,7 +128,7 @@ TEST(K7Can, MdpsSpeedSpoof) {
     const std::array<uint8_t, 8> mdps12_seed{};
     HyundaiLkasCommand command;
     command.steer_req = true;
-    const auto frames = build_lateral_can_frames(lkas, clu, mdps12_seed, command, true, false, 1);
+    const auto frames = build_lateral_can_frames(lkas, clu, mdps12_seed, command, true, 1);
     ASSERT_EQ(frames.size(), 4) << "홀수 프레임: LKAS11 두 개, MDPS용 CLU11, MDPS12";
     ASSERT_EQ(frames[0].address, kHyundaiLkas11Address);
     ASSERT_EQ(frames[0].bus, kMdpsBus) << "MDPS가 받는 사본이 먼저다(Panda가 두 번째 같은 값을 거절할 수 있다)";
@@ -156,7 +144,7 @@ TEST(K7Can, MdpsSpeedSpoof) {
     ASSERT_EQ(frames[2].bus, kMdpsBus);
     ASSERT_NEAR(decoded.speed, 60.0f, 0.001f) << "MDPS용 CLU11 속도는 60 km/h로 바꿔 보낸다";
     ASSERT_NEAR(decoded.speed_decimal, 0.375f, 0.001f) << "MDPS용 CLU11의 소수부는 그대로 둔다";
-    ASSERT_EQ(build_lateral_can_frames(lkas, clu, mdps12_seed, command, true, false, 2).size(), 3)
+    ASSERT_EQ(build_lateral_can_frames(lkas, clu, mdps12_seed, command, true, 2).size(), 3)
         << "짝수 프레임에는 MDPS용 CLU11이 없다";
 }
 
@@ -186,7 +174,7 @@ TEST(K7Can, WhlSpd11) {
     // 클러스터로 대체하지 않는다: 도메인이 달라 최소 조향 속도 게이트가
     // 뒤집힌다. 대신 낡은 휠 속도는 vehicle_state_fresh에서 막힌다.
     ASSERT_FALSE(std::isfinite(vehicle_speed_kph(vehicle, 1.6))) << "낡은 WHL_SPD11을 CLU 속도로 대체하지 않는다";
-    ASSERT_FALSE(vehicle_state_fresh(vehicle, 1.6, 0.5)) << "낡은 WHL_SPD11은 제어를 막는다";
+    ASSERT_FALSE(vehicle_state_fresh(vehicle, 1.6)) << "낡은 WHL_SPD11은 제어를 막는다";
 }
 
 TEST(K7Can, Tpms11) {
@@ -339,14 +327,12 @@ TEST(K7Can, Ahb1BrakeLights) {
 
 TEST(K7Can, Scc11) {
     std::array<uint8_t, 8> bytes{};
-    bytes[0] = 1;
     bytes[1] = 88;
     set_signal_le(&bytes, 22, 2, 1);
     set_signal_le(&bytes, 33, 11, 54);
     set_signal_le(&bytes, 44, 12, 1715);
     const Scc11Values decoded = decode_scc11(bytes);
     // SCC11 크루즈 상태 해석
-    ASSERT_TRUE(decoded.main_mode);
     ASSERT_NEAR(decoded.set_speed_raw, 88.0f, 0.001f);
     ASSERT_TRUE(decoded.object_valid);
     ASSERT_NEAR(decoded.object_distance_m, 5.4f, 0.001f);
@@ -355,7 +341,6 @@ TEST(K7Can, Scc11) {
     VehicleCanState vehicle;
     update_vehicle_can_state(&vehicle, kHyundaiScc11Address, bytes, bytes.size(), kPowertrainBus, 1.0);
     // SCC11로 차량 상태 갱신
-    ASSERT_TRUE(vehicle.cruise_main);
     ASSERT_NEAR(vehicle.cruise_set_speed_raw, 88.0f, 0.001f);
     ASSERT_TRUE(vehicle.radar_lead_valid);
     ASSERT_NEAR(vehicle.radar_lead_distance_m, 5.4f, 0.001f);

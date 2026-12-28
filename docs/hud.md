@@ -174,8 +174,8 @@ cards above them:
 The torque bar along the bottom edge shows while engaged. It is openpilot's
 mici UI torque bar: the sent torque / 384 fills from the centre toward the
 turn, white, turning amber above 75% of the controller's limit
-(`steer_torque_max`, 290 on this car, `params/README.md`). So here a
-full-force turn fills just past 75% of the bar, all amber. The driver's
+(`steer_torque_max`, 280 on this car, `params/README.md`). So here a
+full-force turn fills just under 75% of the bar, all amber. The driver's
 torque is on the same scale as a light-blue tick.
 
 ### Alert card
@@ -201,6 +201,33 @@ wheel away from the plan. Steering resumes when the driver lets go below 15°,
 or once the wheel has followed the planned curve for 1 s below 120°, past 85°
 too, as on a ramp the driver holds. A driver turning further the way the
 plan wants does not pause it.
+
+**Refusing an engage.** Right after `SET` the Panda reports `not ready` or
+`controls off` until its next health reply, which is normal, so for these two
+the refusal waits up to 1 s. A condition that would also end steering while
+engaged (calibration, MDPS fault, paramsd) refuses at once and names itself,
+also while the car stands.
+
+**Taking control.** The red `TAKE CONTROL` comes on when steering will end, and
+plays the `unable` tone once:
+
+- **`CALIBRATING / RECALIBRATING / CALIB INVALID`.** The camera calibration is
+  not complete, after a mount change for example. Steering goes on for 3 s and
+  then disengages, unless the calibration completes before (openpilot's soft
+  disable). The 3 s keep counting through a stop.
+- **`STEER UNAVAILABLE`.** The MDPS reported a fault while the driver had not
+  been steering for at least 1.5 s. Steering rests meanwhile and disengages if
+  the fault does not clear within 3 s. A fault while the driver steers or the
+  car stands shows only `STEERING FAULT`.
+- **`MODEL LOST / CAR STALE / PLAN STALE / PLAN INVALID / PANDA CTRL OFF`.** An
+  input stopped. Steering rests at once and resumes when it is back; the warning
+  shows after 0.5 s (gaps up to 0.3 s are normal), and control disengages after
+  3 s.
+
+The amber one, `Turn exceeds steering limit`, needs all of these: at least
+36 km/h; for more than 0.4 s the target curvature cut by the 3.0 m/s² limit or
+the output at `steer_torque_max`; a target above 1 m/s² and at least 1.2 times
+the actual lateral acceleration; and no hand on the wheel in the last 2 s.
 
 The card grows with its text up to the gap between the bottom corner cards,
 344 px, so a title or detail may be at most 288 px wide. `gtest_hud_canvas`
@@ -333,9 +360,7 @@ flowchart TB
   alert cuts off the one playing.
 - The volume is the web console's alert volume (`alert_volume_percent` in
   `params/display.json`); a change plays the engage tone once at the new
-  volume. `EDGEPILOT_ALERT_SOUND=0` turns the sounds off, and two more
-  variables set the default volume and the ALSA device
-  ([Runtime options](runtime-options.md#alerts)).
+  volume.
 - `pkill -USR1 -x overlayd` plays the next sound in turn (engage, disengage,
   unable, signal_changed, unavailable, lane_change), to check the speaker at
   the desk.
@@ -347,7 +372,6 @@ flowchart TB
   alerts at a stop
 - [Diagnostics](diagnostics.md): rendering the HUD off-line with
   `hud_snapshot` and `hud_tools.py`
-- [Runtime options](runtime-options.md): the alert sound switches and the web
-  console's device settings
+- [Runtime options](runtime-options.md): the web console's device settings
 - [Flow calibration](flow-calibration.md): what `FLOW` on the calibration card
   means

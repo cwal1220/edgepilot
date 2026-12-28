@@ -17,11 +17,11 @@ class StateRecorder {
 public:
     // topic_suffix는 채널 이름 뒤에 붙는다(시험이 실제 채널과 겹치지 않게).
     explicit StateRecorder(const std::string &topic_suffix = {});
-    // include_control이 거짓이면 ControlState는 건너뛴다(record_control을 쓰는 스레드가 맡는다).
-    void record(RecordingWriter &writer, bool include_control = true);
-    // 다음 ControlState 발행을 timeout_ms까지 기다려 쓴다. 채널이 아직 없으면 timeout_ms 동안 쉰다. 쓴 것이 있으면
-    // 참이다. record(include_control = false)와 다른 스레드에서 불러도 된다.
-    bool record_control(RecordingWriter &writer, int timeout_ms);
+    // ControlState 말고 새 스냅샷을 모두 쓴다.
+    void record(RecordingWriter &writer);
+    // 다음 ControlState 발행을 timeout_ms까지 기다려 쓴다. 채널이 아직 없으면 timeout_ms 동안 쉰다. record와 다른
+    // 스레드에서 불러도 된다.
+    void record_control(RecordingWriter &writer, int timeout_ms);
 
 private:
     const std::string model_topic_, control_topic_, panda_topic_, learner_topic_, imu_topic_, localization_topic_,

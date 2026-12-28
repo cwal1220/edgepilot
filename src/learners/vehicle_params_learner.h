@@ -136,7 +136,6 @@ private:
     void handle_device_motion(const VehicleParamsInput &in);
     VehicleParams get_msg(bool inputs_ok);
 
-    VehicleModelConstants c_;
     bool car_state_every_tick_ = true;
     double min_sr_ = 0.0;
     double max_sr_ = 0.0;

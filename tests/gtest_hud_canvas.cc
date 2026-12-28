@@ -1,7 +1,6 @@
 // HUD 캔버스와 렌더러: 스트레이트 알파 합성을 부동소수 기준식과, 다각형 커버리지 합을 기하
 // 넓이와 대조한다. 먼 쪽 흐림, 글자 폭, 둥근 사각형의 곧은 행 지름길, 그린 칸만 지우기,
-// 세로 패널 버퍼(transpose·뒤집기)가 가로 그림을 옮긴 것과 같은지, 상태 테두리와 알림 카드,
-// 아래 모서리 카드, 상태 알약 터치 영역도 본다.
+// 상태 테두리와 알림 카드, 아래 모서리 카드, 상태 알약 터치 영역도 본다.
 #include "controls/control_block.h"
 #include "hud/hud_canvas.h"
 #include "hud/hud_draw.h"
@@ -18,6 +17,7 @@
 
 namespace {
 
+// 화면 크기의 그림판. 버퍼는 세로 패널 방향이고(hud_canvas.h) at()은 화면 좌표로 읽는다.
 struct Surface {
     int width;
     int height;
@@ -26,8 +26,8 @@ struct Surface {
     std::vector<uint32_t> damage;
 
     Surface(int w, int h) : width(w), height(h), pixels(static_cast<size_t>(w) * h, 0) {}
-    HudCanvas canvas() { return HudCanvas(pixels.data(), width, height, width * 4, coverage, damage); }
-    uint32_t at(int x, int y) const { return pixels[static_cast<size_t>(y) * width + x]; }
+    HudCanvas canvas() { return HudCanvas(pixels.data(), width, height, height * 4, coverage, damage); }
+    uint32_t at(int x, int y) const { return pixels[static_cast<size_t>(x) * height + y]; }
     double ink() const  // 알파 합 / 255 = 덮인 넓이(px²)
     {
         double sum = 0.0;
@@ -43,9 +43,9 @@ TEST(HudCanvas, BlendMatchesStraightAlphaOver) {
     const uint32_t srcs[] = {hud_argb(255, 255, 255, 255), hud_argb(150, 12, 14, 18), hud_argb(40, 255, 176, 32)};
     for (uint32_t dst : dsts) {
         for (uint32_t src : srcs) {
-            Surface s(5, 1);  // 넷씩 묶어 칠하는 화소와 남는 화소 하나
+            Surface s(1, 5);  // 버퍼 한 행: 넷씩 묶어 칠하는 화소와 남는 화소 하나
             std::fill(s.pixels.begin(), s.pixels.end(), dst);
-            s.canvas().fill_rect(0, 0, 5, 1, src);
+            s.canvas().fill_rect(0, 0, 1, 5, src);
             const double sa = (src >> 24) / 255.0, da = (dst >> 24) / 255.0;
             const double oa = sa + da * (1.0 - sa);
             // 합성 알파와 색이 부동소수 기준식과 1 안쪽으로 같다
@@ -102,23 +102,20 @@ TEST(HudCanvas, RoundRectStraightRowsMatchPolygon) {
 }
 
 TEST(HudCanvas, ClearOnlyDamagedTiles) {
-    for (int width : {640, 480}) {  // 32 px 칸 20개, 세로 패널 버퍼 폭은 16 px 칸 30개
-        Surface s(width, 60);
-        HudCanvas canvas = s.canvas();
-        EXPECT_EQ(canvas.tile_shift(), width == 640 ? 5 : 4);
-        std::fill(s.pixels.begin(), s.pixels.end(), hud_argb(255, 9, 9, 9));
-        canvas.clear(false);
-        EXPECT_EQ(s.ink(), 0.0) << "처음에는 마지막 칸까지 전부 지운다";
-        canvas.fill_rect(10, 5, 20, 10, hud_argb(255, 255, 0, 0));                      // 첫 칸
-        canvas.text(width - 30, 30, "OK", kHudBodyFont, hud_argb(255, 255, 255, 255));  // 마지막 칸
-        s.pixels[50 * width + 300] = hud_argb(255, 1, 2, 3);                            // 캔버스 밖에서 쓴 화소
-        canvas.clear(true);
-        // 그린 칸은 비고, 그리지 않은 칸(직접 쓴 화소)은 그대로다
-        for (int y = 0; y < 60; ++y)
-            for (int x = 0; x < width; ++x)
-                if (!(y == 50 && x == 300)) ASSERT_EQ(s.at(x, y), 0u) << x << "," << y;
-        EXPECT_EQ(s.at(300, 50), hud_argb(255, 1, 2, 3));
-    }
+    Surface s(60, 480);  // 버퍼 폭 480: 16 px 칸 30개
+    HudCanvas canvas = s.canvas();
+    std::fill(s.pixels.begin(), s.pixels.end(), hud_argb(255, 9, 9, 9));
+    canvas.clear(false);
+    EXPECT_EQ(s.ink(), 0.0) << "처음에는 마지막 칸까지 전부 지운다";
+    canvas.fill_rect(10, 5, 20, 10, hud_argb(255, 255, 0, 0));              // 첫 칸
+    canvas.text(5, 470, "OK", kHudBodyFont, hud_argb(255, 255, 255, 255));  // 마지막 칸
+    s.pixels[50 * 480 + 300] = hud_argb(255, 1, 2, 3);                      // 캔버스 밖에서 쓴 화소
+    canvas.clear(true);
+    // 그린 칸은 비고, 그리지 않은 칸(직접 쓴 화소)은 그대로다
+    for (int y = 0; y < 480; ++y)
+        for (int x = 0; x < 60; ++x)
+            if (!(x == 50 && y == 300)) ASSERT_EQ(s.at(x, y), 0u) << x << "," << y;
+    EXPECT_EQ(s.at(50, 300), hud_argb(255, 1, 2, 3));
 }
 
 TEST(HudCanvas, TextWidthAndInk) {
@@ -131,7 +128,7 @@ TEST(HudCanvas, TextWidthAndInk) {
 
 TEST(HudRenderer, StateBorderAndAlert) {
     Surface s(640, 480);
-    const HudTarget target{s.pixels.data(), 640, 480, 640 * 4};
+    const HudTarget target{s.pixels.data(), 640, 480, 480 * 4};
     HudRenderer renderer;
     HudState hud;
     hud.services_healthy = true;
@@ -228,8 +225,8 @@ TEST(HudRenderer, ReusedBufferMatchesFreshBuffer) {
     }
 
     Surface reused(640, 480), fresh(640, 480);
-    const HudTarget reused_target{reused.pixels.data(), 640, 480, 640 * 4};
-    const HudTarget fresh_target{fresh.pixels.data(), 640, 480, 640 * 4};
+    const HudTarget reused_target{reused.pixels.data(), 640, 480, 480 * 4};
+    const HudTarget fresh_target{fresh.pixels.data(), 640, 480, 480 * 4};
     HudRenderer renderer, other;
     renderer.draw(reused_target, road, make_projection_state(0, 0, 0), first);
     int road_ink = 0;
@@ -241,6 +238,16 @@ TEST(HudRenderer, ReusedBufferMatchesFreshBuffer) {
     EXPECT_TRUE(reused.pixels == fresh.pixels);
 }
 
+// 앞차 확률이 문턱(kLeadProbabilityThreshold) 밑이면 앞차 표시를 그리지 않는다
+TEST(HudRenderer, LeadNeedsTheSharedProbability) {
+    ParsedModelOutput output;
+    output.valid = true;
+    output.lead = {kLeadProbabilityThreshold - 0.05f, 30.0f, 0.0f, 10.0f, 0.0f};
+    EXPECT_FALSE(hud_draw::lead_info(HudState{}, output).vision);
+    output.lead.probability = kLeadProbabilityThreshold + 0.05f;
+    EXPECT_TRUE(hud_draw::lead_info(HudState{}, output).vision);
+}
+
 // ELM327이 붙으면 상태 알약의 OBD 단자 아이콘이 회색 빗금에서 흰색으로 바뀐다. 알약 밖은 그대로다.
 TEST(HudRenderer, StatusPillShowsTheObdLink) {
     using namespace hud_draw;
@@ -250,9 +257,9 @@ TEST(HudRenderer, StatusPillShowsTheObdLink) {
     obd.obd_connected = true;
     Surface without(640, 480), with(640, 480);
     HudRenderer first, second;
-    first.draw(HudTarget{without.pixels.data(), 640, 480, 640 * 4}, ParsedModelOutput{}, make_projection_state(0, 0, 0),
+    first.draw(HudTarget{without.pixels.data(), 640, 480, 480 * 4}, ParsedModelOutput{}, make_projection_state(0, 0, 0),
                plain);
-    second.draw(HudTarget{with.pixels.data(), 640, 480, 640 * 4}, ParsedModelOutput{}, make_projection_state(0, 0, 0),
+    second.draw(HudTarget{with.pixels.data(), 640, 480, 480 * 4}, ParsedModelOutput{}, make_projection_state(0, 0, 0),
                 obd);
     int changed = 0, outside = 0;
     for (int y = 0; y < 480; ++y)
@@ -265,58 +272,9 @@ TEST(HudRenderer, StatusPillShowsTheObdLink) {
     EXPECT_EQ(outside, 0);
 }
 
-// 세로 패널 버퍼(480x640)에 화면 좌표로 그린 HUD가 가로 버퍼 그림을 transpose한 것과 같다.
-// 글자·사각형은 화소까지 같고, 다각형은 부표본 행 방향이 바뀌어 가장자리만 조금 다르다.
-TEST(HudRenderer, PortraitBufferMatchesTransposedLandscape) {
-    ParsedModelOutput road;
-    road.valid = true;
-    for (int i = 0; i < kTrajectorySize; ++i) {
-        const float x = model_x_idx(i), curve = 0.0006f * x * x;
-        road.plan.points[i] = {x, curve, 0.0f};
-    }
-    HudState hud;
-    hud.services_healthy = hud.network_connected = hud.recording = true;
-    hud.controller_enabled = hud.controller_engaged = hud.controller_active = true;
-    hud.cluster_speed_kph = 64.0f;
-    hud.steer_saturated = true;  // 알림 카드
-    hud.debug_card = true;
-    const ProjectionState projection = make_projection_state(0, 0, 0);
-
-    Surface landscape(640, 480), portrait(480, 640);
-    HudRenderer a, b;
-    a.draw({landscape.pixels.data(), 640, 480, 640 * 4}, road, projection, hud);
-    b.draw({portrait.pixels.data(), 640, 480, 480 * 4, true}, road, projection, hud);
-    int exact = 0, close = 0, worst = 0;
-    double ink_l = 0.0, ink_p = 0.0;
-    for (int y = 0; y < 480; ++y) {
-        for (int x = 0; x < 640; ++x) {
-            const uint32_t l = landscape.at(x, y), p = portrait.at(y, x);
-            exact += l == p;
-            const int d = std::abs(static_cast<int>(l >> 24) - static_cast<int>(p >> 24));
-            close += d <= 64;
-            worst = std::max(worst, d);
-            ink_l += (l >> 24) / 255.0;
-            ink_p += (p >> 24) / 255.0;
-        }
-    }
-    EXPECT_GT(exact, 640 * 480 * 99 / 100) << "거의 모든 화소가 같다";
-    EXPECT_EQ(close, 640 * 480) << "다른 화소도 가장자리 커버리지 차이뿐(worst " << worst << ")";
-    EXPECT_NEAR(ink_p, ink_l, ink_l * 0.002) << "덮인 넓이가 같다";
-
-    // 글자와 사각형은 화소까지 같다
-    Surface text_l(200, 60), text_p(60, 200);
-    text_l.canvas().text(10, 8, "PITCH -2.30", kHudBodyFont, hud_argb(255, 255, 255, 255), HudAlign::Left, true);
-    text_l.canvas().fill_rect(5, 40, 120, 9, hud_argb(150, 12, 14, 18));
-    HudCanvas tp(text_p.pixels.data(), 200, 60, 60 * 4, text_p.coverage, text_p.damage, true);
-    tp.text(10, 8, "PITCH -2.30", kHudBodyFont, hud_argb(255, 255, 255, 255), HudAlign::Left, true);
-    tp.fill_rect(5, 40, 120, 9, hud_argb(150, 12, 14, 18));
-    for (int y = 0; y < 60; ++y)
-        for (int x = 0; x < 200; ++x) ASSERT_EQ(text_p.at(y, x), text_l.at(x, y)) << x << "," << y;
-}
-
 TEST(HudRenderer, CornerCardsAndStatusTouch) {
     Surface s(640, 480);
-    const HudTarget target{s.pixels.data(), 640, 480, 640 * 4};
+    const HudTarget target{s.pixels.data(), 640, 480, 480 * 4};
     HudRenderer renderer;
     renderer.draw(target, ParsedModelOutput{}, make_projection_state(0, 0, 0), HudState{});
     // TPMS(왼쪽 아래), 카메라 보정(오른쪽 아래), 그 위 보드 상태·학습값 카드는 값이 없어도 늘 있다

@@ -101,7 +101,7 @@ export class Attitude {
     const last = this.gyro.track.last;
     if (last && t <= last.t) return;
     if (last && t - last.t > GAP_S) this.restartGyro();
-    const g = this.gyro, dt = g.track.last ? t - g.track.last.t : 0, still = this.model.speed < STILL;
+    const g = this.gyro, dt = g.track.last ? t - g.track.last.t : 0, still = Math.abs(this.model.speed) < STILL;
     // 앞, 왼쪽, 위 축의 각속도. 치우침: 앞뒤와 좌우는 오래 보면 평균이 0이고, 요는 오래 보면 모델의 요 레이트와 같다
     const rates = [-z, -x, y], before = g.rates || rates, truths = [0, 0, still ? 0 : this.model.rate];
     g.rates = rates;
@@ -117,7 +117,7 @@ export class Attitude {
     g.body = squared(f, l);
     g.angle.roll -= spin[0];
     g.angle.pitch += spin[1];
-    if (dt > 0 && !still && this.model.speed > 0) g.angle.pitch += this.road.turn(this.driven(t - dt), this.driven(t));
+    if (dt > 0 && !still && Number.isFinite(this.model.speed)) g.angle.pitch += this.road.turn(this.driven(t - dt), this.driven(t));
     const share = trust(y - g.bias[2]), roll = share * g.roll.next(g.angle.roll, dt), pitch = share * g.pitch.next(g.angle.pitch, dt);
     g.track.push({t, body: g.body, tilt: {roll, pitch}});
   }

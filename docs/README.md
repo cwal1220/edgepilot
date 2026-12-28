@@ -91,7 +91,7 @@ flowchart TB
 | --- | --- |
 | [Style guide](style-guide.md) | how code, comments, documents and diagrams are written |
 | [Host tests](../tests/README.md) | what each host test covers and how to add one |
-| [Diagnostic tools](../diagnostics/README.md) | the replay, dataset and HUD tools and their options |
+| [Diagnostic tools](../diagnostics/README.md) | the replay and HUD tools and their options |
 | [Scripts](../scripts/README.md) | build, deploy and the board-side Python |
 | [Model tools](../tools/model/README.md) | the recording readers and model analysis scripts |
 | [Model package](../models/README.md) | the axmodel in the repository, its checks and what its build has to do |

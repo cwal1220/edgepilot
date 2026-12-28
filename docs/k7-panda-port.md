@@ -91,6 +91,11 @@ second copy of a tick is refused. That copy should be the bus-0 one, which
 the MDPS does not read. Until 2026-10-22 the bus-1 copy went second: all 22
 refused frames in the nine routes before then were bus-1 `LKAS11`.
 
+So the Panda's `blocked` count is not lost steering. In 25 drives from
+2026-10-29 to 12-27 (1042 min) it refused 202 frames: 200 bus-0 copies, in 20
+driver overrides, and two bus-1 copies in the last tick before a CANCEL.
+`drive_summary.py` prints how many of them the MDPS reads.
+
 ## Brake signals
 
 The openpilot DBC's TCS13 brake signals do not report the brake pedal on this
@@ -197,29 +202,20 @@ A shadow run reads the car and runs the controller, but sends nothing:
 
 ```sh
 EDGEPILOT_ENABLE_PANDA=1 \
-EDGEPILOT_ENABLE_CONTROL=1 \
 EDGEPILOT_PANDA_TX=0 \
-EDGEPILOT_PANDA_SAFETY=nooutput \
 python3 /root/edgepilot/manager.py
 ```
 
-Use `hyundaiCommunity` only after the connected vehicle's fingerprint and the
+Without TX the Panda stays in the `nooutput` safety mode. Turn TX on, which
+sets `hyundaiCommunity`, only after the connected vehicle's fingerprint and the
 Panda's health confirm the expected K7 configuration. Logs collected from the
 current car report `mdpsBus=1`, `sasBus=1` and `hyundaiCommunity:0`.
 
 ## TX gates
 
-Transmitting to the car needs the settings below. `manager.py` defaults all of
-them except `EDGEPILOT_ENABLE_PANDA=1`, and `scripts/edgepilot.service` sets
-that one, so the boot service has TX on with no extra setting:
-
-```sh
-EDGEPILOT_ENABLE_PANDA=1
-EDGEPILOT_ENABLE_CONTROL=1
-EDGEPILOT_PANDA_TX=1
-EDGEPILOT_PANDA_SAFETY=hyundaiCommunity
-EDGEPILOT_PANDA_ENGAGED=1
-```
+Transmitting to the car needs `EDGEPILOT_ENABLE_PANDA=1`, which
+`scripts/edgepilot.service` sets, and `EDGEPILOT_PANDA_TX=1`, which is
+`manager.py`'s default. So the boot service has TX on with no extra setting.
 
 The gates a steering frame passes before it reaches the MDPS:
 

@@ -9,7 +9,7 @@ import struct
 from pathlib import Path
 from typing import Any, Dict
 
-from .files import env_path, write_text_atomic
+from .files import write_text_atomic
 from .refusal import Refusal
 from .shm_channel import IpcReader, read_json_status, topic_path
 from .state_layout import (CONTROL_STATE_MAX_AGE_S, CONTROL_STATE_SIZE, CONTROL_STATE_TOPIC, GEAR_PARK, control_engaged,
@@ -17,7 +17,7 @@ from .state_layout import (CONTROL_STATE_MAX_AGE_S, CONTROL_STATE_SIZE, CONTROL_
 
 PANDA_STATUS_PATH = "/dev/shm/edgepilot_panda_status.json"
 PANDA_FLASH_REQUEST_PATH = "/dev/shm/edgepilot_panda_flash"
-# pandad와 같이 EDGEPILOT_PANDA_FIRMWARE, 없으면 작업(설치) 디렉터리의 firmware/panda.bin.signed
+# 작업(설치) 디렉터리 기준, pandad와 같다
 PANDA_FIRMWARE_PATH = "firmware/panda.bin.signed"
 PANDA_STATUS_MAX_AGE_S = 3.0  # pandad는 1초마다 쓴다
 # panda_protocol.h와 같은 값: 서명 128바이트, 앱 영역(섹터 1~3) 48 KB, F413 보드(black, uno, dos)
@@ -35,40 +35,19 @@ REASONS = ("control_stale", "vehicle_stale", "engaged", "not_park", "moving", "i
            "write_failed", "verify_failed", "app_timeout", "version_mismatch")
 CONSOLE_REASONS = ("pandad_missing", "flashing")
 STEPS = ("bootstub", "erase", "write", "verify", "reboot", "check")
-# 설치된 이미지의 문제(panda_image_info의 error). 페이지가 panda.image.<코드> 문구로 보인다.
-IMAGE_ERRORS = ("missing", "too_small", "too_large", "unaligned", "unsigned", "no_tail", "no_version")
 
 
 def panda_image_info(path: str) -> Dict[str, Any]:
-    """설치된 앱 이미지(firmware/panda의 panda.bin.signed)를 panda_firmware.cc와 같은 규칙으로 본다. error는
-    IMAGE_ERRORS의 코드이고 max_bytes는 앱 영역의 크기다."""
-    info: Dict[str, Any] = {"present": False, "valid": False, "version": "", "size": 0, "error": "",
-                            "max_bytes": PANDA_APP_MAX_BYTES}
+    """설치된 앱 이미지(firmware/panda의 panda.bin.signed)를 panda_firmware.cc와 같은 규칙으로 본다."""
     try:
         data = Path(path).read_bytes()
     except OSError:
-        info["error"] = "missing"
-        return info
-    size = len(data)
-    body = size - PANDA_SIGNATURE_BYTES
-    if size <= PANDA_SIGNATURE_BYTES + 16:
-        error = "too_small"
-    elif size > PANDA_APP_MAX_BYTES:
-        error = "too_large"
-    elif size % 4:
-        error = "unaligned"
-    elif struct.unpack_from("<I", data)[0] != body:
-        error = "unsigned"
-    elif data[body - 8:body - 4] != b"VERS":
-        error = "no_tail"
-    else:
-        error = ""
+        return {"present": False, "valid": False, "version": "", "size": 0}
+    size, body = len(data), len(data) - PANDA_SIGNATURE_BYTES
     match = next(filter(None, (pattern.search(data) for pattern in PANDA_VERSION_PATTERNS)), None)
-    if not error and not match:
-        error = "no_version"
-    info.update(present=True, size=size, valid=not error, error=error,
-                version=match.group().decode() if match else "")
-    return info
+    valid = (PANDA_SIGNATURE_BYTES + 16 < size <= PANDA_APP_MAX_BYTES and size % 4 == 0
+             and struct.unpack_from("<I", data)[0] == body and data[body - 8:body - 4] == b"VERS" and match is not None)
+    return {"present": True, "valid": valid, "version": match.group().decode() if match else "", "size": size}
 
 
 def flash_blocker(control: IpcReader, bootstub: bool = False) -> str:
@@ -95,10 +74,10 @@ def flash_blocker(control: IpcReader, bootstub: bool = False) -> str:
 
 class PandaUpdate:
     def __init__(self, status_path: str = PANDA_STATUS_PATH, request_path: str = PANDA_FLASH_REQUEST_PATH,
-                 image_path: str | None = None, control_path: str = topic_path(CONTROL_STATE_TOPIC)):
+                 image_path: str = PANDA_FIRMWARE_PATH, control_path: str = topic_path(CONTROL_STATE_TOPIC)):
         self.status_path = Path(status_path)
         self.request_path = Path(request_path)
-        self.image_path = image_path or str(env_path("EDGEPILOT_PANDA_FIRMWARE", PANDA_FIRMWARE_PATH))
+        self.image_path = image_path
         self.control = IpcReader(control_path, CONTROL_STATE_SIZE)
 
     def status(self) -> Dict[str, Any]:
@@ -108,7 +87,6 @@ class PandaUpdate:
         link = link or {}
         flash = link.get("flash") or {}
         mode = link.get("mode", "none")
-        hw_supported = link.get("hw_type", 0) in PANDA_FLASHABLE_HW
         image = panda_image_info(self.image_path)
         request_pending = self.request_path.exists()
         if fresh["stale"]:
@@ -119,7 +97,7 @@ class PandaUpdate:
             blocker = "image_invalid"
         elif mode == "none":
             blocker = "no_panda"
-        elif mode == "app" and not hw_supported:
+        elif mode == "app" and link.get("hw_type") not in PANDA_FLASHABLE_HW:
             blocker = "hw_unsupported"
         else:
             blocker = flash_blocker(self.control, bootstub=mode == "bootstub")
@@ -127,9 +105,7 @@ class PandaUpdate:
         return {
             **fresh,
             "mode": mode,
-            "hw_type": link.get("hw_type", 0),
             "hw_name": link.get("hw_name", ""),
-            "hw_supported": hw_supported,
             "firmware_version": version,
             "flash": flash,
             "image": image,

@@ -23,8 +23,7 @@ def board_max_percent(board_file: Path = BOARD_FILE) -> int:
 
 class DisplayBacklight:
     """백라이트의 실제 상태를 sysfs에서 읽는다. 쓰는 것은 overlayd뿐이다: display.json을 1초 안에 적용하고, 다시 뜰
-    때마다 다시 적용한다. 예전에는 웹 콘솔도 따로 써서, overlayd가 다시 뜨면 밝기가 /boot/configs 값으로 돌아갔는데
-    페이지는 옛 값을 보였다."""
+    때마다 다시 적용한다."""
 
     def __init__(self, pwm_chip: Path = PWM_CHIP, board_file: Path = BOARD_FILE) -> None:
         self.pwm_chip = pwm_chip

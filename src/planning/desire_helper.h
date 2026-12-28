@@ -1,20 +1,19 @@
 #pragma once
 
-// openpilot desire_helper(0.9.4 차선선 페이드 포함)의 이식. 깜빡이·운전자 조향·사각지대·도로 경계와
-// 모델의 차선 변경 확률로 차선 변경 단계와 모델에 줄 desire를 정한다. LateralPlanner가 모델 프레임(20 Hz)마다
-// 부른다. 상류에 더해, 깜빡이를 켠 회전(핸들을 크게 돌리거나 회전하려고 감속)은 차선 변경으로 시작하지 않고
-// 모델에 회전 desire를 주며, 깜빡이 한 번에 차선 변경은 한 번이고, 운전자가 반대로 밀면 취소한다. 웹 콘솔 명령으로
-// 시작하는 변경은 방향지시등을 켜 달라고 낸다(blinker_request, obdd가 켠다).
+// openpilot desire_helper(0.9.4 차선선 페이드 포함)의 이식. 깜빡이·운전자 조향·도로 경계와 모델의 차선 변경 확률로 차선
+// 변경 단계와 모델에 줄 desire를 정한다. LateralPlanner가 모델 프레임(20 Hz)마다 부른다. 상류에 더해, 깜빡이를 켠
+// 회전(핸들을 크게 돌리거나 회전하려고 감속)은 차선 변경으로 시작하지 않고 모델에 회전 desire를 주며, 깜빡이 한 번에
+// 차선 변경은 한 번이고, 운전자가 반대로 밀면 취소한다. 웹 콘솔 명령으로 시작하는 변경은 방향지시등을 켜 달라고
+// 낸다(blinker_request, obdd가 켠다).
 
-#include "controls/lateral_target.h"  // LaneChangeState, Desire
+#include "controls/lateral_target.h"  // LaneChangeState
 
 #include <array>
 
 struct VehicleCanState;
 
-struct DesireHelperParams {
-    double lane_change_min_speed_mps = 30.0 / 3.6;
-};
+// 이 속도 미만에서는 차선 변경을 시작하지 않는다(상류 LANE_CHANGE_SPEED_MIN은 20 mph = 32 km/h)
+constexpr double kLaneChangeMinSpeedKph = 30.0;
 
 // 모델 프레임에서 desire 판단에 쓰는 값.
 struct DesireModelInput {
@@ -25,7 +24,6 @@ struct DesireModelInput {
 
 class DesireHelper {
 public:
-    void update_params(const DesireHelperParams &params) { params_ = params; }
     // lat_active: 지금 조향하는가(상류 carControl.latActive). steering_pressed: 컨트롤러가 거른 운전자 조향
     // (상류 CS.steeringPressed)으로, 변경을 취소할 때 쓴다. 변경 시작 넛지는 이 틱의 운전자 토크로 본다.
     // requested_direction: 웹 콘솔의 차선 변경 명령(-1 왼쪽, 1 오른쪽, 0 없음). 깜빡이와 넛지를 대신하며, 이 프레임에
@@ -44,7 +42,7 @@ public:
     int turn_direction() const { return turn_direction_; }
     bool turning() const { return turn_direction_ != 0; }
     // 켜져 있고 아직 차선 변경·회전에 쓰지 않은 깜빡이 쪽(-1 왼쪽, 1 오른쪽, 0 없음). 차로가 갈라질 때 그쪽 차로를
-    // 따를지 정한다(LaneSplitConfig::follow_blinker). 변경을 마친 뒤 그대로 켜 둔 깜빡이는 쓴 것으로 본다.
+    // 따를지 정한다. 변경을 마친 뒤 그대로 켜 둔 깜빡이는 쓴 것으로 본다.
     int fresh_blinker() const { return fresh_blinker_; }
     // 켜 달라는 방향지시등(-1 왼쪽, 1 오른쪽, 0 없음): 웹 명령으로 켜고 기다리는 동안과 그 변경을 마칠 때까지. 넛지로
     // 시작한 변경은 운전자의 깜빡이 그대로다.
@@ -60,7 +58,6 @@ private:
                           double decel);
     void start_web_change(int direction);
 
-    DesireHelperParams params_;
     LaneChangeState lane_change_state_ = LaneChangeState::Off;
     int direction_ = 0;
     Desire desire_ = Desire::None;

@@ -90,7 +90,7 @@ int main() {
             continue;
         }
         // 5 ms 격자로 깨어나 세 입력을 한 번씩 본다. 제어 상태는 100 Hz라 대개 하나씩 받는다(몇 개 놓쳐도 lagd는
-        // 0.1초 안의 값과 짝짓는다). 예전처럼 IMU를 1 ms 간격으로 기다리면 할 일 없이 초당 900번 깨어난다.
+        // 0.1초 안의 값과 짝짓는다).
         next_wake += std::chrono::milliseconds(5);
         const auto now_wake = std::chrono::steady_clock::now();
         if (next_wake > now_wake)

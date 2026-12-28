@@ -5,30 +5,20 @@
 
 #include <string>
 
+// params/adaptive_cruise.json. 원하는 차간은 standstill_gap_m + following_time_s x 속도다.
 struct AdaptiveCruiseParams {
-    bool enabled = true;
+    bool enabled = false;
     float standstill_gap_m = 5.0f;
     float following_time_s = 1.8f;
-    float gap_correction_gain = 0.25f;
-    float max_slowdown_correction_mps = 4.0f;
-    float max_speedup_correction_mps = 2.5f;
-    // SET-로 설정 속도를 낮췄을 때 차가 실제로 줄이는 속도. 고정형 크루즈는 가속만 끊고 브레이크를 쓰지
-    // 않아 약하다(K7 HEV 실측: SET- 연타 뒤 중앙값 0.15 m/s², 설정 속도를 더 낮춰도 커지지 않음). 앞차에
-    // 다가가는 속도 한계와 예상 차간거리에 쓴다.
+    // SET-로 설정 속도를 낮췄을 때 차가 실제로 줄이는 속도(km/h/s). 고정형 크루즈는 가속만 끊고 브레이크를 쓰지 않아
+    // 약하다. 앞차에 다가가는 속도 한계와 예상 차간거리에 쓴다.
     float deceleration_rate_kph_per_s = 0.5f;
-    float lead_hold_s = 0.6f;
-    float lead_restore_delay_s = 2.0f;
-    float command_interval_s = 1.0f;
-    // 버튼 한 번을 이어 보내는 CLU11 프레임 수. 상류(RES_ACCEL 25개 묶음)와 커뮤니티 포크처럼 코드
-    // 상수라 파일에서 읽지 않는다.
-    int button_pulse_frames = 5;
 };
 
 bool load_adaptive_cruise_params(const std::string &path, AdaptiveCruiseParams *params, std::string *error);
 
 struct AdaptiveCruiseInput {
     double now_s = 0.0;
-    bool enabled = true;
     bool controls_ready = false;
     bool cruise_active = false;
     bool brake_pressed = false;
@@ -102,12 +92,12 @@ private:
     };
 
     // 비전 앞차 거리·상대속도 필터. 가까워지는 거리는 빨리, 멀어지는 거리는 천천히 따라가고,
-    // lead_hold_s보다 오래 끊겼다가 다시 보이면 새 값에서 시작한다.
+    // kLeadHoldS보다 오래 끊겼다가 다시 보이면 새 값에서 시작한다.
     struct LeadFilter {
         float distance_m = 0.0f;
         float relative_speed_mps = 0.0f;
         double last_valid_s = -1.0;  // 유효한 앞차를 마지막으로 본 시각
-        void update(const AdaptiveCruiseInput &input, const AdaptiveCruiseParams &params);
+        void update(const AdaptiveCruiseInput &input);
     };
 
     // 클러스터/휠 속도 비. 두 속도가 학습 속도 위일 때 따라가고, 허용 범위를 벗어나면 신호가 깨진

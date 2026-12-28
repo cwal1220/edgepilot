@@ -1,11 +1,9 @@
-// HUD 스냅샷·타이밍 도구. 렌더러만 떼어 MaixCAM2 화면과 같은 640x480 BGRA 버퍼에 그리고
-// 시나리오별 프레임을 EDGEARGB 파일로 저장한다. model.bin / control.bin은 녹화 이벤트의
+// HUD 스냅샷·타이밍 도구. 렌더러만 떼어 overlayd처럼 세로 패널 방향 버퍼에 그리고 시나리오별 프레임을 화면 방향
+// (640x480)으로 돌려 EDGEARGB 파일로 저장한다. model.bin / control.bin은 녹화 이벤트의
 // ModelState / ControlState 원본 바이트다(tools/ui/hud_tools.py inputs가 만든다). 주지 않으면 합성
 // 장면을 쓰고, 준 파일을 읽지 못하거나 프레임을 쓰지 못하면 1로 끝난다. 호스트와 보드에서 같은
 // 소스로 빌드한다.
-// --portrait는 overlayd처럼 세로 패널 방향 480x640 버퍼에 transpose로 그리고, 파일도 그 버퍼 그대로
-// 쓴다. 리팩토링 전후 그림이 바이트 단위로 같은지 비교할 때 쓴다.
-// 사용: hud_snapshot [--model model.bin] [--control control.bin] [--iterations N] [--out PREFIX] [--portrait]
+// 사용: hud_snapshot [--model model.bin] [--control control.bin] [--iterations N] [--out PREFIX]
 #include "car/vehicle_can.h"  // kTpmsUnitBar
 #include "cli_args.h"
 #include "common/ipc_messages.h"
@@ -22,19 +20,18 @@
 
 namespace {
 
-// EDGEARGB: magic 8 B, u32 width, u32 height, BGRA 픽셀(행 우선). 크기는 버퍼(세로면 480x640)다.
+// EDGEARGB: magic 8 B, u32 width, u32 height, BGRA 픽셀(화면 방향, 행 우선)
 bool write_frame_file(const std::string &path, const HudTarget &target) {
     FILE *file = std::fopen(path.c_str(), "wb");
     if (!file) return false;
-    const bool transpose = target.transpose;
-    const uint32_t buffer_w = transpose ? target.height : target.width;
-    const uint32_t buffer_h = transpose ? target.width : target.height;
     const char magic[8] = {'E', 'D', 'G', 'E', 'A', 'R', 'G', 'B'};
-    const uint32_t dims[2] = {buffer_w, buffer_h};
+    const uint32_t dims[2] = {target.width, target.height};
     bool ok = std::fwrite(magic, 1, 8, file) == 8 && std::fwrite(dims, 4, 2, file) == 2;
-    for (uint32_t row = 0; ok && row < buffer_h; ++row) {
-        const uint8_t *src = static_cast<const uint8_t *>(target.map) + static_cast<size_t>(row) * target.stride;
-        ok = std::fwrite(src, 4, buffer_w, file) == buffer_w;
+    const uint32_t *buffer = static_cast<const uint32_t *>(target.map);
+    std::vector<uint32_t> line(target.width);
+    for (uint32_t y = 0; ok && y < target.height; ++y) {
+        for (uint32_t x = 0; x < target.width; ++x) line[x] = buffer[x * target.height + y];
+        ok = std::fwrite(line.data(), 4, line.size(), file) == line.size();
     }
     std::fclose(file);
     return ok;
@@ -60,8 +57,7 @@ ParsedModelOutput synthetic_output() {
             output.road_edges[edge].points[i] = {x, edge_y[edge] + curve, kModelHeight};
         }
     }
-    output.leads.global_probabilities[0] = 0.85f;
-    output.leads.predictions[0].points[0] = {42.0f, 0.4f, 16.0f, 0.0f};
+    output.lead = {0.85f, 42.0f, 0.4f, 16.0f, 0.0f};
     return output;
 }
 
@@ -86,7 +82,6 @@ int main(int argc, char **argv) {
     std::string control_path;
     std::string out_prefix = "hud_snapshot";
     int iterations = 50;
-    bool transpose = false;
     ArgReader args(argc, argv);
     while (args.next()) {
         if (args.is("--model"))
@@ -97,15 +92,13 @@ int main(int argc, char **argv) {
             args.read(&iterations, 1);
         else if (args.is("--out"))
             out_prefix = args.value();
-        else if (args.is("--portrait"))
-            transpose = true;
         else
             args.fail();
     }
     if (args.error()) {
         std::fprintf(stderr,
                      "usage: %s [--model model.bin] [--control control.bin] [--iterations N] "
-                     "[--out PREFIX] [--portrait]\n",
+                     "[--out PREFIX]\n",
                      argv[0]);
         return 2;
     }
@@ -342,7 +335,7 @@ int main(int argc, char **argv) {
     debug_stale.lag_blocks = -1;
 
     ParsedModelOutput no_lead = output;
-    no_lead.leads = {};
+    no_lead.lead = {};
 
     const std::vector<Scenario> scenarios = {
         {"idle", nullptr, idle},
@@ -377,12 +370,11 @@ int main(int argc, char **argv) {
     constexpr uint32_t width = 640;
     constexpr uint32_t height = 480;
     std::vector<uint32_t> storage(static_cast<size_t>(width) * height, 0);
-    const uint32_t stride = (transpose ? height : width) * 4;
-    const HudTarget target{storage.data(), width, height, stride, transpose};
+    const HudTarget target{storage.data(), width, height, height * 4};
 
     HudRenderer renderer;
-    std::printf("inputs: model=%s control=%s target=%ux%u%s\n", have_model ? model_path.c_str() : "synthetic",
-                have_control ? control_path.c_str() : "synthetic", width, height, transpose ? " portrait" : "");
+    std::printf("inputs: model=%s control=%s target=%ux%u\n", have_model ? model_path.c_str() : "synthetic",
+                have_control ? control_path.c_str() : "synthetic", width, height);
 
     bool written = true;
     for (const Scenario &scenario : scenarios) {

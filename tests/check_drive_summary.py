@@ -28,7 +28,8 @@ SECOND = 1_000_000_000
 
 def write_route(root: Path) -> Path:
     """10초 route: 50 km/h로 달리며 1~8초 결합(8초에 door_open으로 해제), 3~4초 모델 경로 대체, 5~5.5초 운전자가
-    조향 명령과 반대로 핸들을 민다, 6~6.5초 85° 정지. 모델은 20 Hz인데 프레임 하나가 빠진다. Panda 차단 송신 2 → 5."""
+    조향 명령과 반대로 핸들을 민다, 6~6.5초 85° 정지. 모델은 20 Hz인데 프레임 하나가 빠진다. Panda 차단 송신 2 → 5. 그중
+    하나는 MDPS로 가는 LKAS11(버스 1)이고 나머지는 두 번째 사본(버스 0)이다."""
     route = root / "2026-11-06--00-00-00-000"
     (route / "events").mkdir(parents=True)
     records = []
@@ -72,6 +73,11 @@ def write_route(root: Path) -> Path:
             p["blocked_msg_cnt"] = 2 if s < 5.0 else 5
             p["voltage"] = 13_500
             add(t, rr.RECORD_PANDA_STATE, padded(p, rr.PANDA_STATE_SIZE))
+    refused = ds.CAN_REJECTED
+    for ms, bus, flags in ((5000, 0, refused), (5010, 0, refused), (5020, 1, refused), (5030, 1, 0)):
+        frame = np.zeros(1, rr.RECORDED_CAN_FRAME)
+        frame["address"], frame["src"], frame["data_len"], frame["flags"] = ds.LKAS11, bus, 8, flags
+        add(t0 + ms * 1_000_000, rr.RECORD_CAN_RX, rr.RECORDED_CAN_BATCH_HEAD.pack(1, 0) + frame.tobytes())
     header = struct.pack("<8sIIQQ", rr.EVENT_LOG_MAGIC, rr.RECORDING_VERSION, struct.calcsize("<8sIIQQ"), 0, 0)
     (route / "events" / "000.bin").write_bytes(header + b"".join(records))
     return route
@@ -87,6 +93,7 @@ class DriveSummary(unittest.TestCase):
                             ("SteeringPressed", ds.HUD_STEERING_PRESSED)):
             bit = int(re.search(r"kHudFlag" + name + r" = 1U << (\d+);", IPC).group(1))
             self.assertEqual(value, 1 << bit, name)
+        self.assertEqual(ds.CAN_REJECTED, 1 << int(re.search(r"kCanFrameRejected = 1U << (\d+);", IPC).group(1)))
 
     def test_synthetic_route(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -101,7 +108,7 @@ class DriveSummary(unittest.TestCase):
         self.assertEqual(s["pauses_85"], {"count": 1, "by_driver": 0})
         self.assertEqual(s["model"]["lost_frames"], 1)
         self.assertAlmostEqual(s["model"]["latency_ms_p50"], 60.0, places=3)
-        self.assertEqual(s["panda"]["blocked_msgs"], 3)
+        self.assertEqual((s["panda"]["blocked_msgs"], s["panda"]["blocked_to_mdps"]), (3, 1))
 
 
 if __name__ == "__main__":

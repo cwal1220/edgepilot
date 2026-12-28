@@ -64,7 +64,7 @@ add_host_test(gtest_utils utils_json)
 # 재생 도구 연기 시험: 합성 route로 diagnostics/의 도구를 한 번씩 돌린다(도구가 같은 bin 폴더에 빌드된다)
 add_host_test(gtest_replay_tools recording)
 add_dependencies(gtest_replay_tools replay_controls replay_planner replay_closed_loop replay_localization
-                 replay_lateral_learners extract_lateral_dataset)
+                 replay_lateral_learners)
 target_compile_definitions(gtest_replay_tools PRIVATE REPLAY_TOOL_DIR="$<TARGET_FILE_DIR:replay_controls>")
 target_include_directories(gtest_replay_tools PRIVATE ${PROJECT_SOURCE_DIR}/diagnostics)  # cli_args.h
 

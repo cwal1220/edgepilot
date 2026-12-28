@@ -105,7 +105,9 @@ The review done by hand after each drive, in one pass over the event log:
   capture-to-publish latency; the flow share, the warp's yaw and pitch at the
   start and end, flow mount changes.
 - **Learners and Panda:** the learned values at the end, and the Panda's
-  blocked sends, heartbeat losses and receive errors added during the drive.
+  blocked sends (and how many of them were steering messages the MDPS reads,
+  see [Bus split](../../docs/k7-panda-port.md#bus-split)), heartbeat losses and
+  receive errors added during the drive.
 
 `tests/check_drive_summary.py` checks its HUD bits against the C++ header and
 its counts on a synthetic route.
@@ -133,4 +135,4 @@ relative 1e-5, well under a thousandth of a pixel.
 - [Model pipeline](../../docs/model-pipeline.md): the runtime warp and model
   that these tools reproduce
 - [Recording](../../docs/recording.md): the route layout the reader decodes
-- [Diagnostics](../../docs/diagnostics.md): the replay and lane-bias procedures
+- [Diagnostics](../../docs/diagnostics.md): the replay procedures

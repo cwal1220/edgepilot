@@ -83,8 +83,7 @@ HyundaiClu11Values decode_clu11(const std::array<uint8_t, 4> &data);
 // 프레임마다 줄여야 할 때는 같은 값의 두 번째 사본이 거절되므로, MDPS가 받는 사본을 먼저 보낸다.
 std::vector<CanFrame> build_lateral_can_frames(const HyundaiLkas11Values &lkas_seed, const HyundaiClu11Values &clu_seed,
                                                const std::array<uint8_t, 8> &mdps12_seed,
-                                               const HyundaiLkasCommand &lkas_command, bool lkas_active, bool is_mph,
-                                               int frame);
+                                               const HyundaiLkasCommand &lkas_command, bool lkas_active, int frame);
 
 // 비전 크루즈의 버튼 펄스: 운전자 CLU11 seed에 버튼만 바꿔 파워트레인 버스로 보낸다.
 CanFrame create_cruise_button_frame(const HyundaiClu11Values &clu_seed, int button, int frame);

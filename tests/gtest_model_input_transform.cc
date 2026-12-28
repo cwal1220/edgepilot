@@ -1,5 +1,5 @@
 // 모델 입력 변환을 openpilot 참조식과 대조한다: 투영 행렬 ↔ model.py get_warp_matrix, 카메라 장착 이동, 호스트 도구
-// (tools/model/model_warp.py)와 나누는 기준값, app_config의 카메라 내부 파라미터 환경 변수, GDC 워프 뒤의 YUV6 풀기.
+// (tools/model/model_warp.py)와 나누는 기준값, GDC 워프 뒤의 YUV6 풀기.
 #include "common/app_config.h"
 #include "common/projection.h"
 #include "common/utils_math.h"
@@ -12,8 +12,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -63,27 +61,6 @@ void rot_from_euler_ref(const double rpy[3], double *rot) {
     matmul3d(rz, tmp, rot);
 }
 
-TEST(ModelInputTransform, AppConfigEnvFeedback) {
-    AppConfig fallback = AppConfig::from_env_defaults();
-    EXPECT_NEAR(fallback.input_warp_fx, kCameraFx * 1280.0f / 1920.0f, 1e-3) << "ISP 출력 크기로 카메라 fx를 맞춘다";
-    EXPECT_NEAR(fallback.input_warp_fy, kCameraFy * 720.0f / 1080.0f, 1e-3) << "ISP 출력 크기로 카메라 fy를 맞춘다";
-    EXPECT_NEAR(fallback.input_warp_cx, kCameraCx * 1280.0f / 1920.0f, 1e-3) << "ISP 출력 크기로 카메라 cx를 맞춘다";
-    EXPECT_NEAR(fallback.input_warp_cy, kCameraCy * 720.0f / 1080.0f, 1e-3) << "ISP 출력 크기로 카메라 cy를 맞춘다";
-    const AppConfig plain;
-    EXPECT_EQ(plain.input_warp_fx, fallback.input_warp_fx) << "기본 생성도 같은 환산";
-
-    // 다른 카메라의 1080p 내부 파라미터로 바꾸면 비례 환산된다
-    setenv("EDGEPILOT_CAMERA_INTRINSICS", "1583.3981,1583.7622,954.9441,545.1774", 1);
-    AppConfig other = AppConfig::from_env_defaults();
-    EXPECT_NEAR(other.input_warp_fx, 1583.3981f * 1280.0f / 1920.0f, 1e-3) << "fx 덮어쓰기";
-    EXPECT_NEAR(other.input_warp_cy, 545.1774f * 720.0f / 1080.0f, 1e-3) << "cy 덮어쓰기";
-    other.set_warp_source(1920, 1080);
-    EXPECT_NEAR(other.input_warp_cx, 954.9441f, 1e-3) << "1080p 소스면 그대로";
-    setenv("EDGEPILOT_CAMERA_INTRINSICS", "oops", 1);
-    EXPECT_THROW(AppConfig::from_env_defaults(), std::runtime_error) << "잘못된 형식은 거부";
-    unsetenv("EDGEPILOT_CAMERA_INTRINSICS");
-}
-
 // 모델 프레임 → 카메라 영상 투영 행렬의 참조식. openpilot common/transformations/model.py의
 // get_warp_matrix를 double로 옮겼다: intrinsics @ view_frame_from_device_frame @ rot_from_euler(rpy)
 // @ inv(model_intrinsics @ view_frame_from_device_frame).
@@ -120,23 +97,20 @@ void projection_reference(float roll, float pitch, float yaw, float fx, float fy
 }
 
 TEST(ModelInputTransform, ProjectionMatchesOpenpilot) {
-    AppConfig camera_config;
-    ModelInputTransform camera_transform(camera_config);
+    ModelInputTransform camera_transform;
     float camera_projection[9];
     double camera_reference[9];
     camera_transform.projection_matrix(camera_projection);
-    projection_reference(0.0, 0.0, 0.0, camera_config.input_warp_fx, camera_config.input_warp_fy,
-                         camera_config.input_warp_cx, camera_config.input_warp_cy, camera_reference);
+    projection_reference(0.0, 0.0, 0.0, kAiCameraFx, kAiCameraFy, kAiCameraCx, kAiCameraCy, camera_reference);
     for (int i = 0; i < 9; ++i)
         EXPECT_NEAR(camera_projection[i], camera_reference[i], 1e-4)
             << "기본 투영은 MaixCAM2 카메라 내부 파라미터를 쓴다";
 
-    ModelInputTransform sbig_camera_transform(camera_config, ModelFrame::SmallBigModel);
+    ModelInputTransform sbig_camera_transform(ModelFrame::SmallBigModel);
     float sbig_camera_projection[9];
     double sbig_camera_reference[9];
     sbig_camera_transform.projection_matrix(sbig_camera_projection);
-    projection_reference(0.0, 0.0, 0.0, camera_config.input_warp_fx, camera_config.input_warp_fy,
-                         camera_config.input_warp_cx, camera_config.input_warp_cy, sbig_camera_reference,
+    projection_reference(0.0, 0.0, 0.0, kAiCameraFx, kAiCameraFy, kAiCameraCx, kAiCameraCy, sbig_camera_reference,
                          ModelFrame::SmallBigModel);
     for (int i = 0; i < 9; ++i)
         EXPECT_NEAR(sbig_camera_projection[i], sbig_camera_reference[i], 1e-4)
@@ -153,14 +127,12 @@ TEST(ModelInputTransform, ProjectionMatchesOpenpilot) {
     }};
 
     for (const auto &rpy : cases) {
-        AppConfig config;
-        ModelInputTransform transform(config);
+        ModelInputTransform transform;
         transform.set_calibration(rpy[0], rpy[1], rpy[2]);
         float actual[9];
         double expected[9];
         transform.projection_matrix(actual);
-        projection_reference(rpy[0], rpy[1], rpy[2], config.input_warp_fx, config.input_warp_fy, config.input_warp_cx,
-                             config.input_warp_cy, expected);
+        projection_reference(rpy[0], rpy[1], rpy[2], kAiCameraFx, kAiCameraFy, kAiCameraCx, kAiCameraCy, expected);
         for (int i = 0; i < 9; ++i) {
             const double tolerance = std::max(1e-4, std::fabs(expected[i]) * 1e-5);
             EXPECT_NEAR(actual[i], expected[i], tolerance) << "투영 행렬";
@@ -194,7 +166,6 @@ TEST(Yuv6Pack, MatchesTheOpenpilotOrder) {
     }
 }
 
-// 카메라 장착 보정(sunnypilot camera offset): 가상 카메라가 offset만큼 오른쪽에 있을 때 가상 기준
 // 호스트 도구의 워프(tools/model/model_warp.py projection_matrix)와 같은 행렬: 720p MaixCAM2 내부 파라미터에서
 // rpy·모델 시점·카메라 장착별 모델 화소 -> 원본 화소 행렬. tests/check_recording_reader.py가 이 기준값을 읽어
 // Python 쪽도 맞춘다. 상대 1e-5(단정밀도 곱셈 순서 차이) 안에서 같아야 한다.
@@ -224,10 +195,8 @@ TEST(ModelInputTransform, ProjectionGoldenSharedWithModelWarpPy) {
     };
     // GOLDEN END
     // clang-format on
-    AppConfig config;
-    config.set_warp_source(1280, 720);
     for (const auto &g : golden) {
-        ModelInputTransform transform(config, g.sbig ? ModelFrame::SmallBigModel : ModelFrame::MedModel);
+        ModelInputTransform transform(g.sbig ? ModelFrame::SmallBigModel : ModelFrame::MedModel);
         transform.set_calibration(g.roll, g.pitch, g.yaw);
         transform.set_camera_mount(g.offset, g.height);
         float p[9];
@@ -240,23 +209,21 @@ TEST(ModelInputTransform, ProjectionGoldenSharedWithModelWarpPy) {
     }
 }
 
-// 도로면 점의 모델 픽셀은, 실제 카메라에서 그 도로 점(가상 위치 + offset)이 찍히는 픽셀로 간다.
-// offset 0이면 기존 행렬과 같다.
+// 카메라 장착 보정(sunnypilot camera offset): 가상 카메라가 offset만큼 오른쪽에 있을 때, 도로면 점의 모델 픽셀은 실제
+// 카메라에서 그 도로 점(가상 위치 + offset)이 찍히는 픽셀로 간다. offset 0이면 기존 행렬과 같다.
 TEST(ModelInputTransform, CameraMountShiftsGroundPlane) {
-    AppConfig config;
-    config.set_warp_source(1280, 720);
     const float roll = 0.004f, pitch = -0.012f, yaw = 0.009f;
     const float offset = 0.2f, height = 1.3f;
     for (const bool big : {false, true}) {
-        ModelInputTransform plain(config, big ? ModelFrame::SmallBigModel : ModelFrame::MedModel);
-        ModelInputTransform shifted(config, big ? ModelFrame::SmallBigModel : ModelFrame::MedModel);
+        ModelInputTransform plain(big ? ModelFrame::SmallBigModel : ModelFrame::MedModel);
+        ModelInputTransform shifted(big ? ModelFrame::SmallBigModel : ModelFrame::MedModel);
         plain.set_calibration(roll, pitch, yaw);
         shifted.set_calibration(roll, pitch, yaw);
         shifted.set_camera_mount(offset, height);
         float p0[9], p1[9];
         plain.projection_matrix(p0);
         shifted.projection_matrix(p1);
-        ModelInputTransform zero(config, big ? ModelFrame::SmallBigModel : ModelFrame::MedModel);
+        ModelInputTransform zero(big ? ModelFrame::SmallBigModel : ModelFrame::MedModel);
         zero.set_calibration(roll, pitch, yaw);
         zero.set_camera_mount(0.0f, height);
         float pz[9];
@@ -278,8 +245,8 @@ TEST(ModelInputTransform, CameraMountShiftsGroundPlane) {
                 const float pr[3] = {pv[0], pv[1] + offset, pv[2]};
                 float d[3];
                 for (int r = 0; r < 3; ++r) d[r] = rot[r * 3] * pr[0] + rot[r * 3 + 1] * pr[1] + rot[r * 3 + 2] * pr[2];
-                const float ex = config.input_warp_fx * d[1] / d[0] + config.input_warp_cx;
-                const float ey = config.input_warp_fy * d[2] / d[0] + config.input_warp_cy;
+                const float ex = kAiCameraFx * d[1] / d[0] + kAiCameraCx;
+                const float ey = kAiCameraFy * d[2] / d[0] + kAiCameraCy;
                 EXPECT_NEAR(sx, ex, 0.02f) << "big " << big << " x " << x_fwd << " y " << y_right;
                 EXPECT_NEAR(sy, ey, 0.02f);
             }

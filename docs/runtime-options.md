@@ -39,15 +39,9 @@ processes it starts, so a variable set for the manager reaches every process.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `EDGEPILOT_MODEL=/path/to/supercombo.axmodel` | the web console's choice (`params/driving_model.json`), else `models/supercombo.axmodel` in the install directory | Overrides the driving model; the web console's choice is then ignored. A command-line argument wins over it. |
-| `EDGEPILOT_DRIVING_MODEL_STATUS=path` | `/dev/shm/edgepilot_driving_model.json` | Where the manager writes the model it gave `modeld` and why (`source`: argument, env, selection, default; `error`: missing, failed, ...). |
-| `EDGEPILOT_STOP_LAUNCHER=0` | on | Leaves the stock `launcher.service` and `/maixapp/apps/` running. The default stops them, since they hold the camera and NPU. |
+| `EDGEPILOT_MODEL=/path/to/supercombo.axmodel` | the web console's choice (`params/driving_model.json`), else `models/supercombo.axmodel` in the install directory | Overrides the driving model; the web console's choice is then ignored. |
 | `EDGEPILOT_LOG_DIR=dir` | unset: output goes to the terminal | Writes each process's output to `<name>.log` in that directory; a log above 1 MiB is copied to `<name>.log.1` and emptied. `edgepilot.service` sets `/run/edgepilot`, on tmpfs, so logs never reach the SD card. |
-| `EDGEPILOT_REPLAY_ROUTE=route` | unset | Rehearsal: `replayd` plays the recorded route in place of `camerad`, from `EDGEPILOT_REPLAY_START` for `EDGEPILOT_REPLAY_DURATION` seconds; `imud`, `locationd`, `gpsd` and `pandad` are not started ([Rehearsal](rehearsal.md)). |
-
-The variables that choose which processes start (`EDGEPILOT_ENABLE_CONTROL`,
-`EDGEPILOT_ENABLE_PANDA`, `EDGEPILOT_ENABLE_WEB_CONSOLE`) are listed with their
-parts below.
+| `EDGEPILOT_REPLAY_ROUTE=route` | unset | Rehearsal: `replayd` plays the recorded route in place of `camerad`, from `EDGEPILOT_REPLAY_START` for `EDGEPILOT_REPLAY_DURATION` seconds; `imud`, `locationd`, `gpsd`, `pandad` and `obdd` are not started ([Rehearsal](rehearsal.md)). |
 
 ### Model and calibration
 
@@ -65,8 +59,6 @@ axmodel rather than misreading it.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `EDGEPILOT_PROFILE=1` | off | `modeld` prints warp/inputs/NPU/outputs averages every 30 frames; `overlayd` adds HUD draw and video push timing and the model-to-draw lag to its status line. |
-| `EDGEPILOT_CAMERA_INTRINSICS=fx,fy,cx,cy` | `1131.24,1130.85,940.13,552.60`, the calibrated MaixCAM2 camera | Camera intrinsics at 1920x1080, scaled to the capture size, for another camera module. |
-| `EDGEPILOT_CALIB_AUTO=0` | on | Disables pose-based online calibration and keeps the restored projection (`params/calibration.json`, or zero without one). On, the saved calibration is restored and pose-based online calibration feeds the next frame's input warp, matching openpilot's `cameraOdometry -> liveCalibration -> modeld` loop. |
 | `EDGEPILOT_FLOW_CALIB=0` | on | Turns off the optical-flow calibrator (VPP/IVE). On, it is recorded in `ModelState.flow_calibration` and logged as `flowcal:` lines; the warp uses it only when the device setting `calibration_use_flow` is on ([Flow calibration](flow-calibration.md#using-the-estimate)). Off, nothing new is measured; a stored estimate (`params/flow_calibration.json`) is still recorded and can still be applied, and with none the recorded status stays 0. |
 
 ### Camera and input warp
@@ -83,67 +75,27 @@ axmodel rather than misreading it.
 | `EDGEPILOT_RECORD_ROOT=dir` | `recordings` under the install directory | Where `recordd` writes its routes. `params/recording.json` `enabled` toggles recording. |
 | `EDGEPILOT_RECORD_STAGING=dir` | `/tmp/record_staging` | The staging directory in RAM that `recordd` writes through. A route left there by a session that died is moved to the record root at start. |
 
-### IMU
-
-| Variable | Default | Effect |
-| --- | --- | --- |
-| `EDGEPILOT_IMU_DEV` | `/dev/i2c-1` | The I²C bus where `imud` finds the LSM6DSOW. |
-| `EDGEPILOT_IMU_ADDR` | `0x6B` | Its address. Both defaults are the MaixCAM2's. |
-
-### GPS
-
-| Variable | Default | Effect |
-| --- | --- | --- |
-| `EDGEPILOT_GPS_PORT` | `/dev/ttyS2` | The tty of the GPS module that `gpsd` reads (UART2 on the front header; [GPS](gps.md)). |
-
-### OBD-II
-
-| Variable | Default | Effect |
-| --- | --- | --- |
-| `EDGEPILOT_ELM327_PORT` | `/dev/rfcomm0` | The serial port of the OBD-II port's ELM327 that `obdd` uses ([`obdd`](runtime.md#obdd)). |
-| `EDGEPILOT_OBD_STATUS_PATH` | `/dev/shm/edgepilot_obd.json` | The status file `obdd` writes and the web console's lane-change card reads. Both sides read the same variable. |
-
 ### Panda
 
-Several Panda variables have two defaults: one when `pandad` runs on its own,
-and the one the manager sets before it starts `pandad`.
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `EDGEPILOT_ENABLE_PANDA=1` | off; `edgepilot.service` sets it | The manager also starts `pandad` and switches the USB-C port to host mode (restored on exit). |
+| `EDGEPILOT_USB_ROLE=host\|device` | unset; `edgepilot.service` sets `host` | Fixes the USB-C role at manager start and leaves it on exit. `host` is for the Panda, which plugs into the USB-C port; set `device` to reach the board from a computer over USB. Unset, the role only changes with `EDGEPILOT_ENABLE_PANDA=1` as above. |
+| `EDGEPILOT_PANDA_TX=0` | `1`; `0` when `pandad` runs without the manager | Shadow mode: `pandad` reads the car but sends nothing, and leaves the Panda in the `nooutput` safety mode. On, it relays `controlsd`'s frames under `hyundaiCommunity`, the only mode in which `controlsd` engages. |
 
-| Variable | `pandad` alone | Manager | Effect |
-| --- | --- | --- | --- |
-| `EDGEPILOT_ENABLE_PANDA=1` | | off; `edgepilot.service` sets it | The manager also starts `pandad` and switches the USB-C port to host mode (restored on exit). The binary must have been built with `-DEDGEPILOT_BUILD_PANDA=ON`. |
-| `EDGEPILOT_USB_ROLE=host\|device` | | unset; `edgepilot.service` sets `host` | Fixes the USB-C role at manager start and leaves it on exit. `host` is for the Panda, which plugs into the USB-C port; set `device` to reach the board from a computer over USB. Unset, the role only changes with `EDGEPILOT_ENABLE_PANDA=1` as above. |
-| `EDGEPILOT_PANDA_SAFETY=nooutput\|hyundaiCommunity` | `nooutput` | `hyundaiCommunity` | Panda safety mode for `pandad`. `controlsd` engages only under `hyundaiCommunity` with parameter 0; any other name means `nooutput`. |
-| `EDGEPILOT_PANDA_SAFETY_PARAM=N` | `0` | `0` | Numeric safety parameter passed with the safety mode. |
-| `EDGEPILOT_PANDA_TX=1` | `0` | `1` | Allows `pandad` to relay ordered `/dev/shm/edgepilot_sendcan` batches to the Panda. |
-| `EDGEPILOT_PANDA_ENGAGED=1` | disengaged | engaged | Sends the Panda heartbeat as engaged; only meaningful with `EDGEPILOT_PANDA_TX=1`. The bundled firmware (`firmware/panda`) ignores the value and only resets its heartbeat timer; newer firmware reads it. |
-| `EDGEPILOT_PANDA_LOG_CAN=1` | off | off | Prints every received CAN frame from `pandad`. This is a bus-bringup aid only; at full bus load it is far too noisy to leave on. |
-| `EDGEPILOT_PANDA_FIRMWARE=path` | `firmware/panda.bin.signed` | same | The Panda application image the web console flashes, relative to the install directory (built by `make -C firmware/panda`). `pandad` and the web console read the same variable. |
-
-Collected KIA K7 YG HEV logs from the current openpilot fork report
-`safety=hyundaiCommunity:0`, `sccBus=-1`, `mdpsBus=1`, and `sasBus=1`. A
-shadow run uses `EDGEPILOT_PANDA_SAFETY=nooutput` with `EDGEPILOT_PANDA_TX=0`;
-`hyundaiCommunity` is only for TX, once the connected car's fingerprint and the
-Panda's health confirm that configuration
-([Shadow run](k7-panda-port.md#shadow-run)).
+The current car reports `mdpsBus=1` and `sasBus=1`; how to go from a shadow run
+to sending is in [Shadow run](k7-panda-port.md#shadow-run).
 
 ### K7 control
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `EDGEPILOT_ENABLE_CONTROL=1` | on | The manager starts `controlsd`. It does not start `pandad` on its own; that needs `EDGEPILOT_ENABLE_PANDA=1`. No openpilot checkout or Python native extension is required. |
 | `EDGEPILOT_FORCE_ENGAGED=0\|1` | `0` | Bypasses the SET/CANCEL engage latch, for offline replay only. |
 
 > [!WARNING]
 > `EDGEPILOT_FORCE_ENGAGED` must remain `0` in a vehicle.
 
-### Web console and display
-
-| Variable | Default | Effect |
-| --- | --- | --- |
-| `EDGEPILOT_ENABLE_WEB_CONSOLE=0\|1` | the value of `EDGEPILOT_ENABLE_CONTROL` | Starts the web console (FastAPI, `web_console/`) with the manager. |
-| `EDGEPILOT_CALIBRATION_RESET_PATH` | `/dev/shm/edgepilot_calibration_reset` | The request file behind the web console's calibration reset. `modeld` checks it every second; when it exists, `modeld` deletes it and restarts calibration from the beginning. Both sides read the same variable. |
-| `EDGEPILOT_LANE_CHANGE_REQUEST_PATH` | `/dev/shm/edgepilot_lane_change_request` | The command file behind the web console's lane-change card. `controlsd` reads and removes it every 0.1 s, and once at start so that a command left while it was down is not carried out. Both sides read the same variable. |
-| `EDGEPILOT_CAMERA_STREAM_REQUEST_PATH` | `/dev/shm/edgepilot_camera_stream_request` | The request file behind the BEV's [camera view](bev-camera.md). The web console writes the time to it every second while a page shows the view, and `streamd` sends images until 3 s after the last one. Both sides read the same variable. |
+### Display
 
 `overlayd` turns the backlight on at start (`pwmchip0/pwm3`, level from
 `maix_backlight_value` in `/boot/configs` and `disp_max_backlight` in
@@ -151,19 +103,6 @@ Panda's health confirm that configuration
 100 µs period x brightness % x `disp_max_backlight` %, and `enabled: false`
 sets the duty to 0 ([HUD](hud.md#backlight)). The web console only writes the
 file, and shows the level it reads back from the PWM.
-
-### Alerts
-
-`overlayd` plays the alert sounds on the board speaker. How it picks and plays
-them, and how to check the speaker at the desk, is in
-[Alert sounds](hud.md#alert-sounds); which events alert is in
-[Departure alerts](departure-alerts.md).
-
-| Variable | Default | Effect |
-| --- | --- | --- |
-| `EDGEPILOT_ALERT_SOUND=0` | on | Turns the sounds off. |
-| `EDGEPILOT_ALERT_VOLUME` | `70` | Volume, 0–100. `alert_volume_percent` in `params/display.json` (the web Device settings tab) overrides it at runtime. |
-| `EDGEPILOT_ALERT_PCM` | `/dev/snd/pcmC0D1p` | ALSA playback device node. |
 
 ## Parameter files
 
@@ -176,7 +115,7 @@ atomically: to a temporary file, synced, then renamed over the old one.
 | --- | --- | --- | --- |
 | `steering.json` | web console: Steering and Vehicle tabs | `controlsd`; `locationd` reads `steer_actuator_delay` once at start | within 1 s: `controlsd` checks both files every second |
 | `adaptive_cruise.json` | web console: Vision cruise tab | `controlsd` | as `steering.json` |
-| `recording.json` | web console: Recording tab; `overlayd` on a long press of the HUD's status pill | `recordd` | `enabled` within 250 ms; `bitrate_bps` when `recordd` next starts |
+| `recording.json` | web console: Recording tab; `overlayd` on a long press of the HUD's status pill | `recordd` | within 250 ms |
 | `display.json` | web console: Device settings tab; `calibration_use_flow` from the Vehicle tab's calibration card | `overlayd` (backlight, alert volume), `modeld` (camera mount, calibration source), `obdd` (OBD connection) | within 1 s |
 | `driving_model.json` | web console: Steering tab's driving model card | `manager.py`, `recordd` | within 1 s: the manager restarts `modeld` with the chosen model, and `recordd` so that the next route records it ([Start the runtime](runtime.md#start-the-runtime)) |
 | `driving_model_running.json` | `manager.py` | `recordd` | the model `modeld` was given, its sha256 and why; every route gets a copy |
@@ -215,10 +154,10 @@ reads the file when it starts.
 `params/calibration.json` is also tracked as the initial calibration seed. The
 tracked copy is all zero (uncalibrated), the same as having no file. The
 runtime replaces it atomically when a stable calibration is learned, and
-restores it before the first model frame; manual `EDGEPILOT_CALIB_*` values
-take precedence and seed it. `scripts/upload_to_board.sh` preserves an existing
-runtime copy and installs the repository copy under `params.defaults/` as a
-fallback. After a mount change, let online calibration relearn it.
+restores it before the first model frame. `scripts/upload_to_board.sh` preserves
+an existing runtime copy and installs the repository copy under
+`params.defaults/` as a fallback. After a mount change, let online calibration
+relearn it.
 
 When it starts, the web console brings the keys of each runtime file in line
 with `params.defaults/`: a missing key gets its default, and a key gone from
@@ -236,7 +175,7 @@ at the next start:
 | `flow_calibration.json` | `modeld` | the first estimate and a mount change at once, otherwise every minute and on exit | at `modeld` start |
 | `live_parameters.json` | `controlsd` (paramsd) | every minute, if it changed | at `controlsd` start |
 | `live_torque_parameters.bin` | `controlsd` (torqued) | every 12 s, if it gathered new points | at `controlsd` start |
-| `live_delay.json` | `locationd` (lagd) | every 60 s and on exit | at `locationd` start, unless it is from another cache version, invalid, or out of range (then it is deleted); a changed `steer_actuator_delay` does not discard it |
+| `live_delay.json` | `locationd` (lagd) | every 60 s and on exit | at `locationd` start, unless it is from another cache version or invalid (then it is deleted); a changed `steer_actuator_delay` does not discard it |
 
 A saved learner state that fails to restore is deleted (for torqued, only a
 corrupt cache). paramsd's state also fails when the wheelbase or centre of
@@ -301,7 +240,7 @@ the page in the browser.
 
 | Tab | Address | Holds |
 | --- | --- | --- |
-| Steering | `#steering` | the lane-change card, the path mode (Laneless), the driving model card, the controller tuning and the lane-change minimum speed; searching it for a moved value links to Vehicle |
+| Steering | `#steering` | the lane-change card, the path mode (Laneless), the driving model card and the controller tuning; searching it for a moved value links to Vehicle |
 | Vehicle | `#vehicle` | the steering values that belong to the car rather than to the controller, the learners' trend and the camera calibration |
 | Vision cruise | `#adaptive_cruise` | `adaptive_cruise.json` |
 | Recording | `#recording` | `recording.json`, and the recording files card: the routes on the SD card with their length and size, the free space, and deleting the selected routes |
@@ -334,20 +273,17 @@ web console also asks `streamd` for images through a fourth.
 ### Vehicle tab
 
 Vehicle holds the steering values that belong to the car rather than to the
-controller. The values a learner replaces come in one group per learner, as
-the learners publish them: paramsd's steering ratio, tyre stiffness,
-steering-angle zero and road-roll compensation; torqued's torque factor,
-friction and offset; lagd's steering delay. Each group has one Auto-learn /
-Manual choice (the `use_live_*` switches). Each value's card shows the value
-control uses now and where it comes from (controlsd's LearnerState says
-whether the learned values are in use), the learned value, the manual value
-with what it does while learning is on, and a button that copies the learned
-value into the manual one (tyre stiffness and road roll have none: their
-learned value is a factor and a roll). Below are the learners' last ten
-minutes, the camera calibration and the fixed specs (wheelbase, centre of
-gravity). There is no vehicle mass:
-tyre stiffness scales with it, so it cancels out of the vehicle model, and
-openpilot dropped it in 2026-10.
+controller. The values a learner replaces come in one group per learner, as the
+learners publish them: paramsd's steering ratio, tyre stiffness and
+steering-angle zero; torqued's torque factor, friction and offset; lagd's
+steering delay. Each group has one Auto-learn / Manual choice (the `use_live_*`
+switches). Each value's card shows the value control uses now and where it comes
+from (controlsd's LearnerState says whether the learned values are in use), the
+learned value, the manual value with what it does while learning is on, and a
+button that copies the learned value into the manual one (tyre stiffness has
+none: its learned value is a factor). Below are the learners' last ten minutes
+and the camera calibration. There is no vehicle mass: tyre stiffness scales with
+it, so it cancels out of the vehicle model.
 
 The manual values reach the learners as priors when `controlsd` starts
 (`locationd` for the steering delay), so a prior changed while auto-learning
@@ -363,20 +299,20 @@ pose or flow (`calibration_use_flow`); it refuses both while engaged.
 
 The tab edits the backlight, the alert volume, the camera mount and the OBD
 connection in `display.json`. Its Panda firmware card shows the Panda's link and
-firmware, and asks `pandad` to flash the installed image
-(`EDGEPILOT_PANDA_FIRMWARE`) only while the car is parked, or at any time for a
-Panda stuck in its bootstub ([Panda firmware](../firmware/panda/README.md)).
+firmware, and asks `pandad` to flash the installed image only while the car is
+parked, or at any time for a Panda stuck in its bootstub
+([Panda firmware](../firmware/panda/README.md)).
 
 ### BEV tab
 
 The BEV tab shows what the model sees from above: lane lines, road edges, the
 planned path and the lead, round the ego car, with the HUD's colours and limits
-(`hud_renderer.cc`). The browser does all the work. The board copies the
-`ModelState` and `ControlState` payloads, unparsed, into one streamed response
-(`/api/bev/stream`, a frame per new model frame, 4.0 kB at up to 20 Hz). It
-sleeps until the next model frame is due, so a viewer costs about 3% of one
-core at nice 10, and nothing once the tab is closed or hidden. `/api/bev` says
-where the fields sit. `ipc_messages.h` pins those offsets, and
+(`hud_draw.h`, `hud_scene.cc`). The browser does all the work. The board copies
+the `ModelState` and `ControlState` payloads, unparsed, into one streamed
+response (`/api/bev/stream`, a frame per new model frame, 2.9 kB at up to 20
+Hz). It sleeps until the next model frame is due, so a viewer costs about 3% of
+one core at nice 10, and nothing once the tab is closed or hidden. `/api/bev`
+says where the fields sit. `ipc_messages.h` pins those offsets, and
 `check_web_console.py` checks the two match. The page refuses to draw, and says
 so, when the server does not list a field it reads. The page loads `bev.js` and
 three.js from `web_console/static/`. The server gzips each file once in memory
@@ -514,21 +450,21 @@ the bottom.
 
 The page talks to the server over these routes (`console_server.py`). A
 refused request answers with its status code (400 a bad value, 404 an unknown
-item, 409 not now, for example while engaged, 500 a file error, 503 no
-hardware) and `{"detail": {"code": <catalogue key>, ...}}`, which the page
-shows in its language. Each live state carries `available` (there is one),
+item, 409 not now, for example while engaged, 500 a file error) and
+`{"detail": {"code": <catalogue key>, ...}}`, which the page shows in its
+language. Each live state carries `available` (there is one),
 `stale` (missing, or older than that state's limit) and `age_s`.
 
 | Route | What it does |
 | --- | --- |
 | `GET /api/status` | the manager's process states and the backlight; `?versions=1` adds each binary's build, which the header asks for only while its process list is open |
-| `GET /api/params` | parameter groups, current values, defaults and descriptions |
+| `GET /api/params` | parameter groups, current values, defaults, limits and units |
 | `PATCH /api/params/{group}` | change values, `{"values": {...}}` |
 | `GET /api/learners` | paramsd and torqued learned values, the camera calibration, the locationd steering delay |
 | `GET /api/learners/trend` | the learned values over the last 10 minutes |
 | `POST /api/calibration/reset` | reset the camera calibration (disengaged only) |
 | `POST /api/calibration/source` | choose the calibration source, `{"use_flow": ...}` (disengaged only) |
-| `GET /api/lane_change` | the lane change in progress (waiting or changing, and its side), the speed, why a command would be refused and the board time of the reading (`board_ns`) |
+| `GET /api/lane_change` | the lane change in progress and its side, why a command would be refused, the ELM327 link and the board time of the reading (`board_ns`) |
 | `POST /api/lane_change` | start a lane change without the blinker, `{"side": "left"\|"right", "seen_ns": <board_ns of the reading the press was made on>}` (only while steering without a pause or fault, above the lane-change minimum speed, not during a lane change, and within 2 s of that reading) |
 | `GET /api/driving_model` | the driving models in `models/` (size, sha256), the choice, the one the manager gave `modeld`, and why a change would be refused |
 | `POST /api/driving_model` | choose a driving model, `{"model": ...}` (disengaged only); the manager restarts `modeld` alone |
@@ -566,10 +502,10 @@ under [`manager.py`](runtime.md#managerpy).
   vision cruise
 - [Lane-line filter](lane-line-filter.md): the steadied ego lines
 - [BEV camera](bev-camera.md): the BEV drawn from the camera's images
-- [Departure alerts](departure-alerts.md): which events alert
+- [Departure alerts](departure-alerts.md): the lead-departure and green-light
+  alerts at a stop
 - [HUD](hud.md): what `overlayd` draws on the LCD
 - [Rehearsal](rehearsal.md): replaying a recorded route through the runtime
-- [Diagnostics](diagnostics.md): checking a model swap with raw output dumps
 - [K7 Panda port](k7-panda-port.md): the CAN signals, safety modes and brake
   signals
 - [Scripts](../scripts/README.md): `manager.py` and the web console sources

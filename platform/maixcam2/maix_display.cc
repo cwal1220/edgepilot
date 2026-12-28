@@ -134,7 +134,7 @@ struct MaixDisplay::Impl {
     Framebuffer fb;
     std::vector<uint32_t> canvas;      // 세로 HUD 그림판(kHeight x kWidth)
     std::vector<uint32_t> last_dirty;  // 지난번 옮긴 칸(행마다 비트)
-    bool copy_all = true;              // 다음엔 전부 옮긴다(처음, 또는 지난번에 칸 정보 없이 옮겼다)
+    bool copy_all = true;              // 처음 한 번은 전부 옮긴다
 };
 
 namespace {
@@ -240,7 +240,7 @@ MaixDisplay::OverlayBuffer MaixDisplay::begin_overlay() {
 
 // 그림판 행마다 이번(dirty)과 지난번에 그린 칸을 합쳐, 이어진 칸끼리 한 번에 fb0로 옮긴다. 지난번
 // 칸은 이번에 지워져 0이 된 자리라 함께 옮겨야 한다.
-void MaixDisplay::end_overlay(const uint32_t *dirty, int tile_shift) {
+void MaixDisplay::end_overlay(const uint32_t *dirty) {
     Framebuffer &fb = impl_->fb;
     constexpr int kRowBytes = kHeight * 4;
     for (int y = 0; y < kWidth; ++y) {
@@ -248,16 +248,11 @@ void MaixDisplay::end_overlay(const uint32_t *dirty, int tile_shift) {
             reinterpret_cast<const uint8_t *>(impl_->canvas.data()) + static_cast<size_t>(y) * kRowBytes;
         uint8_t *dst = fb.page + static_cast<size_t>(y) * fb.line;
         uint32_t &last = impl_->last_dirty[y];
-        if (!dirty || impl_->copy_all) {
-            std::memcpy(dst, src, kRowBytes);
-            last = dirty ? dirty[y] : 0;
-            continue;
-        }
-        for_each_tile_run(dirty[y] | last, [&](int first, int end) {
-            const int x0 = (first << tile_shift) * 4, x1 = std::min(kRowBytes, (end << tile_shift) * 4);
+        for_each_tile_run(impl_->copy_all ? ~0U >> 1 : dirty[y] | last, [&](int first, int end) {
+            const int x0 = (first << kHudTileShift) * 4, x1 = std::min(kRowBytes, (end << kHudTileShift) * 4);
             std::memcpy(dst + x0, src + x0, static_cast<size_t>(x1 - x0));
         });
         last = dirty[y];
     }
-    impl_->copy_all = !dirty;
+    impl_->copy_all = false;
 }

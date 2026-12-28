@@ -44,8 +44,6 @@ constexpr char kCameraJpegTopic[] = "/edgepilot_camera_jpeg";
 // ---- 크기 ----
 constexpr unsigned kFrameSlots = 8;
 constexpr unsigned kMaxProcesses = 12;
-constexpr unsigned kAiWidth = kDefaultAiWidth;
-constexpr unsigned kAiHeight = kDefaultAiHeight;
 constexpr unsigned kAiFrameBytes = kAiWidth * kAiHeight * 3 / 2;
 constexpr unsigned kCanBatchMaxFrames = 256;
 constexpr unsigned kCanQueueSlots = 64;
@@ -358,7 +356,7 @@ struct IpcCanFrame {
     uint8_t data[64] = {};
 };
 // IpcCanFrame.flags(녹화된 RecordedCanFrame.flags도 같다). USB 와이어 형식(panda_can_codec)과 비트 순서가 다르다.
-constexpr uint32_t kCanFrameReturned = 1U << 0;  // Panda가 돌려준 송신 에코
+constexpr uint32_t kCanFrameReturned = 1U << 0;  // Panda가 돌려준 송신 에코. pandad가 버리므로 지금은 싣지 않는다
 constexpr uint32_t kCanFrameRejected = 1U << 1;  // Panda safety가 거부한 송신
 
 struct CanBatch {
@@ -466,6 +464,9 @@ constexpr uint32_t kHudFlagBlinkerRequestRight = 1U << 19;
 // 법칙의 토크는 요청을 PID보다 일찍 따르고, 배운 지연은 MPC와 PID가 조향할 때 쓴다.
 constexpr uint32_t kHudFlagLaneKeeping = 1U << 20;
 
+// ControlState.departure_alert_type
+enum class DepartureAlertType : uint32_t { None = 0, LeadDeparted = 1, GreenLight = 2 };
+
 struct ControlState {
     uint64_t timestamp_ns = 0;
     uint32_t enabled = 0;
@@ -559,7 +560,7 @@ struct LearnerState {
     float max_resets = 0.0f;
     int32_t total_bucket_points = 0;
     int32_t cal_perc = 0;
-    float road_bank_lat_accel = 0.0f;  // 기존 편경사 추정(비교용)
+    float road_bank_lat_accel = 0.0f;  // 쓰지 않는다. 2026-12-28 전의 녹화에는 직선에서 잰 편경사가 있다
     // 학습기 사전값. controlsd 시작 때 파라미터에서 고정된다.
     float prior_steer_ratio = 0.0f;
     float prior_lat_accel_factor = 0.0f;
@@ -626,10 +627,13 @@ constexpr uint32_t kLocalizationInvalidGyro = 1U << 1;
 constexpr uint32_t kLocalizationInvalidCamera = 1U << 2;
 constexpr uint32_t kLocalizationCameraGuarded = 1U << 3;
 
+// 조향 지연 추정의 상태(LocalizationState.lag_status)
+enum class LateralLagStatus : uint32_t { Unestimated = 0, Estimated = 1, Invalid = 2 };
+
 struct LocalizationState {
     uint64_t timestamp_ns = 0;  // 추정 시각 = 마지막 IMU 샘플 시각(CLOCK_BOOTTIME)
     uint32_t flags = 0;
-    uint32_t lag_status = 0;               // LateralLagStatus: 0 미추정, 1 추정, 2 무효
+    uint32_t lag_status = 0;               // LateralLagStatus
     float orientation_calib[3] = {};       // roll(오른쪽 아래 +), pitch, yaw
     float orientation_std[3] = {};         // 기기 좌표계 표준편차
     float angular_velocity_calib[3] = {};  // rad/s

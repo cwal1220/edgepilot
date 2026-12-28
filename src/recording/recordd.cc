@@ -29,8 +29,9 @@ namespace {
 
 volatile sig_atomic_t g_stop = 0;
 constexpr unsigned kRecordingFps = 20;
-// recording.json 의 bitrate_bps 가 없을 때의 기본값.
-constexpr unsigned kRecordingBitrate = 8000000;
+// 10 Mbit/s를 넘기면 스테이징 상한(recording_writer.cc의 160 MiB)에 옮기는 중인 세그먼트와 쓰는 중인 세그먼트가 함께
+// 들어가지 않아 세그먼트마다 기록이 멈춘다(SD로 3 MiB/s 옮길 때)
+constexpr unsigned kRecordingBitrate = 8'000'000;
 constexpr uint64_t kConfigPollIntervalNs = 250'000'000ULL;
 constexpr uint64_t kMaximumFrameAgeNs = 100'000'000ULL;
 constexpr uint64_t kStatePublishIntervalNs = 500'000'000ULL;
@@ -38,30 +39,18 @@ constexpr uint64_t kEncoderDrainTimeoutNs = 500'000'000ULL;  // 녹화를 닫을
 constexpr uint64_t kLogIntervalNs = 1'000'000'000ULL;
 constexpr unsigned kIdleSleepUs = 100000;  // 기록이 꺼진 동안의 대기(CAN 로그 큐 64칸 = 640 ms보다 짧게)
 
-// params/recording.json(웹 콘솔이 쓴다). 녹화 on/off와 비트레이트.
+// params/recording.json(웹 콘솔과 HUD가 쓴다)
 struct RecordingSettings {
     bool enabled = false;
-    int bitrate_bps = static_cast<int>(kRecordingBitrate);
 };
 
 constexpr JsonBoolField<RecordingSettings> kRecordingBools[] = {{"enabled", &RecordingSettings::enabled}};
-// 허용 범위(벗어나면 클램프). 웹 콘솔의 min/max와 같아야 한다(check_web_console.py가 대조). 상한 10 Mbit/s는
-// 스테이징 상한(recording_writer.cc의 160 MiB) 안에 옮기는 중인 세그먼트와 쓰는 중인 세그먼트가 함께 들어가는 값이다
-// (SD로 3 MiB/s 옮길 때 최대 약 134 MiB). 그 위로는 세그먼트마다 기록이 멈췄다.
-constexpr JsonIntField<RecordingSettings> kRecordingInts[] = {
-    {"bitrate_bps", 1000000, 10000000, &RecordingSettings::bitrate_bps},
-};
 
 // 잘못된 파일이면 false와 error이고 settings는 그대로다.
 bool load_recording_settings(const std::string &path, RecordingSettings *settings, std::string *error) {
     RecordingSettings loaded;
     if (!load_json_param_file(
-            path,
-            [&loaded](const JsonValue &root) {
-                parse_json_fields(root, kRecordingBools, &loaded);
-                parse_json_fields(root, kRecordingInts, &loaded);
-            },
-            error))
+            path, [&loaded](const JsonValue &root) { parse_json_fields(root, kRecordingBools, &loaded); }, error))
         return false;
     *settings = loaded;
     return true;
@@ -76,11 +65,6 @@ int main() {
     try {
         const std::string config_path = param_path("recording.json");
         const std::string recording_root = env_string("EDGEPILOT_RECORD_ROOT", "recordings");
-        // 인코더는 시작할 때 한 번만 열리므로 비트레이트는 기동 시점 값이다(웹에서 바꾸면 recordd 재시작부터).
-        // 파일 오류는 아래 설정 확인이 알린다.
-        RecordingSettings startup_settings;
-        load_recording_settings(config_path, &startup_settings, nullptr);
-        const unsigned recording_bitrate = static_cast<unsigned>(startup_settings.bitrate_bps);
 
         FrameRing frame_ring;
         while (!g_stop && !frame_ring.open(false)) {
@@ -105,9 +89,9 @@ int main() {
         }
 
         VideoEncoder encoder(static_cast<int>(frame_ring.width()), static_cast<int>(frame_ring.height()), kRecordingFps,
-                             recording_bitrate);
+                             kRecordingBitrate);
         RecordingWriter writer(recording_root, params_dir(), frame_ring.width(), frame_ring.height(), kRecordingFps,
-                               recording_bitrate);
+                               kRecordingBitrate);
 
         // 인코더는 넣은 순서대로 내놓는다. 패킷의 frame_id로 넣을 때의 메타데이터를 찾는다.
         std::array<RoadAiFrame, 16> in_flight{};
@@ -180,31 +164,28 @@ int main() {
                 const uint64_t frame_now_ns = monotonic_now_ns();
                 const uint64_t age_ns =
                     frame_now_ns >= frame.timestamp_ns ? frame_now_ns - frame.timestamp_ns : UINT64_MAX;
-                if (frame.slot < frame_ring.slot_count() && frame.width == frame_ring.width() &&
-                    frame.height == frame_ring.height()) {
-                    if (age_ns <= kMaximumFrameAgeNs) {
-                        // 슬롯(CMM)을 IVPS로 인코더 버퍼에 복사한다. CPU는 픽셀을 만지지 않는다.
-                        uint64_t slot_seq = 0;
-                        const unsigned long long phys = frame_ring.slot_phys(frame.slot);
-                        if (phys == 0 || !frame_ring.read_begin(frame.slot, frame.frame_id, &slot_seq)) {
-                            ++frame_sync_failures;
-                        } else {
-                            in_flight[frame.frame_id % in_flight.size()] = frame;
-                            bool torn = false;
-                            const bool submitted = encoder.submit(phys, frame.frame_id, [&] {
-                                torn = !frame_ring.read_still_valid(frame.slot, frame.frame_id, slot_seq);
-                                return !torn;
-                            });
-                            if (submitted)
-                                warmed = true;
-                            else if (torn)
-                                ++frame_sync_failures;
-                            else
-                                ++dropped_frames;
-                        }
+                if (age_ns <= kMaximumFrameAgeNs) {
+                    // 슬롯(CMM)을 IVPS로 인코더 버퍼에 복사한다. CPU는 픽셀을 만지지 않는다.
+                    uint64_t slot_seq = 0;
+                    const unsigned long long phys = frame_ring.slot_phys(frame.slot);
+                    if (phys == 0 || !frame_ring.read_begin(frame.slot, frame.frame_id, &slot_seq)) {
+                        ++frame_sync_failures;
                     } else {
-                        ++stale_frames;
+                        in_flight[frame.frame_id % in_flight.size()] = frame;
+                        bool torn = false;
+                        const bool submitted = encoder.submit(phys, frame.frame_id, [&] {
+                            torn = !frame_ring.read_still_valid(frame.slot, frame.frame_id, slot_seq);
+                            return !torn;
+                        });
+                        if (submitted)
+                            warmed = true;
+                        else if (torn)
+                            ++frame_sync_failures;
+                        else
+                            ++dropped_frames;
                     }
+                } else {
+                    ++stale_frames;
                 }
             } else if (!need_video_frame) {
                 // 기록이 꺼진 동안은 설정(250 ms마다)과 CAN 로그 큐(64칸, 10 ms마다 한 묶음)만 비우면 되므로 길게
@@ -216,7 +197,7 @@ int main() {
             while (can_log_sub.pop(&can_batch)) writer.write_can(RecordType::CanRx, can_batch);
             while (sendcan_log_sub.pop(&can_batch)) writer.write_can(RecordType::CanTx, can_batch);
 
-            if (writer.requested_enabled()) states.record(writer, false);
+            if (writer.requested_enabled()) states.record(writer);
 
             if (now_ns >= next_log_ns) {
                 next_log_ns = now_ns + kLogIntervalNs;

@@ -14,10 +14,9 @@
 #include "controls/lateral_target.h"
 #include "panda/panda_protocol.h"
 
-// pandad가 거는 safety 모드(매니저의 EDGEPILOT_PANDA_SAFETY 기본값 hyundaiCommunity, _PARAM 0). 다른 모드면 결합하지
-// 않는다. 매니저 기본값과의 대조는 check_web_console.py가 한다.
+// pandad가 보낼 때(EDGEPILOT_PANDA_TX) 거는 safety 모드. 다른 모드면 결합하지 않는다.
 constexpr uint32_t kExpectedPandaSafetyModel = kPandaSafetyHyundaiCommunity;
-constexpr uint32_t kExpectedPandaSafetyParam = 0;
+constexpr uint32_t kExpectedPandaSafetyParam = kPandaSafetyParam;
 constexpr uint64_t kPandaStateTimeoutNs = 1'100'000'000ULL;
 constexpr uint64_t kPandaHealthHoldNs = 100'000'000ULL;
 constexpr uint64_t kPathInvalidHoldNs = 150'000'000ULL;

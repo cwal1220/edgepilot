@@ -74,8 +74,7 @@ has to follow it before the next sentence.
 
 `gpsd` (`src/gps`) is started by the manager except in rehearsal mode. It:
 
-- opens `/dev/ttyS2` raw at 115200 8N1, read only (`EDGEPILOT_GPS_PORT` names
-  another tty);
+- opens `/dev/ttyS2` raw at 115200 8N1, read only;
 - groups each burst of sentences (one a second) into one fix
   (`NmeaAssembler`, `gps/nmea.h`): RMC gives the fix state, position, speed,
   course and date; GGA the altitude; GST the position error. A pause of 20 ms
@@ -187,27 +186,15 @@ In Python, `recording_reader.iter_states(route, RECORD_GPS_LOCATION)` gives
 the records as `GPS_LOCATION` rows; drop the rows with `GPS_NO_FIX` before
 using a position.
 
-## Tests
+## Evidence
 
-- `gtest_nmea`: the checksum (against sentences the module sent), a fix burst
-  with every field, south and west with missing fields, bursts without a fix,
-  a repeated sentence ending a burst, bad lines, and when the clock steps.
-- `gtest_hud_state`: a fix, a burst without one, and a stopped `gpsd` on the
-  HUD.
-- `gtest_recording`: `StateRecorder` writes the GPS snapshot like the other
-  states, and the readers take version 14 and 15 files but not older or newer
-  ones.
-- `check_recording_reader.py`: the Python `GPS_LOCATION` layout, flags and
-  source values against `ipc_messages.h`.
-- Desk check on 2026-12-10, indoors with no satellite in view: the module
-  sent only GGA, RMC and GST, with empty fields, every second; `gpsd`
-  published 60 bursts a minute as `kGpsNoFix` (one bad line, the partial
-  first line at start), and the HUD showed the satellite white with a slash.
-  The clock step is still untested: it waits for a fix in the car
-  ([The module](#the-module)).
+Desk check on 2026-12-10, indoors with no satellite in view: the module sent
+only GGA, RMC and GST, with empty fields, every second; `gpsd` published 60
+bursts a minute as `kGpsNoFix`, and the HUD showed the satellite white with a
+slash. The clock step is still untested: it waits for a fix in the car
+([The module](#the-module)).
 
 ## Related
 
 - [Runtime](runtime.md#gpsd): `gpsd` among the other processes
 - [Recording](recording.md): the event log and its versions
-- [Runtime options](runtime-options.md#gps): `EDGEPILOT_GPS_PORT`

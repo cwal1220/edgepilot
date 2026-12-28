@@ -5,7 +5,6 @@
 
 #include "common/ipc_messages.h"
 #include "common/projection.h"
-#include "controls/departure_alert.h"
 
 #include <limits>
 #include <string>

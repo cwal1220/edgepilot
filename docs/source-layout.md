@@ -45,7 +45,7 @@ it runs.
 | `src/obd/` | features over the OBD-II port's ELM327 (`obdd`): today the turn signal through the gateway | `obd` | `obdd` |
 | `src/panda/` | the panda USB bridge (`pandad`) | `panda` | `pandad`, `panda_flash` (tool) |
 | `src/controls/` | `controlsd`: lateral controller, vision cruise, departure alerts, the tick | `control_core`, `controls` | `controlsd` |
-| `src/planning/` | lateral planner, desire helper, lateral MPC | `planning` | |
+| `src/planning/` | lateral planner, lane keeping law, desire helper, lateral MPC | `planning` | |
 | `src/learners/` | paramsd and torqued (run inside `controlsd`) | `learners` | |
 | `src/localization/` | locationd and lagd, the board IMU reader (`imud`) | `localization` | `imud`, `locationd` |
 | `src/gps/` | the GPS module reader (`gpsd`) and its NMEA parser | `gps` | `gpsd` |
@@ -90,50 +90,12 @@ flowchart TB
     class common,utils_json,car proc
 ```
 
-The other libraries build on `common`; `localization` and `model` also link
-`utils_json`:
+The other libraries build on `common`; `localization`, `model` and `hud` also
+link `utils_json`, and `hud` links `hud_state`. `alert_tones` and `obd` link
+nothing.
 
-```mermaid
-flowchart LR
-    hud --> hud_state
-    hud_state --> common
-    recording --> common
-    panda -.-> common
-    localization --> common
-    localization --> utils_json
-    model --> common
-    model --> utils_json
-    classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
-    classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
-    class localization,model compute
-    class common,utils_json,hud,hud_state,recording,panda proc
-```
-
-`alert_tones` links nothing, and on the board `alert_sound` links it. The
-board processes link `build_version`.
-
-A few headers are read across that order for their enums, constants and
-default values only:
-
-```mermaid
-flowchart LR
-    hud_state["hud_state"] -.-> ctl["controls/departure_alert.h<br>control_block.h, control_params.h"]
-    hud["hud<br>hud_renderer.cc, hud_cards.cc"] -.-> can["car/can_frame.h"]
-    hud -.-> cal["model/calibration_online.h"]
-    hud -.-> lag["localization/lateral_lag.h"]
-    controls["controls<br>controls_tick.cc"] -.-> lag
-    panda["panda<br>panda_firmware.cc"] -.-> can
-    classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
-    classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
-    class controls compute
-    class hud_state,hud,panda,ctl,can,cal,lag proc
-```
-
-`panda_firmware.cc` reads `car/can_frame.h`, the HUD reads
-`controls/departure_alert.h`, `controls/control_block.h`,
-`controls/control_params.h`, `car/can_frame.h`, `model/calibration_online.h`
-and `localization/lateral_lag.h`, and `controls_tick.cc` reads
-`localization/lateral_lag.h`. Those uses stay header-only; calling a function
+A few headers are read across that order for their enums and constants only,
+such as `car/can_frame.h` by the HUD and `panda_firmware.cc`. Calling a function
 defined in one of those libraries means linking it.
 
 ## Board processes
@@ -141,25 +103,7 @@ defined in one of those libraries means linking it.
 Each folder's `CMakeLists.txt` defines its processes in the board build only,
 through `configure_board_target`, which also links `build_version`, `pthread`,
 `dl` and `rt`. The processes that reach a hardware engine do it through a
-`platform/maixcam2` library:
-
-```mermaid
-flowchart LR
-    camerad["camerad<br>src/camera"] --> media["maixcam2_media<br>camera, display, touch"]
-    overlayd["overlayd<br>src/hud"] --> media
-    modeld["modeld<br>src/model"] --> gdc["maixcam2_gdc<br>input warp"]
-    modeld --> ive["maixcam2_ive<br>flow pyramid, LK"]
-    replayd["replayd<br>src/recording"] --> gdc
-    replayd --> vdec["maixcam2_vdec<br>H.264 decoder"]
-    recordd["recordd<br>src/recording"] --> venc["maixcam2_venc<br>H.264 encoder"]
-    streamd["streamd<br>src/camera"] --> jpeg["maixcam2_jpeg<br>JPEG encoder"]
-    classDef pixel fill:#e7f5f4,stroke:#1f9e9a,color:#1f2328
-    classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
-    classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
-    class camerad,overlayd,media,gdc,ive,vdec,venc,jpeg pixel
-    class modeld compute
-    class replayd,recordd,streamd proc
-```
+`platform/maixcam2` library.
 
 What each process links:
 
@@ -178,8 +122,6 @@ What each process links:
 | `recordd` | `src/recording` | `common`, `recording`, `utils_json` | `maixcam2_venc` |
 | `replayd` | `src/recording` | `common`, `recording` | `maixcam2_vdec`, `maixcam2_cmm` |
 | `streamd` | `src/camera` | `common` | `maixcam2_jpeg` |
-
-`-DEDGEPILOT_BUILD_PANDA=OFF` leaves out `pandad` and `panda_flash`.
 
 ## A frame through the folders
 
@@ -251,7 +193,7 @@ Libraries `common` and `utils_json`, and the object library `build_version`.
   crop shared by `overlayd` and `projection`.
 - `ipc_messages.h`: every message that crosses `/dev/shm`. It holds the topic
   names, magics, channel headers, and the state snapshots (`ModelState`,
-  `ControlState`, `PandaState`, …) with their `static_assert`s. Recording v13
+  `ControlState`, `PandaState`, …) with their `static_assert`s. The recording
   stores the state snapshots as-is, so their layouts are pinned here and tied
   to `kRecordingVersion` (that assert sits in `state_recorder.cc`). Code that
   only reads or fills a message includes this and nothing else.
@@ -295,9 +237,9 @@ Libraries `common` and `utils_json`, and the object library `build_version`.
   `json_value`: one value by key (a wrong type throws), `load_json_param_file`,
   and the `Json*Field` tables that the parameter loaders fill their structs
   from, one `{key, min, max, member}` row per parameter.
-- `json_value.*`: a small JSON document reader (objects, arrays, string
-  escapes, a nesting limit), part of `utils_json`. It reads every JSON file the
-  runtime loads.
+- `json_value.*`: a small JSON document reader (objects, arrays, numbers,
+  booleans; no string escapes), part of `utils_json`. It reads every JSON file
+  the runtime loads.
 - `utils_file.h`, `background_writer.h`:
   - `file_stamp` is the stat fingerprint the processes poll parameter files
     with; `read_text_file`; and `write_file_atomic` (temporary file + rename,
@@ -370,10 +312,9 @@ Libraries `control_core` and `controls`, process `controlsd`.
   block reason a disengagement, a refused engage request, the 1 s wait for
   the Panda's permission, or the disengage warning (3 s for a soft-disable
   reason; after 0.5 s of lost inputs, with a disengagement at 3 s).
-- `angle_fault_guard.*`: the 85° rule's state: counts the time above 85°,
-  turns the steer request off before the MDPS fault and decides when a
-  driver-held turn may be steered again; the upstream two-frame cut when the
-  avoidance is off.
+- `angle_fault_guard.*`: the 85° rule: counts the time above 85°, turns the
+  steer request off before the MDPS fault and decides when a driver-held turn
+  may be steered again; the upstream two-frame cut when the avoidance is off.
 - `lane_change_request.h`: reads and removes the web console's lane-change
   command file; `controlsd` hands the side to `ControlsTick`, which gives it
   to the planner with the next model frame.
@@ -444,6 +385,9 @@ Library `planning`.
   curvature with a quarter of the measured curvature mixed in, and its
   rotation radius is the measured camera lever, capped at 1.5 m (the cap
   holds below about 60 km/h).
+- `lane_split.*`: which line the lane path keeps to while an edge lane widens
+  and splits, and the share of that path in Laneless mode beside a left pocket.
+  See [Lane splits](lateral-control.md#lane-splits).
 - `lane_line_filter.*`: smooths the two ego lane lines over time for the
   planner: the last filtered lines moved by the car's own motion, blended with
   the new frame. See [Lane-line filter](lane-line-filter.md).
@@ -515,7 +459,7 @@ Library `model`, process `modeld`.
 - `modeld.cc`: the model process. It takes the newest ring frame, runs one
   frame, and publishes `ModelState`.
 - `supercombo_model.*`: loads the axmodel, enforces the input/output contract,
-  runs the GDC (or CPU) warp into the image histories, fills the temporal
+  runs the GDC warp into the image histories, fills the temporal
   inputs, and runs one frame. `run_frame_phys` reads a ring slot by physical
   address and drops the frame if it was overwritten during the warp.
 - `ax_engine_session.*`, `ax_engine_api.h`: a minimal `libax_engine` session
@@ -533,13 +477,10 @@ Library `model`, process `modeld`.
   host.
 - `yuv6_pack.h`: unpacks an NV12 view into the YUV6 planes, with NEON where
   the CPU has it; the GDC warp uses it.
-- `model_input_transform.*`: the CPU input warp: direct
-  `NV12 -> calibrated warped YUV6`, fusing homography sampling and YUV6
-  packing through a compact fixed-point LUT. Also produces the projection
-  matrices the GDC warp uses.
-- `calibration_service.*`, `calibration_online.*`: wrap pose-based online
-  calibration, manual override, projection policy, and the model-input
-  calibration feedback loop.
+- `model_input_transform.*`: the two homographies (model pixel to camera pixel)
+  the GDC warp uses, from the calibration and the camera mount.
+- `calibration_service.*`, `calibration_online.*`: the pose-based online
+  calibration and the model-input calibration feedback loop.
   - `calibration_online` is a plain port of upstream `calibrationd`. The
     service feeds it only while its own value drives the warp.
   - The service reads the flow calibrator through the `FlowSource` interface
@@ -604,8 +545,8 @@ Libraries `hud_state`, `hud` and `alert_tones`, and on the board
   touchscreen.
 - `hud_renderer.*`, `hud_scene.cc`, `hud_cards.cc`, `hud_draw.h`,
   `hud_canvas.*`, `hud_font.*`: draw the 640x480 HUD into a straight-alpha BGRA
-  buffer (landscape coordinates; `HudOrientation` maps them onto the portrait
-  panel buffer).
+  buffer (landscape coordinates; the canvas maps them onto the portrait panel
+  buffer).
   - **What it draws.** State border, speed with yellow turn-signal/hazard
     chevrons, set speed (with the vision cruise `SET` speed) and gear cards,
     steering mode and the lane change in progress, an `AUTO HOLD` badge under
@@ -681,14 +622,14 @@ the event log are described in [Recording](recording.md).
 - `recording_format.h`, `recording_writer.*`, `state_recorder.*`: the
   event-log writer and on-disk contract that `recordd` writes.
   - `StateRecorder` copies each new state snapshot (model, control, Panda,
-    learner, IMU, locationd) into the log, attaching to a channel once its
+    learner, IMU, locationd, GPS) into the log, attaching to a channel once its
     producer has created it.
   - `gtest_recording` pins the layout and the state recording.
   - `recording_format.h` (`kRecordingVersion`, the `EDGELOG1` / `EDGEIDX1`
     headers and the earlier magics that recordings up to v8 carry, record
     types) is mirrored by `tools/model/recording_reader.py`.
 - `event_log_reader.h`: the one C++ reader of `events/NNN.bin`, shared by
-  `replayd` and the replay and dataset tools. It checks the magic, skips
+  `replayd` and the replay tools. It checks the magic, skips
   `header_size`, and stops without resyncing at a truncated tail (record type
   out of range, a payload over 1 MiB, or a short header or payload), which
   `truncated()` reports.
@@ -745,8 +686,9 @@ builds and signs it; `panda_version.py` names a build by its sources. See
 
 `platform/maixcam2/` keeps the AX and MaixCDK headers out of `src/`. It builds
 only in the board build, against `deps/ax630` from
-`scripts/fetch_maixcam2_sdk.sh`, as the `maixcam2_media`, `maixcam2_gdc`,
-`maixcam2_ive`, `maixcam2_venc` and `maixcam2_vdec` libraries.
+`scripts/fetch_maixcam2_sdk.sh`, as the `maixcam2_cmm`, `maixcam2_media`,
+`maixcam2_gdc`, `maixcam2_ive`, `maixcam2_venc`, `maixcam2_vdec` and
+`maixcam2_jpeg` libraries.
 
 - `maix_camera.*`: opens the camera (VI) through `libmaixcam_lib`'s
   `ax_middleware` classes, AI-ISP always on, sensor at the requested fps with
@@ -776,9 +718,8 @@ only in the board build, against `deps/ax630` from
   share.
 - `maix_gdc_warp.*`: the model input warp on the IVPS GDC (`AX_IVPS_Dewarp`,
   perspective): two 512x256 views from a ring slot's physical address into one
-  output block, unpacked to YUV6 at two destinations (the image history and
-  the model input). Uses only MSP SDK headers, not the middleware, so the NPU
-  process initialises AX SYS once.
+  output block, unpacked to YUV6 in the image history. Uses only MSP SDK
+  headers, not the middleware, so the NPU process initialises AX SYS once.
 - `maix_ive_flow.*`: the flow calibrator's hardware part.
   - Each frame's 1/2 and 1/4 levels come from one VPP call on `modeld`'s own
     IVPS queue. The full level is the ring slot itself.
@@ -800,11 +741,10 @@ only in the board build, against `deps/ax630` from
 - `scripts/manager.py`: minimal supervisor and heartbeat publisher
   ([Runtime](runtime.md)). It is intentionally not a full openpilot manager
   clone. It stops the stock launcher, switches USB-C to host for the Panda,
-  and one table in start order decides which processes run
-  (`EDGEPILOT_ENABLE_CONTROL`, `EDGEPILOT_ENABLE_PANDA`,
-  `EDGEPILOT_ENABLE_WEB_CONSOLE`) and with what nice value.
-- `scripts/web_console/`: the web console (`EDGEPILOT_ENABLE_WEB_CONSOLE`,
-  `python3 -m web_console`; [Web console](runtime-options.md#web-console)).
+  and starts the processes from one table in start order, each with its nice
+  value.
+- `scripts/web_console/`: the web console (`python3 -m web_console`;
+  [Web console](runtime-options.md#web-console)).
   `console_server.py` is the FastAPI app and its routes; each card or tab has
   its own module behind it:
   - `param_store.py` and `param_metadata.py`: the parameter files, their
@@ -854,6 +794,7 @@ only in the board build, against `deps/ax630` from
     cache, the per-frame triangle and instance batches, the shared fog
     uniforms and the shaders), `bev_geometry.js` (the stateless geometry
     writers: bands, the path corridor, curbs, arrows and polyline reading),
+    `bev_cards.js` (the lead and departure cards beside the view),
     `bev_road.js` (the road height the BEV draws on, collected as the car
     drives), `bev_ego.js` (the ego car; today a black 2017 K7 Hybrid made in
     code) with `bev_ego_shape.js` (its body surface, whose measured numbers are
@@ -893,7 +834,7 @@ only in the board build, against `deps/ax630` from
   / `ipc_messages.h` for the analysis tools; `lane_benchmark.py` (model lanes
   against the stock camera's `LKA14`) and `drive_summary.py` (the per-drive
   review) build on it. `model_warp.py` is a NumPy
-  port of the CPU input warp. See [Model tools](../tools/model/README.md).
+  version of the input warp. See [Model tools](../tools/model/README.md).
 - `tools/control/make_can_golden.py`: the bytes of the frames edgepilot sends
   and the torque limiter, built with a local opendbc's packer and upstream
   formulas → `tests/hyundai_can_golden.h` for `gtest_car`.
@@ -931,6 +872,6 @@ only in the board build, against `deps/ax630` from
 - [Style guide](style-guide.md): how code, comments, documents and diagrams are
   written
 - [Host tests](../tests/README.md): what each `tests/gtest_*.cc` covers
-- [Diagnostic tools](../diagnostics/README.md): the replay, dataset and HUD
+- [Diagnostic tools](../diagnostics/README.md): the replay and HUD
   tools in `diagnostics/`
 - [Scripts](../scripts/README.md): the build, deploy and board-side scripts

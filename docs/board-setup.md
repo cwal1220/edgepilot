@@ -166,8 +166,8 @@ missing. Check the `libmaixcam_lib.so` link after any apt run
 
 The stock UI (`launcher.service`) and the apps it starts from `/maixapp/apps/`
 use about 30% CPU and hold the camera and NPU. `manager.py` stops both before
-starting the runtime unless `EDGEPILOT_STOP_LAUNCHER=0`. It does not restart
-them on exit; `systemctl start launcher.service` brings the stock UI back.
+starting the runtime. It does not restart them on exit; `systemctl start
+launcher.service` brings the stock UI back.
 
 `scripts/install_autostart.sh` disables the launcher at boot and starts the
 runtime in its place ([Boot autostart](runtime.md#boot-autostart)). It also
@@ -201,6 +201,9 @@ Then install the service from the host:
 ```sh
 scripts/install_elm327.sh <address> root@<board-ip>
 ```
+
+Last, turn on the OBD connection on the web console's Device settings tab
+(`obd_enabled`, off by default): `obdd` stops the service while it is off.
 
 - It needs `bluetooth.service`, which the boot tuning keeps on
   ([Boot time](boot-time.md#what-the-tuning-changes)).
@@ -258,8 +261,6 @@ partition (SD card in another machine, filesystem unmounted).
 - [Boot time](boot-time.md): the boot tuning, and what a freshly flashed image
   needs
 - [Runtime](runtime.md): the manager, the boot service and the stock launcher
-- [Runtime options](runtime-options.md): `EDGEPILOT_STOP_LAUNCHER` and the
-  other switches
 - [Scripts](../scripts/README.md): the scripts used above
 
 [sipeed-os]: https://wiki.sipeed.com/hardware/en/maixcam/maixcam2_os.html

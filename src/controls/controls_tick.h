@@ -7,8 +7,7 @@
 //   update_params(바뀌었으면) → on_can_batch(...) → on_model(새 모델이면) → on_panda → on_localization →
 //   update → [main: ControlState 발행, CAN 송신] → update_learners → [main: 학습 저장, LearnerState 발행]
 // - 플래너는 on_model에서 이번 틱 CAN이 반영된 차량 상태와 직전 틱의 실제 곡률·active를 받아 그 자리에서
-//   계산하고, 같은 틱의 update가 그 결과를 쓴다(평균 약 0.1 ms, MPC는 반복 없는 고정 연산; 2026-10-13 보드).
-//   예전에는 작업 스레드가 계산해 새 플랜이 한 틱(10 ms) 늦게 쓰였고, 재생 도구·검사와도 그만큼 달랐다.
+//   계산하고, 같은 틱의 update가 그 결과를 쓴다(보드에서 평균 약 0.1 ms, MPC는 반복 없는 고정 연산이다).
 // - update의 now_ns는 공유 상태를 다 읽은 직후의 시각이다(그 사이 발행된 모델도 신선하게 본다). 컨트롤러는 plan 나이도
 //   이 시각으로 잰다.
 // - 학습기 갱신은 송신 뒤라 적합·직렬화 틱이 CAN 송신을 늦추지 않고, 결과는 다음 틱의 컨트롤러가
@@ -28,8 +27,8 @@
 #include <optional>
 #include <string>
 
-// 결합·해제·거부 이벤트 id(ControlsTick::update_events가 갱신하고 전이를 로그에 남긴다). id는 0을 건너뛰어 HUD가 새
-// 이벤트를 구분한다.
+// 결합·해제·거부 이벤트 id(ControlsTick::update_events가 갱신하고 전이를 로그에 남긴다). HUD는 id가 바뀌면 새 이벤트로
+// 본다. 0은 아직 없음이다.
 struct EngageEvents {
     uint32_t engage_id = 0;
     uint32_t disengage_id = 0;
@@ -96,8 +95,6 @@ public:
     const LateralLearners &learners() const { return learners_; }
     LateralController &controller() { return controller_; }
     const LateralController &controller() const { return controller_; }
-    // 재생 도구의 --lane-filter(LateralPlanner::set_lane_filter_weight)
-    LateralPlanner &planner() { return planner_; }
 
 private:
     // update의 단계들. 입력은 멤버(이번 틱 상태)에서 읽고, 인자는 update의 지역값이다.
@@ -109,7 +106,6 @@ private:
     LearnerState make_learner_state() const;
     const SteeringParams &steering() const { return controller_.config().steering_params; }
 
-    AdaptiveCruiseParams cruise_;
     LateralPlanner planner_;
     LateralController controller_;
     LateralLearners learners_;

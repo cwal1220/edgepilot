@@ -43,10 +43,9 @@ replay tools, `lane_benchmark.py`). `gtest_recording` covers
   recording).
 - H.264 because the board's decoder only decodes H.264, so a route can be
   replayed as recorded ([Rehearsal](rehearsal.md)).
-- The video is 1280x720 at 20 fps. `bitrate_bps` in `params/recording.json`
-  sets the bitrate (1-10 Mbit/s, 8 Mbit/s when it is missing); it is read
-  once, when `recordd` starts. The top is what the tmpfs staging cap holds:
-  a closed segment still being moved plus the one being written.
+- The video is 1280x720 at 20 fps and 8 Mbit/s (`kRecordingBitrate`). The
+  tmpfs staging cap holds up to 10 Mbit/s: a closed segment still being moved
+  plus the one being written.
 
 ## Starting and stopping a route
 
@@ -269,52 +268,16 @@ Then one 40 B record per frame: `frame_id`, `capture_timestamp_ns`,
 ## Versions
 
 The version is `kRecordingVersion` in `src/recording/recording_format.h`. It
-changes with any recorded layout. On 2026-10-19 every kept recording was
-rewritten to version 14 (below), so no reader carries the older layouts any
-more. Version 15 only added a record type, so the readers read versions 14 and
-15 (`kOldestReadableRecordingVersion`): a version 14 route is a version 15
-route without GPS.
+changes with any recorded layout. The readers read versions 14 and 15
+(`kOldestReadableRecordingVersion`): version 15 (2026-12-02) only added the GPS
+record, type 9, so a version 14 route is a version 15 route without GPS.
 
-| Version | Change |
-| ---: | --- |
-| 1–4 | the earlier board's layouts; no such recording is kept |
-| 5 | `LearnerState` added; `ModelState` 3256 B |
-| 6 | the plan yaw and yaw rate that laneless mode steers from |
-| 7 | the camera mount the warp used for that frame |
-| 8 | the model's pedal predictions |
-| 9 | the two file magics became `EDGELOG1` and `EDGEIDX1` |
-| 10–11 | the flow calibrator's state and the warp calibration's source ([Flow calibration](flow-calibration.md)) |
-| 12–13 | the lead's expansion rate and the fused lead track ([Lead flow](lead-flow.md)) |
-| 14 | `ModelState` drops what can be derived and the unread brake predictions (2648 B) |
-| 15 | the GPS record, type 9 (2026-12-02) |
-
-### Rewritten recordings
-
-The 33 routes kept on 2026-10-19 (versions 5 to 13) were rewritten to version
-14 by a one-off tool kept outside the repository
-(`~/Documents/ax630/tools/recording_v14_migration`), checked record by record
-against the old files and by replaying both, and the old files kept aside. The
-tool:
-
-- rewrote `ModelState` into the version 14 layout. Fields a version did not
-  have are zero, except the camera mount before version 7 (0 m, 1.22 m) and
-  the calibration source before version 11 (the pose calibrator, its estimate
-  the recorded calibration);
-- dropped the Panda's echoes from `CanRx` (159 million frames, half the event
-  log) and the type 9 records of 2026-10-15 to 10-18, the removed lane-line
-  plugin's results (type 9 is the GPS record since version 15);
-- gave `ControlState.hud_flags` today's meaning: before 2026-10-09 bit 11 was
-  the brake lights and bits 9 and 10 a turn desire, and bit 10 was the removed
-  Lanebow path mode on 2026-10-16 to 10-18. It also zeroed the bytes after the
-  end of the two block-name strings and the tail field;
-- removed `params/driving.json` (retired on 2026-10-09) and turned the
-  `path_mode` of the 2026-10-15 to 10-18 `steering.json` copies into
-  `laneless_mode`.
-
-`replay_controls`, `replay_planner --exact`, `replay_localization` and
-`replay_lateral_learners` give the same output on every rewritten route as the
-old build on the old files. `replay_closed_loop` differs slightly, because it
-now fits the turned lane lines back onto the fixed distance grid.
+The 33 routes kept from versions 5 to 13 were rewritten to version 14 on
+2026-10-19 by a one-off tool outside the repository
+(`~/Documents/ax630/tools/recording_v14_migration`), checked record by record.
+In them a field that the old version did not have is zero, except the camera
+mount before version 7 (0 m, 1.22 m) and the calibration source before version
+11 (the pose calibrator). `ControlState.hud_flags` has today's meaning.
 
 ## Readers
 

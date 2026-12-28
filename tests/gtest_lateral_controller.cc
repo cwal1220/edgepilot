@@ -81,7 +81,7 @@ TEST(LateralController, BrakingDoesNotDisengage) {
 
 // K7 MDPS는 steer 요청이 켜진 채 85도 위에 0.98초 넘게 머물면 토크와 무관하게 fault를 낸다
 // (2026-09-18 실측). 85도 위에서도 컨트롤러 토크를 끊기 직전까지 줄이지 않고 내다가, 89번째 프레임에 120 ms
-// (avoid_lkas_fault_off_frames) steer 요청을 ToiFlt 없이 끄며 토크를 그 프레임에 바로 0으로 떨어뜨리고(Panda 허용),
+// (kFaultRestFrames) steer 요청을 ToiFlt 없이 끄며 토크를 그 프레임에 바로 0으로 떨어뜨리고(Panda 허용),
 // 85도 위에서도 다시 켠다(2026-12-05: 100 ms 넘게 끄면 MDPS가 다시 받았다). 끈 동안도 조향은 이어가고 토크만
 // 0이다(HUD에 정지로 보이지 않는다). 다시 켜면 토크를 0부터 올리고 다시 센다. 그동안 MDPS가 고장을 내면 고장이
 // 풀린 뒤에도 요청이 120 ms 꺼진 뒤에 켠다.
@@ -89,7 +89,6 @@ TEST(LateralController, LargeAngleFaultAvoidance) {
     LateralControllerConfig config;
     config.force_engaged = true;
     LateralController controller(config);
-    const SteeringParams &sp = config.steering_params;
     VehicleCanState vehicle = ready_vehicle();
     vehicle.cluster_speed_raw = 72.0f;
     int frame = 0;
@@ -114,7 +113,7 @@ TEST(LateralController, LargeAngleFaultAvoidance) {
     auto expect_on = [&](const std::string &where, bool from_zero) {
         int largest = 0;
         int before_cut = 0;
-        for (int since = 1; since < sp.avoid_lkas_fault_max_frames; ++since) {
+        for (int since = 1; since < kFaultAngleFrames; ++since) {
             result = step();
             // 끊은 뒤 다시 켜면 토크를 0부터 올린다
             if (from_zero && since == 1) ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaUp) << where;
@@ -131,10 +130,10 @@ TEST(LateralController, LargeAngleFaultAvoidance) {
     vehicle.steering_angle_deg = 100.0f;
     expect_on("첫 체류 ", false);
 
-    // 89번째 프레임부터 avoid_lkas_fault_off_frames 동안: 요청을 끄고 토크를 그 프레임에 바로 0으로 떨어뜨린다.
+    // 89번째 프레임부터 kFaultRestFrames 동안: 요청을 끄고 토크를 그 프레임에 바로 0으로 떨어뜨린다.
     // 해제도 정지도 아니고 ToiFlt도 세우지 않는다. 조향(lat_active)은 이어간다
     auto expect_cut = [&](const std::string &where) {
-        for (int off = 0; off < sp.avoid_lkas_fault_off_frames; ++off) {
+        for (int off = 0; off < kFaultRestFrames; ++off) {
             const LateralControlOutput r = step();
             const HyundaiLkas11Values values = lkas(r);
             ASSERT_TRUE(r.active) << where << off;
@@ -159,7 +158,7 @@ TEST(LateralController, LargeAngleFaultAvoidance) {
     vehicle.steer_fault_temporary = true;
     for (int i = 0; i < 5; ++i) ASSERT_FALSE(lkas(step()).steer_req) << i;
     vehicle.steer_fault_temporary = false;
-    for (int i = 5; i < sp.avoid_lkas_fault_off_frames; ++i) {
+    for (int i = 5; i < kFaultRestFrames; ++i) {
         result = step();
         ASSERT_TRUE(result.large_angle_rest) << i;
         ASSERT_FALSE(lkas(result).steer_req) << i;
@@ -183,7 +182,6 @@ TEST(LateralController, UpstreamAngleCutWhenAvoidanceOff) {
     LateralControllerConfig config;
     config.force_engaged = true;
     config.steering_params.avoid_lkas_fault_enabled = false;
-    const SteeringParams &sp = config.steering_params;
     LateralController controller(config);
     VehicleCanState vehicle = ready_vehicle();
     int frame = 0;
@@ -196,13 +194,13 @@ TEST(LateralController, UpstreamAngleCutWhenAvoidanceOff) {
     for (int i = 0; i < 100; ++i) step();
     vehicle.steering_angle_deg = 100.0f;
     for (int cycle = 0; cycle < 2; ++cycle) {
-        for (int since = 1; since <= sp.avoid_lkas_fault_max_frames; ++since) {
+        for (int since = 1; since <= kFaultAngleFrames; ++since) {
             const LateralControlOutput r = step();
             const HyundaiLkas11Values lkas = decode_lkas11(r.frames.front().data);
             ASSERT_TRUE(lkas.steer_req && !lkas.toi_fault) << cycle << " " << since;
             ASSERT_FALSE(r.large_angle_hold);
         }
-        for (int cut = 0; cut < sp.avoid_lkas_fault_cut_frames; ++cut) {
+        for (int cut = 0; cut < kUpstreamCutFrames; ++cut) {
             const LateralControlOutput r = step();
             const HyundaiLkas11Values lkas = decode_lkas11(r.frames.front().data);
             ASSERT_TRUE(!lkas.steer_req && lkas.toi_fault) << "2프레임 요청을 끄고 ToiFlt를 켠다 " << cut;
@@ -331,6 +329,53 @@ TEST(LateralController, StandstillTracksActualCurvature) {
     EXPECT_TRUE(decode_lkas11(r.frames.front().data).steer_req);
 }
 
+// 저속에서 LKAS를 따르지 않는 차(min_steer_speed_mps): 그 속도 이하에서는 결합과 요청은 두고 조향만 쉰다. active가
+// 거짓이라 lagd는 배우지 않고 HUD와 웹은 조향하지 않는 것으로 보인다.
+TEST(LateralController, NoTorqueBelowTheMinimumSteerSpeed) {
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    config.steering_params.min_steer_speed_mps = 15.0f;  // 54 km/h
+    LateralController controller(config);
+    LateralTarget target = replay_target();
+    for (float &curvature : target.curvatures) curvature = 0.004f;
+    LateralControlOutput r;
+    for (int i = 0; i < 200; ++i) {
+        const double t = 1.0 + 0.01 * i;
+        VehicleCanState vehicle = ready_vehicle(t);
+        const float kph = i < 100 ? 53.0f : 55.0f;
+        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = vehicle.wheel_speed_rl_kph =
+            vehicle.wheel_speed_rr_kph = vehicle.cluster_speed_raw = kph;
+        r = controller.update(replay_path(), target, vehicle, t, i);
+        ASSERT_TRUE(r.engaged && decode_lkas11(r.frames.front().data).steer_req) << i;
+        if (i >= 100 && i < 150) continue;  // 속도 필터가 따라가는 동안
+        ASSERT_EQ(r.active, i >= 150) << i;
+        if (i < 100) ASSERT_TRUE(r.active_block == BlockReason::SpeedTooLow && r.apply_torque == 0) << i;
+    }
+    EXPECT_TRUE(r.lat_active);
+    EXPECT_NE(r.apply_torque, 0);
+}
+
+// torque_compare_delay 0: 비교 지연은 경로 지연(확정된 lagd 추정)이다. 조향을 시작한 뒤 그동안은 피드포워드만 낸다.
+TEST(LateralController, CompareDelayOfZeroIsThePathDelay) {
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    config.steering_params.torque_compare_delay = 0.0f;
+    config.steering_params.torque_friction = 0.0f;
+    LateralController controller(config);
+    controller.set_live_delay(0.6f, true);
+    LateralTarget target = replay_target();
+    for (float &curvature : target.curvatures) curvature = 0.004f;
+    int feedforward_only = 0;
+    for (int i = 0; i < 100; ++i) {
+        const double t = 1.0 + 0.01 * i;
+        const LateralControlOutput r = controller.update(replay_path(), target, ready_vehicle(t), t, i);
+        ASSERT_TRUE(r.lat_active);
+        const float sum = kTorqueOutputSign * r.normalized_output * config.steering_params.torque_lat_accel_factor;
+        if (std::fabs(sum - r.feedforward) < 1e-5f && feedforward_only == i) ++feedforward_only;
+    }
+    EXPECT_EQ(feedforward_only, 60);
+}
+
 // 정차 대기(Stopped)도 steer 요청을 잡고 있으므로 같은 회피를 건다. 예전에는 active일 때만 세어,
 // 정차에서 핸들을 85도 넘게 감고 출발하면 1초 뒤 고장이 났다(2026-10-03 2:54). 88프레임 켜고 120 ms 끄기를
 // 되풀이한다(2026-12-05 주차장 시험이 바로 이 정차 상태였다). 85도 위에서 결합하면 요청이 오래 꺼져 있었으므로
@@ -338,7 +383,6 @@ TEST(LateralController, StandstillTracksActualCurvature) {
 TEST(LateralController, LargeAngleHoldCoversStopAndEngage) {
     LateralControllerConfig config;
     config.force_engaged = true;
-    const SteeringParams &sp = config.steering_params;
     LateralController controller(config);
     VehicleCanState vehicle = ready_vehicle();
     vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = 0.0f;
@@ -365,9 +409,9 @@ TEST(LateralController, LargeAngleHoldCoversStopAndEngage) {
     ASSERT_FALSE(result.active);
     ASSERT_TRUE(steer_req(result));
 
-    // 88프레임 켜고, avoid_lkas_fault_off_frames 끄고, 다시 88프레임 켠 뒤 끈다
-    const int on = sp.avoid_lkas_fault_max_frames - 1;
-    const int off = sp.avoid_lkas_fault_off_frames;
+    // 88프레임 켜고, kFaultRestFrames 끄고, 다시 88프레임 켠 뒤 끈다
+    const int on = kFaultAngleFrames - 1;
+    const int off = kFaultRestFrames;
     auto expected = [&](int i) { return i % (on + off) < on; };
     vehicle.steering_angle_deg = 300.0f;
     for (int i = 0; i < 2 * (on + off); ++i) {
@@ -487,6 +531,18 @@ TEST(LateralController, SoftReasonRejectsEngageWhileStopped) {
     const auto after = controller.update(stopped_path, replay_target(), vehicle, 1.02, 2, panda_allows_control());
     EXPECT_FALSE(after.engage_rejected) << "한 번만 거부한다";
 
+    // 결합한 채 정차 중에 생기면 해제 예고이고, 이유는 정차가 아니라 보정이다
+    LateralController engaged(config);
+    engaged.set_calibration_status(CalibrationStatus::Calibrated);
+    vehicle.clu_button = 2;
+    engaged.update(stopped_path, replay_target(), vehicle, 1.0, 0, panda_allows_control());
+    vehicle.clu_button = 0;
+    ASSERT_TRUE(engaged.update(stopped_path, replay_target(), vehicle, 1.01, 1, panda_allows_control()).engaged);
+    engaged.set_calibration_status(CalibrationStatus::Invalid);
+    const auto warned = engaged.update(stopped_path, replay_target(), vehicle, 1.02, 2, panda_allows_control());
+    EXPECT_TRUE(warned.engaged && warned.soft_disabling);
+    EXPECT_EQ(warned.active_block, BlockReason::CalibrationInvalid);
+
     // Panda 허가를 기다리는 동안(SET 직후)에도 기다리지 않고 보정으로 거부한다. 거부는 한 번이다.
     LateralController waiting(config);
     waiting.set_calibration_status(CalibrationStatus::Uncalibrated);
@@ -532,37 +588,21 @@ TEST(LateralController, CalibrationGatesEngageAndSoftDisables) {
     const auto engaged = press_set(2.0);
     ASSERT_TRUE(engaged.engaged && engaged.active);
 
-    // 결합 중 재보정: 경고를 띄운 채 3초 조향하고 해제한다.
-    controller.set_calibration_status(CalibrationStatus::Recalibrating);
-    LateralControlOutput r;
+    // 결합 중에는 경고를 띄운 채 조향을 이어 가고(3초 뒤 해제는 gtest_engagement), 보정이 돌아오면 그친다
     double t = 2.02;
-    for (; t < 2.02 + 2.9; t += 0.01) {
-        vehicle = ready_vehicle(t);
-        r = controller.update(replay_path(), replay_target(), vehicle, t, 2, panda_allows_control());
-        ASSERT_TRUE(r.engaged && r.active && r.soft_disabling) << "해제 예고 중에는 조향을 유지한다 t=" << t;
-        ASSERT_EQ(r.active_block, BlockReason::CalibrationRecalibrating);
+    const auto tick = [&](CalibrationStatus status) {
+        controller.set_calibration_status(status);
+        vehicle = ready_vehicle(t += 0.01);
+        return controller.update(replay_path(), replay_target(), vehicle, t, 2, panda_allows_control());
+    };
+    for (const auto &[status, reason] :
+         {std::pair{CalibrationStatus::Recalibrating, BlockReason::CalibrationRecalibrating},
+          std::pair{CalibrationStatus::Invalid, BlockReason::CalibrationInvalid}}) {
+        const auto r = tick(status);
+        EXPECT_TRUE(r.engaged && r.active && r.soft_disabling);
+        EXPECT_EQ(r.active_block, reason);
     }
-    for (; t < 2.02 + 3.2; t += 0.01) {
-        vehicle = ready_vehicle(t);
-        r = controller.update(replay_path(), replay_target(), vehicle, t, 2, panda_allows_control());
-    }
-    EXPECT_FALSE(r.engaged) << "3초가 지나면 해제한다";
-    EXPECT_FALSE(r.active);
-    EXPECT_FALSE(r.soft_disabling);
-
-    // 3초 안에 보정이 돌아오면 해제하지 않고 타이머도 처음부터 다시 센다.
-    controller.set_calibration_status(CalibrationStatus::Calibrated);
-    ASSERT_TRUE(press_set(10.0).engaged);
-    controller.set_calibration_status(CalibrationStatus::Invalid);
-    for (t = 10.02; t < 11.5; t += 0.01) {
-        vehicle = ready_vehicle(t);
-        r = controller.update(replay_path(), replay_target(), vehicle, t, 2, panda_allows_control());
-    }
-    EXPECT_TRUE(r.soft_disabling);
-    EXPECT_EQ(r.active_block, BlockReason::CalibrationInvalid);
-    controller.set_calibration_status(CalibrationStatus::Calibrated);
-    vehicle = ready_vehicle(t);
-    r = controller.update(replay_path(), replay_target(), vehicle, t, 2, panda_allows_control());
+    const auto r = tick(CalibrationStatus::Calibrated);
     EXPECT_TRUE(r.engaged && r.active && !r.soft_disabling);
 }
 
@@ -631,7 +671,7 @@ TEST(LateralController, SteerSaturatedWarnsWhenTurnExceedsLimit) {
     EXPECT_FALSE(run(-60.0f)) << "크기로 비교한다(상류와 같음)";
 }
 
-// 컨트롤러 토크는 steer_torque_max(290, K7 MDPS가 LKAS 힘을 더 내지 않는 명령)에서 멈추고 포화도 거기서 본다.
+// 컨트롤러 토크는 steer_torque_max(280, K7 MDPS가 LKAS 힘을 더 내지 않는 명령)에서 멈추고 포화도 거기서 본다.
 // 384면 예전처럼 384까지 올라 포화가 그만큼(토크 레이트 3/틱) 늦다.
 TEST(LateralController, TorqueAndSaturationStopAtSteerTorqueMax) {
     LateralTarget target = replay_target();
@@ -672,7 +712,7 @@ TEST(LateralController, TorqueAndSaturationStopAtSteerTorqueMax) {
     ASSERT_GE(old.first_saturated_tick, 0);
     // 토크 레이트 3/틱이라 384까지 약 31틱 더 걸린다
     EXPECT_LE(capped.first_saturated_tick + 25, old.first_saturated_tick);
-    EXPECT_EQ(LateralControllerConfig().steering_params.steer_torque_max, 290);
+    EXPECT_EQ(LateralControllerConfig().steering_params.steer_torque_max, 280);
 }
 
 // steer_torque_max는 steering.json에서 읽고(웹 콘솔), 100~384로 자른다. 위 끝은 Panda 안전 한계다.
@@ -721,8 +761,6 @@ TEST(LateralController, DriverTorqueDoesNotFadeRequest) {
 TEST(LateralController, FixedMaxCurvature) {
     LateralControllerConfig config;
     config.force_engaged = true;
-    // 1 m/s(MIN_SPEED)에서 조향하도록 최소 조향 속도를 그 아래로 둔다(그 속도 이하는 상류처럼 정차다)
-    config.steering_params.min_steer_speed_mps = 0.5f;
     LateralController controller(config);
     VehicleCanState vehicle = ready_vehicle();
     vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = 3.6f;
@@ -744,34 +782,6 @@ TEST(LateralController, FixedMaxCurvature) {
     for (int tick = 1; tick < 40; ++tick)
         result = controller.update(replay_path(), target, vehicle, 1.0 + 0.01 * tick, tick);
     ASSERT_NEAR(result.desired_curvature, 0.2f, 1e-6f) << "최대 곡률은 openpilot의 0.2 1/m 고정";
-}
-
-// 라이브 뱅크: 커브(|yaw*v| >= 0.4)에서는 갱신을 멈추고 직선 값을 유지해야 한다.
-TEST(LateralController, BankHoldsDuringCurves) {
-    LateralControllerConfig config;
-    config.force_engaged = true;
-    LateralController controller(config);
-    double t = 1.0;
-    auto step = [&](float yaw_rate_rad_s, float lat_accel_mps2) {
-        VehicleCanState vehicle = ready_vehicle(t);
-        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = 60.0f;
-        vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = 60.0f;
-        vehicle.cluster_speed_raw = 63.0f;
-        vehicle.yaw_rate_valid = true;
-        vehicle.yaw_rate_rad_s = yaw_rate_rad_s;
-        vehicle.lat_accel_valid = true;
-        vehicle.lat_accel_mps2 = lat_accel_mps2;
-        controller.update(replay_path(), replay_target(), vehicle, t, 0);
-        t += 0.01;
-    };
-    for (int i = 0; i < 1500; ++i) step(0.0f, -0.117f);  // 직선 크라운
-    const float straight_bank = controller.road_bank_lat_accel();
-    ASSERT_LT(std::fabs(straight_bank + 0.117f), 5e-3f) << "직선에서 뱅크는 노면 경사(크라운)로 수렴한다";
-    // 커브: yaw*v = +1.2, 롤 누설 +0.5 (기구학 성분 상쇄 후 잔여)
-    const float v = 60.0f / 3.6f;
-    for (int i = 0; i < 500; ++i) step(1.2f / v, -1.2f + 0.5f);
-    ASSERT_NEAR(controller.road_bank_lat_accel(), straight_bank, 1e-4f)
-        << "커브 중에는 뱅크를 유지하고 롤 누설을 따라가지 않는다";
 }
 
 TEST(LateralController, RuntimeParamsApplyImmediately) {
@@ -848,28 +858,6 @@ TEST(LateralController, PandaGateAndHandoff) {
     // Panda controls가 꺼져 있으면 LKAS 토크 0
     ASSERT_EQ(zero_lkas.steer_torque, 0);
     ASSERT_FALSE(zero_lkas.steer_req);
-
-    LateralController panda_timeout_controller(config);
-    // 이 블록은 t=10 에서 돈다. CAN 타임스탬프를 함께 옮기지 않으면 차량 상태가
-    // 9초 낡아 vehicle_state_stale 이 되고, 검증하려던 Panda 유예가 아니라
-    // freshness 게이트를 보게 된다.
-    VehicleCanState timeout_vehicle = ready_vehicle(10.0);
-    timeout_vehicle.clu_button = 2;
-    panda_timeout_controller.update(replay_path(), replay_target(), timeout_vehicle, 10.0, 0, panda_allows_control());
-    timeout_vehicle.clu_button = 0;
-    const auto panda_waiting = panda_timeout_controller.update(replay_path(), replay_target(), timeout_vehicle, 10.01,
-                                                               1, panda_without_controls());
-    // Panda 핸드셰이크 유예 동안 유효한 요청을 붙잡아 둔다
-    ASSERT_TRUE(panda_waiting.engaged);
-    ASSERT_FALSE(panda_waiting.engage_rejected);
-    // 유예(1초)를 넘기며 CAN 은 계속 신선하게 유지한다.
-    VehicleCanState timeout_vehicle_later = ready_vehicle(11.0);
-    const auto panda_timeout = panda_timeout_controller.update(replay_path(), replay_target(), timeout_vehicle_later,
-                                                               11.02, 102, panda_without_controls());
-    // Panda 불일치가 이어지면 결국 결합을 거부한다
-    ASSERT_FALSE(panda_timeout.engaged);
-    ASSERT_TRUE(panda_timeout.engage_rejected);
-    ASSERT_EQ(panda_timeout.active_block, BlockReason::PandaControlsOff);
 
     LateralController deferred_static_controller(config);
     // t=12 시점 검사이므로 차량 데이터도 신선해야 한다(낡으면 stale이 우선).
@@ -1002,25 +990,6 @@ TEST(LateralController, SteeringJsonMatchesDefaults) {
     EXPECT_EQ(first_steering_param_difference(json, defaults), "") << "steering.json과 기본값이 다른 키";
 }
 
-// 편경사 추정은 직선에서만 갱신하고 커브에서는 유지하며, 30초 넘게 갱신이 없으면 0으로 줄인다. 호출 간격(dt)이
-// 달라도(데이터셋 도구는 ControlState 간격) 같은 시정수와 시간 규칙을 따른다.
-TEST(RoadBankEstimator, HoldsInCurvesAndFadesWhenStale) {
-    for (const float dt : {0.01f, 0.05f}) {
-        RoadBankEstimator bank;
-        const int per_second = static_cast<int>(std::lround(1.0f / dt));
-        for (int i = 0; i < 20 * per_second; ++i) bank.update(dt, 20.0f, 0.2f, true, 0.0f, true);
-        EXPECT_NEAR(bank.lat_accel(), 0.2f, 1e-3f) << dt;
-        for (int i = 0; i < 10 * per_second; ++i) bank.update(dt, 20.0f, 1.5f, true, 0.05f, true);  // |yaw·v| = 1
-        EXPECT_NEAR(bank.lat_accel(), 0.2f, 1e-3f) << "커브에서는 유지 " << dt;
-        // 커브에서 갱신하지 않은 10초도 낡은 시간에 든다
-        for (int i = 0; i < 19 * per_second; ++i) bank.update(dt, 20.0f, 0.0f, false, 0.0f, true);
-        EXPECT_NEAR(bank.lat_accel(), 0.2f, 1e-3f) << "30초 전에는 유지 " << dt;
-        for (int i = 0; i < 12 * per_second; ++i) bank.update(dt, 20.0f, 0.0f, false, 0.0f, true);
-        EXPECT_LT(bank.lat_accel(), 0.02f) << "30초 넘게 낡으면 0으로 " << dt;
-    }
-}
-
-// 상류 controlsd: 비활성 중 목표 곡률은 실제 곡률을 따라가고, 재활성 때 거기서 한계 안으로 출발한다.
 // 새 계획(촬영 시각이 바뀐 것)이 오면 목표 곡률은 다섯 틱(50 ms) 동안 직전 계획이 내는 값에서 틱마다 1/5씩 새 계획의
 // 값으로 간다. 그 뒤와 같은 계획이 이어지는 동안은 섞지 않는다. 기대값은 같은 입력에 한 계획만 받은 컨트롤러 둘(촬영
 // 시각이 바뀌지 않아 섞지 않는다)의 같은 틱 값이다. 계획 사이 차이는 곡률 변화율 한계보다 작다.
@@ -1082,11 +1051,11 @@ TEST(LateralController, PathReadLeadGrowsWithSpeedOnTheLanePath) {
     model.capture_timestamp_ns += 1;  // 새 계획
     LateralControllerConfig config;
     config.force_engaged = true;
-    config.steering_params.path_read_lead_s = 0.2f;
+    config.steering_params.path_read_lead_s = 0.3f;
     LateralController controller(config);
     const float v = 60.0f / 3.6f, delay = controller.plan_delay_s();
-    const float from = lag_adjusted_curvature(lane, v, 0.0f, delay + 0.2f / 3.0f);  // 60 km/h에서는 앞섬의 1/3
-    const float to = lag_adjusted_curvature(model, v, 0.0f, delay + 0.2f);
+    const float from = lag_adjusted_curvature(lane, v, 0.0f, delay + 0.1f);  // 60 km/h에서는 앞섬의 1/3
+    const float to = lag_adjusted_curvature(model, v, 0.0f, delay + 0.3f);
     double t = 1.0;
     for (int frame = 0; frame < 110; ++frame, t += 0.01) {
         const LateralTarget &plan = frame < 100 ? lane : model;
@@ -1102,7 +1071,7 @@ LateralTarget laneless_heading_target(float heading_rad, float time_constant_s) 
     LateralTarget target = replay_target();
     target.uses_model_path = true;
     target.has_model_psis = true;
-    for (int i = 0; i < kLateralModelPsiN; ++i)
+    for (int i = 0; i < kTrajectorySize; ++i)
         target.model_psis[i] = heading_rad * (1.0f - std::exp(-model_t_idx(i) / time_constant_s));
     for (int i = 0; i < kLateralControlN; ++i) {
         target.psis[i] = target.model_psis[i];
@@ -1394,7 +1363,6 @@ TEST(LateralController, InactiveDesiredTracksActual) {
 TEST(LateralController, DriverTakeoverHoldsUntilCentered) {
     LateralControllerConfig config;
     config.force_engaged = true;
-    const SteeringParams &sp = config.steering_params;
     LateralController controller(config);
     VehicleCanState vehicle = ready_vehicle();
     int frame = 0;
@@ -1413,7 +1381,7 @@ TEST(LateralController, DriverTakeoverHoldsUntilCentered) {
     LateralControlOutput result;
     for (int i = 0; i < 100; ++i) result = step(20.0f, 0);
     ASSERT_TRUE(steer_req(result));
-    for (int i = 0; i < sp.avoid_lkas_fault_max_frames + 20; ++i) result = step(150.0f, 300);
+    for (int i = 0; i < kFaultAngleFrames + 20; ++i) result = step(150.0f, 300);
     // 운전자가 150도까지 감아 85도 위에 머물면 89번째 프레임에 요청을 끈다
     ASSERT_TRUE(result.large_angle_hold) << "HUD: 15도 아래에서 손을 떼야 다시 조향";
     ASSERT_FALSE(steer_req(result));
@@ -1431,6 +1399,36 @@ TEST(LateralController, DriverTakeoverHoldsUntilCentered) {
     ASSERT_TRUE(result.active);
     ASSERT_FALSE(result.large_angle_hold);
     ASSERT_LE(std::abs(result.apply_torque), kHyundaiSteerDeltaUp);
+}
+
+// 운전자가 넘겨받은 회전의 기억은 해제하면 지운다: 다시 결합하면 15도 위에서도 바로 조향한다.
+TEST(LateralController, DisengagingForgetsTheTakeover) {
+    LateralController controller{LateralControllerConfig{}};
+    VehicleCanState vehicle = ready_vehicle();
+    int frame = 0;
+    const auto step = [&](float angle, int driver_torque = 0) {
+        vehicle.steering_angle_deg = angle;
+        vehicle.driver_torque = driver_torque;
+        const int f = frame++;
+        stamp_can_times(&vehicle, 1.0 + f * 0.01);
+        return controller.update(replay_path(), replay_target(), vehicle, 1.0 + f * 0.01, f, panda_allows_control());
+    };
+    const auto engage = [&](float angle) {
+        vehicle.clu_button = 2;
+        step(angle);
+        vehicle.clu_button = 0;
+        return step(angle);
+    };
+    ASSERT_TRUE(engage(20.0f).active);
+    LateralControlOutput result;
+    for (int i = 0; i < 200; ++i) result = step(100.0f, -300);
+    ASSERT_TRUE(result.engaged && result.large_angle_hold);
+    vehicle.door_open = true;
+    ASSERT_FALSE(step(40.0f).engaged);
+    vehicle.door_open = false;
+    result = engage(40.0f);
+    EXPECT_TRUE(result.active);
+    EXPECT_FALSE(result.large_angle_hold);
 }
 
 // 운전자가 넘겨받은 회전을 커브를 붙잡고 이어 가면(램프): 핸들이 120도 아래이고 계획이 지금 핸들과 같은 커브(곡률
@@ -1499,7 +1497,7 @@ TEST(LateralController, DriverHoldingThePlannedCurveResumes) {
         for (int i = 0; i < 200; ++i) result = drive.step(-20.0f, 0);
         EXPECT_TRUE(result.lat_active);
         // 운전자가 140도에서 핸들을 푸는 쪽으로 잡아 85도 위에 머물면 요청을 끄고 운전자가 넘겨받은 정지가 된다
-        for (int i = 0; i < sp.avoid_lkas_fault_max_frames + 20; ++i) result = drive.step(-140.0f, 300);
+        for (int i = 0; i < kFaultAngleFrames + 20; ++i) result = drive.step(-140.0f, 300);
         EXPECT_TRUE(result.large_angle_hold);
         for (int i = 0; i < 300 && r.resumed < 0; ++i) {
             r.first = drive.step(held_angle, -300);
@@ -1522,7 +1520,7 @@ TEST(LateralController, DriverHoldingThePlannedCurveResumes) {
     EXPECT_LE(std::abs(held.first.apply_torque), kHyundaiSteerDeltaUp) << "토크는 0부터 올린다";
     EXPECT_LT(held.later.apply_torque, -50) << "0.5초 뒤 커브(오른쪽, 각도와 같은 음의 토크)를 돕는다";
     EXPECT_EQ(held.holds_after, 0) << "계획 쪽으로 붙잡은 운전자에게 다시 쉬지 않는다";
-    EXPECT_GE(held.rests_after, sp.avoid_lkas_fault_off_frames) << "85도 위라 120 ms 끊기는 한다";
+    EXPECT_GE(held.rests_after, kFaultRestFrames) << "85도 위라 120 ms 끊기는 한다";
     EXPECT_EQ(run(right_curvature_at(sp, 70.0f), -70.0f).resumed, 99) << "85도 아래에서도 같다";
     EXPECT_EQ(run(plan_curvature * 0.6f, -100.0f).resumed, -1) << "계획이 커브보다 훨씬 완만하면 쉰다";
     EXPECT_EQ(run(-plan_curvature, -100.0f).resumed, -1) << "계획이 반대쪽이면 쉰다";
@@ -1556,7 +1554,7 @@ TEST(LateralController, DriverHelpingThePlannedTurnKeepsSteering) {
     };
     const Run helping = run(130.0f, -100.0f, -300);
     EXPECT_EQ(helping.holds, 0);
-    EXPECT_GE(helping.rests, 2 * sp.avoid_lkas_fault_off_frames) << "3초에 120 ms 끊기가 세 번";
+    EXPECT_GE(helping.rests, 2 * kFaultRestFrames) << "3초에 120 ms 끊기가 세 번";
     EXPECT_EQ(helping.active, 300) << "끊는 동안에도 조향은 이어간다";
     EXPECT_EQ(run(100.0f, -100.0f, -300).holds, 0) << "계획과 같은 각도로 붙잡은 것도 거드는 것이다";
     EXPECT_GT(run(130.0f, -100.0f, 300).holds, 0) << "핸들을 푸는 쪽으로 잡으면 쉰다";
@@ -1590,7 +1588,7 @@ TEST(LateralController, OwnSteeringGoesPastTheFaultAngle) {
         return r.desired_curvature;
     };
     const VehicleModel model = VehicleModel::make(config.steering_params);
-    const float fault_curvature = model.curvature_at_angle(v, -config.steering_params.avoid_lkas_fault_max_angle_deg);
+    const float fault_curvature = model.curvature_at_angle(v, -kFaultAngleDeg);
     // 85도가 내는 곡률은 반경 30 m 남짓이다(오른쪽 +)
     ASSERT_GT(fault_curvature, 0.02f);
     ASSERT_LT(fault_curvature, 0.05f);
@@ -1631,8 +1629,6 @@ TEST(LateralController, LiveParamsSwitchOffIsIdentical) {
         vehicle.steering_angle_deg = 12.0f * std::sin(0.02f * tick);
         vehicle.yaw_rate_valid = true;
         vehicle.yaw_rate_rad_s = 0.05f * std::sin(0.02f * tick);
-        vehicle.lat_accel_valid = true;
-        vehicle.lat_accel_mps2 = -0.3f;
         vehicle.driver_torque = tick % 97 == 0 ? 200 : 10;
         LateralTarget target = replay_target();
         for (int i = 0; i < kLateralControlN; ++i) target.curvatures[i] = 0.002f * std::cos(0.01f * tick);
@@ -1709,23 +1705,6 @@ TEST(LateralController, LiveDelaySwitch) {
     EXPECT_FLOAT_EQ(on.plan_delay_s(), 0.34f) << "확정 전이거나 무효인 값은 쓰지 않는다";
 }
 
-// 토크 비교 지연: 0이면 경로 지연(lagd 포함)을 따르고, 양수면 경로 지연과 따로 그 값이다.
-TEST(LateralController, TorqueCompareDelay) {
-    LateralControllerConfig config;
-    config.steering_params.steer_actuator_delay = 0.34f;
-    config.steering_params.use_live_delay = true;
-    config.steering_params.torque_compare_delay = 0.0f;
-    LateralController follow(config);
-    follow.set_live_delay(0.57f, true);
-    EXPECT_FLOAT_EQ(follow.torque_compare_delay_s(), 0.57f) << "0이면 경로 지연(상류)";
-
-    config.steering_params.torque_compare_delay = 0.30f;
-    LateralController split(config);
-    split.set_live_delay(0.57f, true);
-    EXPECT_FLOAT_EQ(split.plan_delay_s(), 0.57f) << "경로 지연은 lagd 그대로";
-    EXPECT_FLOAT_EQ(split.torque_compare_delay_s(), 0.30f);
-}
-
 // 결합한 컨트롤러와 그 차를 함께 들고 틱을 진행하는 작은 도구(입력 끊김·해제 예고 시험용)
 struct EngagedDrive {
     LateralControllerConfig config;
@@ -1764,105 +1743,35 @@ PathAvailability lost_model_path() {
     return path;
 }
 
-// 결합 중 모델이 끊기면 바로 조향을 쉬고(토크 0) 해제 예고를 띄운다. 3초 안에 돌아오면 이어서 조향하고, 넘으면
-// 해제한다. 예전에는 경고 없이 쉬다가 모델이 돌아오면 운전자 확인 없이 다시 조향했다(상류는 commIssue로 해제).
-TEST(LateralController, LostModelWarnsThenDisengages) {
-    EngagedDrive drive;
-    ASSERT_TRUE(drive.engage().engaged);
-    for (int i = 0; i < 100; ++i) drive.tick(replay_path(), replay_target());
-    LateralControlOutput r = drive.tick(lost_model_path(), replay_target());
-    EXPECT_EQ(r.active_block, BlockReason::ModelLost);
-    EXPECT_TRUE(r.engaged);
-    EXPECT_FALSE(r.active) << "낡은 모델로는 조향하지 않는다";
-    EXPECT_EQ(r.apply_torque, 0);
-    EXPECT_FALSE(r.soft_disabling) << "짧은 끊김에는 경고하지 않는다";
-    for (int i = 0; i < 40; ++i) r = drive.tick(lost_model_path(), replay_target());
-    EXPECT_FALSE(r.soft_disabling) << "0.4초";
-    for (int i = 0; i < 15; ++i) r = drive.tick(lost_model_path(), replay_target());
-    EXPECT_TRUE(r.soft_disabling) << "0.5초가 넘으면 해제 예고를 띄운다";
-    // 2초 안에 돌아오면 해제하지 않고, 경로 복귀 디바운스(0.5초) 뒤 다시 조향한다
-    for (int i = 0; i < 150; ++i) r = drive.tick(lost_model_path(), replay_target());
-    ASSERT_TRUE(r.engaged && r.soft_disabling);
-    for (int i = 0; i < 60; ++i) r = drive.tick(replay_path(), replay_target());
-    EXPECT_TRUE(r.engaged && r.active);
-    EXPECT_FALSE(r.soft_disabling);
-    // 3초를 넘기면 해제한다
-    const double lost_at = drive.t;
-    for (const double end = drive.t + kInterruptDisengageS - 0.05; drive.t < end;) {
-        r = drive.tick(lost_model_path(), replay_target());
-        const double lost = drive.t - lost_at - 0.01;  // 첫 끊김 틱부터
-        ASSERT_TRUE(r.engaged) << lost;
-        if (std::fabs(lost - kInterruptAlertS) > 0.015) ASSERT_EQ(r.soft_disabling, lost > kInterruptAlertS) << lost;
+// 결합 중 모델, 차량 CAN, Panda 허가가 끊기면 바로 조향을 쉬고(토크 0) 돌아오면 이어서 조향한다. 예고와 해제까지의
+// 시간은 gtest_engagement가 본다.
+TEST(LateralController, LostInputsPauseSteering) {
+    const auto lost = [](EngagedDrive &drive, int kind) {
+        return drive.tick(kind == 0 ? lost_model_path() : replay_path(), replay_target(), kind != 2, kind != 1);
+    };
+    const BlockReason reasons[] = {BlockReason::ModelLost, BlockReason::VehicleStateStale,
+                                   BlockReason::PandaControlsOff};
+    for (int kind = 0; kind < 3; ++kind) {
+        SCOPED_TRACE(block_reason_name(reasons[kind]));
+        EngagedDrive drive;
+        ASSERT_TRUE(drive.engage().engaged);
+        for (int i = 0; i < 100; ++i) drive.tick(replay_path(), replay_target());
+        if (kind == 1) stamp_can_times(&drive.vehicle, drive.t - kVehicleStateTimeoutS);  // 다음 틱에 낡는다
+        LateralControlOutput r = lost(drive, kind);
+        EXPECT_EQ(r.active_block, reasons[kind]);
+        EXPECT_TRUE(r.engaged && !r.active && !r.soft_disabling);
+        EXPECT_EQ(r.apply_torque, 0);
+        if (kind != 2) EXPECT_TRUE(decode_lkas11(r.frames.front().data).steer_req) << "요청은 켜 둔다";
+        for (int i = 0; i < 100; ++i) r = lost(drive, kind);
+        EXPECT_TRUE(r.engaged && r.soft_disabling) << "1초";
+        for (int i = 0; i < 60; ++i) r = drive.tick(replay_path(), replay_target());
+        EXPECT_TRUE(r.engaged && r.active && !r.soft_disabling) << "돌아오면(경로는 0.5초 뒤) 다시 조향한다";
     }
-    for (int i = 0; i < 10; ++i) r = drive.tick(lost_model_path(), replay_target());
-    EXPECT_FALSE(r.engaged) << "3초가 지나면 해제한다";
-    EXPECT_FALSE(r.soft_disabling);
-    // 모델이 돌아와도 다시 결합하지 않는다
-    for (int i = 0; i < 100; ++i) r = drive.tick(replay_path(), replay_target());
-    EXPECT_FALSE(r.engaged || r.active);
-}
-
-// 차량 CAN이 끊겨도(차량 상태가 낡음) 같다. 정차 중 모델이 끊겨도 정차 대기가 아니라 모델 끊김이다.
-TEST(LateralController, StaleCarStateWarnsThenDisengages) {
-    EngagedDrive drive;
-    ASSERT_TRUE(drive.engage().engaged);
-    // 마지막 CAN을 0.3초 전 것으로 돌려 0.2초 뒤에 kVehicleStateTimeoutS(0.5초)를 넘긴다
-    stamp_can_times(&drive.vehicle, drive.t - 0.3);
-    LateralControlOutput r;
-    for (int i = 0; i < 80; ++i) r = drive.tick(replay_path(), replay_target(), true, false);
-    EXPECT_EQ(r.active_block, BlockReason::VehicleStateStale);
-    EXPECT_TRUE(r.engaged && r.soft_disabling && !r.active);
-    for (const double end = drive.t + kInterruptDisengageS; drive.t < end;)
-        r = drive.tick(replay_path(), replay_target(), true, false);
-    EXPECT_FALSE(r.engaged);
-
     EngagedDrive stopped;
     ASSERT_TRUE(stopped.engage().engaged);
     stopped.vehicle.wheel_speed_fl_kph = 0.0f;
-    r = stopped.tick(lost_model_path(), replay_target());
-    EXPECT_EQ(r.active_block, BlockReason::ModelLost);
-}
-
-// 결합 중 Panda가 허가를 거두면(재연결·safety 재설정) 해제 예고 뒤 해제한다. 상류는 불일치 2초 뒤 해제한다.
-// 예전에는 계기판에 작동 표시를 낸 채 무기한 쉬다가 RES/SET에 말없이 다시 조향했다.
-TEST(LateralController, PandaRevokeWhileEngagedDisengages) {
-    EngagedDrive drive;
-    ASSERT_TRUE(drive.engage().engaged);
-    for (int i = 0; i < 50; ++i) drive.tick(replay_path(), replay_target());
-    LateralControlOutput r = drive.tick(replay_path(), replay_target(), false);
-    EXPECT_EQ(r.active_block, BlockReason::PandaControlsOff);
-    EXPECT_TRUE(r.engaged && !r.active);
-    // 잠깐(0.5초 안) 끊겼다 돌아오면 경고 없이 그대로 간다
-    for (int i = 0; i < 40; ++i) {
-        r = drive.tick(replay_path(), replay_target(), false);
-        ASSERT_FALSE(r.soft_disabling);
-    }
-    r = drive.tick(replay_path(), replay_target());
-    EXPECT_TRUE(r.engaged && r.active && !r.soft_disabling);
-    for (const double end = drive.t + kInterruptDisengageS + 0.02; drive.t < end;)
-        r = drive.tick(replay_path(), replay_target(), false);
-    EXPECT_FALSE(r.engaged) << "허가가 3초 넘게 없으면 해제한다";
-}
-
-// 해제 예고 타이머는 SoftDisable 사유가 이어지는 동안 앞선 다른 사유(경로 무효, 정차)가 끼어도 이어 센다
-// (상류 softDisabling). 예전에는 다른 사유가 한 틱만 끼어도 처음부터 다시 세어 해제가 끝나지 않았다.
-TEST(LateralController, SoftDisableTimerKeepsCountingThroughOtherReasons) {
-    EngagedDrive drive;
-    ASSERT_TRUE(drive.engage().engaged);
-    drive.controller.set_calibration_status(CalibrationStatus::Invalid);
-    PathAvailability short_path = replay_path();
-    short_path.usable_for_steering = false;
-    LateralControlOutput r;
-    const double start = drive.t;
-    while (drive.t < start + kSoftDisableS + 0.1) {
-        // 0.5초마다 한 틱 경로가 무효다
-        const bool blip = static_cast<int>((drive.t - start) * 100.0 + 0.5) % 50 == 25;
-        r = drive.tick(blip ? short_path : replay_path(), replay_target());
-        if (!r.engaged) break;
-        ASSERT_TRUE(r.soft_disabling) << drive.t - start;
-    }
-    EXPECT_FALSE(r.engaged) << "끼어든 경로 무효와 상관없이 3초 뒤 해제한다";
-    EXPECT_NEAR(drive.t - start, kSoftDisableS, 0.05);
+    EXPECT_EQ(stopped.tick(lost_model_path(), replay_target()).active_block, BlockReason::ModelLost)
+        << "정차 대기가 아니다";
 }
 
 // 차로 유지 법칙의 요청은 5틱에 옮겨 가고, 몫만큼만 MPC의 요청을 대신한다. 처음에는 MPC의 요청에서 출발하고, 그 뒤에는
@@ -1917,7 +1826,6 @@ TEST(LateralController, LaneKeepingShareReachesTheTorque) {
         TorqueController::Input in;
         in.active = true;
         in.yaw_rate_valid = true;
-        in.lat_delay_s = controller.torque_compare_delay_s();
         in.lane_keeping_share = 0.5f * static_cast<float>(law);
         LateralTarget target = replay_target();
         target.lane_keeping_share = 0.5f * static_cast<float>(law);

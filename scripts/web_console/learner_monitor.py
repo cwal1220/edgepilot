@@ -36,11 +36,10 @@ LEARNER_FLAGS = (  # ipc_messages.h kLearner* 비트 순서
 LEARNER_HISTORY_S = 600
 # 추이 행 사이의 최소 간격. 1초 스레드 말고 요청도 sample을 불러서, 새 발행마다 행을 쌓으면 10분 창이 3~5분만 남았다.
 LEARNER_TREND_STEP_S = 0.9
-GRAVITY = 9.81  # 편경사 롤 환산. 페이지(vehicle_view.js GRAVITY)도 같은 값과 식이다(check_web_console.py가 대조)
-# 추이 행의 열 순서: 시각(s), 조향비, 영점 평균·합계(°), 롤과 편경사 롤 환산(°), 토크 배율 원시·필터. 페이지가 같은
+# 추이 행의 열 순서: 시각(s), 조향비, 영점 평균·합계(°), 롤(°), 토크 배율 원시·필터. 페이지가 같은
 # 이름(vehicle_view.js TREND_COLUMNS)으로 열을 찾는다(check_web_console.py가 대조).
 LEARNER_TREND_COLUMNS = ("time_s", "steer_ratio", "angle_offset_average_deg", "angle_offset_deg", "roll_deg",
-                         "bank_roll_deg", "lat_accel_factor_raw", "lat_accel_factor")
+                         "lat_accel_factor_raw", "lat_accel_factor")
 
 LOCALIZATION_FIELDS = (
     ("timestamp_ns", "Q"), ("flags", "I"), ("lag_status", "I"),
@@ -72,8 +71,7 @@ def decode_localization_state(payload: bytes) -> Dict[str, Any]:
 
 def learner_trend_row(state: Dict[str, Any]) -> list[float]:
     """추이 그래프 한 점(LEARNER_TREND_COLUMNS 순서)."""
-    values = {**state, "time_s": state["timestamp_ns"] * 1e-9, "roll_deg": math.degrees(state["roll_rad"]),
-              "bank_roll_deg": math.degrees(-state["road_bank_lat_accel"] / GRAVITY)}
+    values = {**state, "time_s": state["timestamp_ns"] * 1e-9, "roll_deg": math.degrees(state["roll_rad"])}
     return [round(values[name], 2 if name == "time_s" else 4) for name in LEARNER_TREND_COLUMNS]
 
 

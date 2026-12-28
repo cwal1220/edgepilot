@@ -32,6 +32,7 @@ constexpr size_t kPandaVersionMaxBytes = 64;
 // board/safety.h의 SAFETY_*
 constexpr uint16_t kPandaSafetyNoOutput = 19;
 constexpr uint16_t kPandaSafetyHyundaiCommunity = 24;
+constexpr uint16_t kPandaSafetyParam = 0;  // hyundaiCommunity는 인자를 읽지 않는다
 
 constexpr uint8_t kPandaHealthPacketVersion = 7;
 constexpr uint8_t kPandaCanPacketVersion = 2;
@@ -74,3 +75,9 @@ struct __attribute__((packed)) PandaHealthPacket {
     uint32_t blocked_msg_cnt_pkt;
     float interrupt_load;
 };
+
+// 펌웨어의 32비트 값(리틀 엔디언)
+inline uint32_t read_le32(const uint8_t *p) {
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}

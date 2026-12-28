@@ -121,25 +121,28 @@ TEST(Localization, InitialLagFromSteeringJson) {
     EXPECT_NEAR(config.initial_lag, 1.0, 1e-6) << "controlsd처럼 1.0으로 자른다";
 }
 
-TEST(Localization, LagdIgnoresSteeringOverrideAndLowSpeed) {
-    LateralLagEstimator lag;
-    for (int i = 0; i < 20 * 200; ++i) {
-        const double t = 50.0 + i * 0.05;
-        LateralLagInput in;
-        in.t = t;
-        in.lat_active = true;
-        in.steering_pressed = (i / 100) % 2 == 0;  // 5초마다 번갈아 핸들을 잡는다
-        in.v_ego = 5.0;                            // 저속
-        in.desired_curvature = 0.002 * std::sin(t);
-        in.yaw_rate = in.desired_curvature * in.v_ego;
-        in.pose_valid = in.calib_valid = true;
-        lag.update_points(in);
-        if (i % 5 == 0) lag.update_estimate();
-    }
-    EXPECT_EQ(lag.output().valid_blocks, 0) << "저속이면 쓰지 않는다";
-    EXPECT_NEAR(lag.output().lateral_delay, LateralLagConfig{}.initial_lag, 1e-9) << "추정 전에는 초기값";
+// 40 km/h 아래(min_vego)는 쓰지 않는다. 같은 곡률을 그 위에서 달리면 추정이 쌓인다.
+TEST(Localization, LagdSkipsLowSpeed) {
+    const auto progress_at = [](double v_ego) {
+        LateralLagConfig config;
+        config.min_confidence = 0.5;  // LagdEstimatesDelayFromDriving과 같은 사인파
+        LateralLagEstimator lag(config);
+        const auto kappa = [](double t) { return 0.005 * std::sin(0.9 * t) + 0.0025 * std::sin(2.3 * t + 0.5); };
+        for (int i = 0; i < 20 * 100; ++i) {
+            LateralLagInput in;
+            in.t = 50.0 + i * 0.05;
+            in.lat_active = in.pose_valid = in.calib_valid = true;
+            in.v_ego = v_ego;
+            in.desired_curvature = kappa(in.t);
+            in.yaw_rate = kappa(in.t - 0.28) * v_ego;
+            lag.update_points(in);
+            if (i % 5 == 0) lag.update_estimate();
+        }
+        return lag.output().cal_perc;
+    };
+    EXPECT_GT(progress_at(12.0), 0);
+    EXPECT_EQ(progress_at(10.0), 0);
 }
-
 // 정차: 기울어진 보드의 가속도(중력)와 자이로 바이어스를 넣으면 roll·pitch와 바이어스가 수렴한다.
 TEST(Localization, PoseKalmanConvergesAtRest) {
     LocationEstimator loc;

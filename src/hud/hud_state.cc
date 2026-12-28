@@ -187,15 +187,7 @@ ParsedModelOutput parsed_from_model_state(const ModelState &state) {
                                                  state.road_edges[edge][i].z};
         }
     }
-    if (state.lead.valid) {
-        parsed.leads.global_probabilities[0] = state.lead.probability;
-        parsed.leads.predictions[0].points[0] = {
-            state.lead.x,
-            state.lead.y,
-            state.lead.velocity,
-            state.lead.acceleration,
-        };
-    }
+    parsed.lead = {state.lead.probability, state.lead.x, state.lead.y, state.lead.velocity, state.lead.acceleration};
     return parsed;
 }
 

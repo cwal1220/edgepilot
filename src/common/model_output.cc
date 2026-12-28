@@ -46,15 +46,6 @@ void compute_lane_t(const float plan_x[kTrajectorySize], float lane_t[kTrajector
     }
 }
 
-bool ParsedLeads::primary(int time_idx, float min_probability, ParsedLeadPoint *lead, float *probability) const {
-    const float global_prob = global_probabilities[time_idx];
-    if (global_prob < min_probability) return false;
-
-    *lead = predictions[time_idx].points[0];
-    if (probability) *probability = global_prob;
-    return true;
-}
-
 ParsedModelOutput ModelOutputParser::parse(const float *raw) {
     ParsedModelOutput output;
     output.valid = true;
@@ -100,18 +91,8 @@ ParsedModelOutput ModelOutputParser::parse(const float *raw) {
         }
     }
 
-    for (int sel = 0; sel < kLeadMhpSelection; ++sel) {
-        const int base = kLeadOffset + sel * kLeadTrajLen * kLeadElementSize;
-        for (int i = 0; i < kLeadTrajLen; ++i) {
-            output.leads.predictions[sel].points[i] = {
-                raw[base + i * kLeadElementSize + 0],
-                raw[base + i * kLeadElementSize + 1],
-                raw[base + i * kLeadElementSize + 2],
-                raw[base + i * kLeadElementSize + 3],
-            };
-        }
-        output.leads.global_probabilities[sel] = sigmoid(raw[kLeadProbOffset + sel]);
-    }
+    const float *lead = raw + kLeadOffset;
+    output.lead = {sigmoid(raw[kLeadProbOffset]), lead[0], lead[1], lead[2], lead[3]};
 
     softmax(raw + kDesireStateOffset, output.meta.desire_state.data(), kDesireLen);
     for (int i = 0; i < kMetaPressHorizons; ++i)

@@ -35,6 +35,8 @@ constexpr uint64_t kReplyTimeoutNs = 1'000'000'000ULL;
 constexpr uint64_t kResetTimeoutNs = 3'000'000'000ULL;  // ATZ는 1초 가까이 걸린다
 constexpr uint64_t kStatusIntervalNs = 1'000'000'000ULL;
 constexpr auto kLoopPeriod = std::chrono::milliseconds(50);
+constexpr char kElm327Port[] = "/dev/rfcomm0";  // edgepilot-elm327.service가 붙여 둔다(HUD system_monitor.cc도 본다)
+constexpr char kStatusPath[] = "/dev/shm/edgepilot_obd.json";  // 웹 콘솔 lane_change.py가 읽는다
 
 volatile sig_atomic_t g_stop = 0;
 
@@ -128,8 +130,6 @@ int wanted_side(const ControlState &state, uint64_t now_ns) {
 int main() {
     log_build_version("obdd");
     install_stop_signal_handlers(&g_stop);
-    const std::string port_path = env_string("EDGEPILOT_ELM327_PORT", "/dev/rfcomm0");
-    const std::string status_path = env_string("EDGEPILOT_OBD_STATUS_PATH", "/dev/shm/edgepilot_obd.json");
 
     Subscription<ControlState> control;
     Elm327Port port;
@@ -158,10 +158,10 @@ int main() {
             link = *enabled ? "absent" : "off";
         }
         if (*enabled && !port.is_open() && now_ns >= next_open_ns) {
-            const bool opened = port.open(port_path);
+            const bool opened = port.open(kElm327Port);
             if (opened && lamp.setup()) {
                 link = "ready";
-                std::fprintf(stderr, "obdd: ELM327 ready on %s\n", port_path.c_str());
+                std::fprintf(stderr, "obdd: ELM327 ready on %s\n", kElm327Port);
             } else {
                 port.close();
                 link = opened ? "no_answer" : "absent";
@@ -192,7 +192,7 @@ int main() {
         if (next != status || now_ns - status_ns >= kStatusIntervalNs) {
             // 게이트웨이와 주고받느라 틱이 늦어졌을 수 있어 쓰는 순간의 시각을 찍는다(웹 콘솔이 나이를 본다)
             const uint64_t written_ns = monotonic_now_ns();
-            write_file_atomic(status_path, status_json(link, wanted, lamp.lamp(), refused_nrc, refused_ns, written_ns));
+            write_file_atomic(kStatusPath, status_json(link, wanted, lamp.lamp(), refused_nrc, refused_ns, written_ns));
             status = next;
             status_ns = written_ns;
         }

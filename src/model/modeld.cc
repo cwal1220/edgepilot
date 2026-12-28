@@ -116,7 +116,7 @@ private:
 // 카메라 장착(기기 설정 camera_offset_m·camera_height_m). 바뀐 오프셋과 높이는 초당 kRateMps로 옮긴다: 모델은 t−4·t
 // 두 프레임과 6.4초 특징 이력을 보므로 한 번에 바꾸면 차가 옆으로 순간 이동한 것처럼 보여 pose·보정·locationd·경로가
 // 튄다(보정 워프도 같은 이유로 천천히 옮긴다, model/calibration_source). 높이도 오프셋이 있으면 워프의 옆 이동을
-// 바꾸므로 같이 옮긴다(예전에는 높이만 한 번에 바꿨다). 시작할 때는 첫 프레임부터 그대로 쓴다.
+// 바꾸므로 같이 옮긴다. 시작할 때는 첫 프레임부터 그대로 쓴다.
 class CameraMount {
 public:
     static constexpr float kRateMps = 0.1f;
@@ -139,25 +139,19 @@ private:
     float height_m_ = 0.0f;
 };
 
-// 앞차 쪽 입출력
-struct LeadIo {
-    LeadFlowState flow{};                                     // 광류 작업이 마지막으로 낸 확대율
-    LeadFlowInput *next = nullptr;                            // 광류 작업이 다음 카메라 프레임에서 따라갈 앞차(채운다)
-    LeadTracker *tracker = nullptr;                           // 앞차 추적기(ModelState.lead_track)
-    float ego_mps = std::numeric_limits<float>::quiet_NaN();  // 자차 속도, 모르면 NaN(추적 시작에만 쓴다)
-};
-
 // 모델 쪽: 모델, 기기 설정, 보정, 카메라 장착(이 순서로 만든다. 모델의 세션이
-// AX_SYS_Init을 한다). 프레임마다 prepare_frame → 실행 → publish.
+// AX_SYS_Init을 한다), 앞차 추적. 프레임마다 prepare_frame → 실행 → publish.
 struct ModelLoop {
     SupercomboModel model;
     ModeldSettings settings;
     CalibrationService calibration;
     CameraMount mount;
+    LeadTracker lead_tracker;  // ModelState.lead_track
+    LeadFlowInput next_lead;   // 이번 모델 출력의 앞차. 광류 작업이 다음 카메라 프레임에서 따라간다
 
     explicit ModelLoop(const AppConfig &config)
         : model(config.axmodel_path.c_str(), config),
-          calibration(config, requested_calibration_source(settings.get())),
+          calibration(requested_calibration_source(settings.get())),
           mount(settings.get()) {}
 
     // 실행 직전. 워프 보정은 보정 서비스의 지금 값이다: 첫 프레임은 시작 값, 그 뒤는 직전 프레임 출력으로
@@ -170,47 +164,45 @@ struct ModelLoop {
     }
 
     // engaged는 controlsd 결합 상태. 워프에 쓴 보정(출처와 상관없이)이 calibration, 출처와 포즈 보정기 자신의
-    // 추정이 calibration_source, 광류 상태가 flow_calibration이다.
+    // 추정이 calibration_source, 광류 상태가 flow_calibration이다. lead_flow는 광류 작업이 마지막으로 낸 확대율.
     void publish(LatestChannel &model_pub, const ParsedModelOutput &parsed, uint64_t frame_id,
-                 uint64_t capture_timestamp_ns, float model_ms, float v_ego, bool engaged, const LeadIo &lead);
+                 uint64_t capture_timestamp_ns, float model_ms, const EgoStateReader &ego,
+                 const LeadFlowState &lead_flow);
 };
 
 void ModelLoop::publish(LatestChannel &model_pub, const ParsedModelOutput &parsed, uint64_t frame_id,
-                        uint64_t capture_timestamp_ns, float model_ms, float v_ego, bool engaged, const LeadIo &lead) {
-    calibration.update(parsed, v_ego, engaged, requested_calibration_source(settings.get()));
+                        uint64_t capture_timestamp_ns, float model_ms, const EgoStateReader &ego,
+                        const LeadFlowState &lead_flow) {
+    calibration.update(parsed, ego.v_ego(), ego.engaged(), requested_calibration_source(settings.get()));
     float input_rpy[3];  // 다음 카메라 프레임의 워프 보정(광류 작업의 앞차 상자도 이것으로 투영한다)
     calibration.input_rpy(input_rpy);
 
-    const ProjectionState projection = calibration.projection();
-
-    ModelState state =
-        fill_model_state(parsed, projection, calibration.snapshot(), frame_id, capture_timestamp_ns, model_ms);
+    ModelState state = fill_model_state(parsed, calibration.snapshot(), frame_id, capture_timestamp_ns, model_ms);
     state.camera_offset_m = mount.offset_m();
     state.camera_height_m = mount.height_m();
     state.flow_calibration = calibration.flow_state();
     state.calibration_source = calibration.source_state();
-    state.lead_flow = lead.flow;
-    if (lead.tracker) {  // 모델 앞차 거리와 확대율을 섞는다(비전 크루즈가 쓴다)
-        LeadTrackInput in;
-        in.t_s = static_cast<double>(capture_timestamp_ns) * 1e-9;
-        in.lead_valid = lead_usable(state.lead);
-        in.distance_m = state.lead.x;
-        in.relative_speed_mps = state.lead.velocity - lead.ego_mps;
-        in.flow_valid = state.lead_flow.valid != 0;
-        in.flow_frame_id = state.lead_flow.frame_id;
-        in.flow_rate = state.lead_flow.expansion_rate;
-        lead.tracker->update(in);
-        state.lead_track = lead.tracker->state();
-    }
-    if (lead.next) {  // 광류 작업이 다음 카메라 프레임에서 따라갈 앞차
-        lead.next->valid = state.lead.valid != 0;
-        lead.next->probability = state.lead.probability;
-        lead.next->x_m = state.lead.x;
-        lead.next->y_m = state.lead.y;
-        std::copy(input_rpy, input_rpy + 3, lead.next->rpy);
-        lead.next->camera_height_m = mount.height_m();
-        lead.next->camera_offset_m = mount.offset_m();
-    }
+    state.lead_flow = lead_flow;
+    LeadTrackInput in;  // 모델 앞차 거리와 확대율을 섞는다(비전 크루즈가 쓴다)
+    in.t_s = static_cast<double>(capture_timestamp_ns) * 1e-9;
+    in.lead_valid = lead_usable(state.lead);
+    in.distance_m = state.lead.x;
+    // 자차 속도를 모르면 NaN이다(추적을 시작할 때만 쓴다)
+    in.relative_speed_mps =
+        state.lead.velocity - (ego.vehicle_fresh() ? ego.v_ego() : std::numeric_limits<float>::quiet_NaN());
+    in.flow_valid = lead_flow.valid != 0;
+    in.flow_frame_id = lead_flow.frame_id;
+    in.flow_rate = lead_flow.expansion_rate;
+    lead_tracker.update(in);
+    state.lead_track = lead_tracker.state();
+
+    next_lead.valid = state.lead.valid != 0;
+    next_lead.probability = state.lead.probability;
+    next_lead.x_m = state.lead.x;
+    next_lead.y_m = state.lead.y;
+    std::copy(input_rpy, input_rpy + 3, next_lead.rpy);
+    next_lead.camera_height_m = mount.height_m();
+    next_lead.camera_offset_m = mount.offset_m();
     model_pub.publish(&state, sizeof(state));
 }
 
@@ -254,12 +246,9 @@ int run_live(const AppConfig &config, LatestChannel &model_pub, LatestChannel &r
     // 선언). IVE를 쓸 수 없으면 끄고 계속 간다(저장해 둔 보정 추정은 보정 서비스가 그대로 쓴다). 보정을 워프에
     // 쓸지는 웹 기기 설정이고, 앞차 확대율은 ModelState.lead_flow에 기록하고 앞차 추적에 넣는다.
     std::unique_ptr<FlowWorker> flow;
-    LeadFlowInput last_lead;   // 직전 모델 출력의 앞차(다음 카메라 프레임에서 따라간다)
-    LeadTracker lead_tracker;  // ModelState.lead_track
     if (config.flow_calibration) {
         try {
-            const FlowIntrinsics k{config.input_warp_fx, config.input_warp_fy, config.input_warp_cx,
-                                   config.input_warp_cy};
+            const FlowIntrinsics k{kAiCameraFx, kAiCameraFy, kAiCameraCx, kAiCameraCy};
             flow = std::make_unique<FlowWorker>(k, static_cast<int>(frame_ring.width()),
                                                 static_cast<int>(frame_ring.height()),
                                                 &loop.calibration.stored_flow_blocks());
@@ -322,7 +311,7 @@ int run_live(const AppConfig &config, LatestChannel &model_pub, LatestChannel &r
             job.frame_id = meta.frame_id;
             job.t_s = static_cast<double>(meta.timestamp_ns) * 1e-9;
             job.gate = ego.flow_gate();
-            job.lead = last_lead;
+            job.lead = loop.next_lead;
             job.still_valid = [&frame_ring, slot = meta.slot, id = meta.frame_id, slot_seq] {
                 return frame_ring.read_still_valid(slot, id, slot_seq);
             };
@@ -340,13 +329,8 @@ int run_live(const AppConfig &config, LatestChannel &model_pub, LatestChannel &r
         if (ok) {
             ParsedModelOutput parsed = ModelOutputParser::parse(raw.data());
             const float model_ms = static_cast<float>((t1 - t0) / 1000000.0);
-            LeadIo lead;
-            lead.flow = flow ? flow->lead_state() : LeadFlowState{};
-            lead.next = &last_lead;
-            lead.tracker = &lead_tracker;
-            if (ego.vehicle_fresh()) lead.ego_mps = ego.v_ego();
-            loop.publish(model_pub, parsed, meta.frame_id, meta.timestamp_ns, model_ms, ego.v_ego(), ego.engaged(),
-                         lead);
+            loop.publish(model_pub, parsed, meta.frame_id, meta.timestamp_ns, model_ms, ego,
+                         flow ? flow->lead_state() : LeadFlowState{});
             ++processed;
             window.count();
         } else {

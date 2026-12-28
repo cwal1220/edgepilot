@@ -11,13 +11,9 @@
 #include <algorithm>
 #include <cmath>
 
-// lag 보상 곡률의 고정 한계. 런타임 튜닝 항목이 아니다. 진단용 참조 구현이
-// 같은 값을 쓰도록 헤더에 둔다(값이 갈리면 재생 검증이 조용히 썩는다).
-// 직전 출력 대비 틱당 변화율 창. openpilot clip_curvature는 DT_CTRL을 쓴다.
-// v0.9.4는 플랜 노드 기준 DT_MDL(0.05) 편차 창이라 틱간 제한이 없었다.
+// 목표 곡률의 고정 한계(설정이 아니다). 직전 출력 대비 틱당 변화율 창은 openpilot clip_curvature의 DT_CTRL이다.
 constexpr float kCurvatureRateWindowS = 0.01f;
-// openpilot MAX_CURVATURE. 12 km/h 아래에서만 횡가속 한계보다 먼저 물고,
-// 실주행 1~12 km/h 곡률은 p99 0.017 / 최대 0.064라 닿지 않는다.
+// openpilot MAX_CURVATURE. 12 km/h 아래에서만 횡가속 한계보다 먼저 문다.
 constexpr float kMaxCurvature = 0.2f;
 // openpilot drive_helpers.MIN_SPEED
 constexpr float kMinCurvatureSpeedMps = 1.0f;
@@ -34,16 +30,9 @@ constexpr float kMaxPlanAgeCompS = 0.25f;
 // 모델 시간 격자(model_t_idx(0..n-1)) 위의 값을 시각 x(s)에서 선형 보간한다. 0 이하는 첫 값, 끝 너머는 마지막
 // 값이다. n은 LateralTarget 격자면 kLateralControlN, 모델 plan 전체(10 s)면 kTrajectorySize다.
 inline float interp_lateral(float x, const float *values, int n) {
-    if (x <= 0.0f) return values[0];
-    for (int i = 1; i < n; ++i) {
-        const float high_x = model_t_idx(i);
-        if (x <= high_x) {
-            const float low_x = model_t_idx(i - 1);
-            const float p = (x - low_x) / (high_x - low_x);
-            return values[i - 1] + p * (values[i] - values[i - 1]);
-        }
-    }
-    return values[n - 1];
+    float times[kTrajectorySize];
+    for (int i = 0; i < n; ++i) times[i] = model_t_idx(i);
+    return interp(x, times, values, n);
 }
 
 // 시각 read(s)의 방향각으로 낸 곡률(상류 get_lag_adjusted_curvature의 식). read가 kMinStableDelayS보다 짧으면 그
@@ -57,10 +46,10 @@ inline float psi_curvature(float current_curvature, const float *psis, int n, fl
     return current_curvature + 2.0f * (psi / (speed * read_s) - current_curvature);
 }
 
-// 계획을 읽는 시각에 더하는 앞섬(초). 모델 경로에는 lead_s(SteeringParams::path_read_lead_s)를 그대로 더하고, 차선
-// 경로에는 kLaneLeadStartKph부터 더하기 시작해 kLaneLeadFullKph부터 다 더한다: 저속 급커브에서는 일찍 꺾은 만큼 안쪽
-// 선에 붙는다(docs/lateral-control.md의 Read lead). 모델 경로에 차선 경로를 섞은 계획(Laneless 모드의 왼쪽 포켓,
-// lane_d_prob가 0보다 크다)에는 두 앞섬을 그 몫대로 섞는다.
+// 계획을 읽는 시각에 더하는 앞섬(초). lead_s(SteeringParams::path_read_lead_s)가 짧으면 주기 2~3초의 옆 교란을 더
+// 키우고 길면 커브 안쪽으로 더 들어간다. 차선 경로에는 kLaneLeadStartKph부터 더하기 시작해 kLaneLeadFullKph부터 다
+// 더한다: 저속 급커브에서는 일찍 꺾은 만큼 안쪽 선에 붙는다(docs/lateral-control.md의 Read lead). 모델 경로에 차선
+// 경로를 섞은 계획(Laneless 모드의 왼쪽 포켓, lane_d_prob가 0보다 크다)에는 두 앞섬을 그 몫대로 섞는다.
 constexpr float kLaneLeadStartKph = 50.0f;
 constexpr float kLaneLeadFullKph = 80.0f;
 inline float path_read_lead(const LateralTarget &target, float speed_mps, float lead_s) {
@@ -79,14 +68,11 @@ inline float lane_keeping_high_speed_share(float speed_mps) {
 // 넘긴다. 상류에선 modeld의 action.desiredCurvature 자리다.
 inline float lag_adjusted_curvature(const LateralTarget &target, float speed_mps, float plan_age_s,
                                     float steer_actuator_delay_s) {
-    // plan은 카메라 캡처 시점 기준이므로 소비 시점까지의 실측 나이를 actuator
-    // delay에 더해 보간한다. 부수 효과로 desired curvature가 20Hz 계단 대신
-    // 매 tick plan 위를 따라 전진한다.
+    // plan은 카메라 캡처 시점 기준이므로 소비 시점까지의 나이를 더해 읽는다. 그래서 목표 곡률이 틱마다 plan 위를 따라
+    // 나아간다.
     const float delay = std::max(0.01f, steer_actuator_delay_s) + clamp_float(plan_age_s, 0.0f, kMaxPlanAgeCompS);
     return psi_curvature(target.curvatures[0], target.psis, kLateralControlN, speed_mps, delay);
 }
-
-static_assert(kLateralModelPsiN == kTrajectorySize, "model_psis spans the whole model plan grid");
 
 // Laneless 모드 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m): lag_adjusted_curvature와 같은 식을
 // 읽는 시각만 min_lookahead_m / v보다 짧지 않게 해서 계산한다. 그 시간이 지연 + plan 나이보다 짧거나, 계획에 모델
@@ -110,13 +96,11 @@ inline float clip_curvature(float speed_mps, float prev_curvature, float new_cur
     // 바퀴 속도가 끊기면 NaN이다. 그대로 두면 clamp_float가 -kMaxCurvature를 낸다.
     if (!std::isfinite(speed_mps)) return prev_curvature;
     const float speed = std::max(speed_mps, kMinCurvatureSpeedMps);
-    // ISO 횡저크 한계를 직전 출력 기준 틱당 변화율로 건다. 플랜 노드 기준 창이던
-    // v0.9.4와 달리 틱간 계단을 실제로 막아, 변화율 제한된 와이어가 예산을
-    // 노이즈에 쓰지 않는다.
+    // ISO 횡저크 한계를 직전 출력 기준 틱당 변화율로 건다.
     const float max_curvature_rate = kMaxLateralJerk / (speed * speed);
     const float rate_limited = clamp_float(new_curvature, prev_curvature - max_curvature_rate * kCurvatureRateWindowS,
                                            prev_curvature + max_curvature_rate * kCurvatureRateWindowS);
-    const float roll_lat_accel = roll_rad * 9.81f;
+    const float roll_lat_accel = roll_rad * kGravityF;
     const float accel_limited = clamp_float(rate_limited, (-kMaxLateralAccel + roll_lat_accel) / (speed * speed),
                                             (kMaxLateralAccel + roll_lat_accel) / (speed * speed));
     const float curvature = clamp_float(accel_limited, -kMaxCurvature, kMaxCurvature);

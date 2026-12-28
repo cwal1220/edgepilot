@@ -34,15 +34,6 @@ They need neither the AX runtime nor the MaixCAM2 SDK. The input-warp one
 covers the projection matrices the GDC warp is given and the NEON YUV6
 unpacking of its views; the GDC itself runs only on the board.
 
-### What the host tests check
-
-- `gtest_calibration`: the pose-based calibration state machine; saving,
-  restoring and resetting the calibration, and the flow source.
-- `gtest_model_input_transform`: the medmodel and sbigmodel homography
-  matrices. It checks the ISP-normalised medmodel defaults and compares the
-  matrix with the original openpilot formula. It also checks the YUV6 plane
-  order (`Y00, Y10, Y01, Y11, U, V`) of the GDC views' unpacking.
-
 ### Conventions kept from openpilot
 
 - **Roll-free feedback.** The verifier intentionally treats model-input
@@ -66,20 +57,6 @@ unpacking of its views; the GDC itself runs only on the board.
   CPU warp was removed once the GDC was the only path in use.
 - **Model output.** On a replay, the plan lateral offset at 2 s differs from
   the fp32 host reference by 0.0005 m.
-
-### Run them alone
-
-`scripts/run_host_tests.sh` already runs these verifiers. To run them alone:
-
-```sh
-cmake -S . -B build-host \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DEDGEPILOT_BUILD_RUNTIME=OFF \
-  -DEDGEPILOT_BUILD_DIAGNOSTICS=ON
-cmake --build build-host --target gtest_calibration gtest_model_input_transform -j2
-build-host/bin/gtest_calibration
-build-host/bin/gtest_model_input_transform
-```
 
 ## Lateral MPC solver
 
@@ -232,13 +209,6 @@ implemented and measured, then reverted.
 Revisit it with the model's velocity head (plan knot floats 3-5, currently
 unparsed), which needs `ModelState` to grow and the recording version to be
 bumped.
-
-## Host self-tests
-
-The googletest binaries under `tests/` need no board;
-`scripts/run_host_tests.sh` runs them all through `ctest`. What each one covers
-is listed in [Host tests](../tests/README.md). The standalone tools, host and
-on-board, are listed in [Diagnostic tools](../diagnostics/README.md).
 
 ## Related
 

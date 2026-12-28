@@ -1,5 +1,6 @@
 #include "learners/torque_estimator.h"
 
+#include "common/utils_math.h"  // kGravity
 #include "common/utils_time.h"  // kDtMdl
 
 #include <algorithm>
@@ -8,8 +9,6 @@
 #include <cstring>
 
 namespace {
-
-constexpr double kGravity = 9.81;
 
 double clip(double v, double lo, double hi) { return std::min(std::max(v, lo), hi); }
 
@@ -301,7 +300,6 @@ bool TorqueEstimator::update(const TorqueEstimatorInput &in) {
 TorqueParams TorqueEstimator::get_msg(bool inputs_ok) {
     TorqueParams m;
     m.inputs_ok = inputs_ok;
-    m.use_params = true;  // 현대 + 토크 제어
     if (is_calculable()) {
         double factor = 0.0, offset = 0.0, friction = 0.0;
         estimate_params(&factor, &offset, &friction);

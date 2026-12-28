@@ -141,8 +141,6 @@ class Recordings:
         """고른 route들을 지우고 새 상태와 지운 이름, 비운 크기를 돌려준다. 하나라도 받을 수 없으면 아무것도 지우지
         않는다: 이름 규칙 밖(400), 없는 것(404), 쓰는 중이거나 옮기는 중(409)."""
         chosen = list(dict.fromkeys(names))
-        if not chosen:
-            raise Refusal("error.recordings_none", status=400)
         staged = route_names(self.staging)
         for name in chosen:
             if not ROUTE_NAME.fullmatch(name):

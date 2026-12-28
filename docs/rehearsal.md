@@ -75,20 +75,9 @@ flowchart TB
   `replayd` idles so the manager does not restart it.
 
 The manager starts `replayd` under the name `camerad` and leaves out `pandad`,
-`imud`, `locationd` and `gpsd`.
+`obdd`, `imud`, `locationd` and `gpsd`.
 
-## 1. Copy `replayd` to the board
-
-`upload_to_board.sh` does not upload `replayd`. Copy it from `build-ax630/bin`
-into `/root/edgepilot` by hand, and again when it changes: the upload leaves the
-old one in place.
-
-`replayd` reads recording version 14 only, like the other readers; routes made
-before 2026-10-19 were rewritten to it
-([Recording](recording.md#rewritten-recordings)). An older binary finds no
-frames in newer routes ([Troubleshooting](#troubleshooting)).
-
-## 2. Cut a clip
+## 1. Cut a clip
 
 Routes record H.264 (`road.h264`), which the hardware decoder replays as it is.
 A clip is a directory with `segments/NNN/` and `events/NNN.bin` from one route:
@@ -110,7 +99,7 @@ A clip is a directory with `segments/NNN/` and `events/NNN.bin` from one route:
   video is read at about 1 MB/s. A copy in tmpfs (`/tmp`) also costs RAM, about
   90 MB per segment with its chunk.
 
-## 3. Run the rehearsal
+## 2. Run the rehearsal
 
 Stop the service and start the manager in rehearsal mode, on a copy of the
 parameters:
@@ -171,7 +160,7 @@ flowchart TB
 
 Run `systemctl start edgepilot` when done.
 
-## 4. Compare with the original
+## 3. Compare with the original
 
 ```sh
 python3 tools/rehearsal/compare_rehearsal.py ORIGINAL_ROUTE REHEARSAL_ROUTE
@@ -199,11 +188,6 @@ the clip's end.
 
 `replayd` runs under the name `camerad`, so its output is in `$W/camerad.log`.
 
-- **`manager: not installed, skipping camerad`.** `replayd` is missing from
-  `/root/edgepilot` ([step 1](#1-copy-replayd-to-the-board)).
-- **`replayd error: no video frames in <clip>`.** The binary predates the
-  `EDGEIDX1` frame index. The board kept a 2026-10-04 `replayd` until
-  2026-10-11, which found no frames in newer routes.
 - **The ego speed goes missing partway.** The event chunks do not cover the
   clip's frames. On the 2026-10-10 19:32 route, `events/138.bin` ended before
   `segments/138` began (109 s apart). A clip with the same-numbered chunks then

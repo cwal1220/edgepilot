@@ -20,7 +20,6 @@ constexpr float kEdgeMinConfidence = 0.05f;
 constexpr float kFarAlpha = 0.12f;  // 띠의 먼 끝 알파 비
 constexpr int kLaneRulerIndex = 6;  // 차선 안 위치 눈금을 놓는 궤적 점(6.75 m, 보닛 바로 위)
 
-constexpr int kLeadTimeIndex = 0;
 constexpr float kLeadRiskDistanceM = 40.0f;
 constexpr float kLeadRiskClosingMps = 10.0f;
 constexpr float kLeadClosingLabelKph = -3.0f;
@@ -32,11 +31,11 @@ float lead_risk(const LeadInfo &lead) {
     return std::clamp(std::clamp(distance, 0.0f, 1.0f) + std::clamp(closing, 0.0f, 1.0f), 0.0f, 1.0f);
 }
 
-// 모델 좌표는 180° 뒤집힌 화면 기준이라 투영한 뒤 뒤집는다. 유한하지 않은 점은 투영이 거른다.
+// 유한하지 않은 점은 투영이 거른다.
 std::optional<HudPoint> project(const HudCanvas &canvas, const ProjectionState &projection, float x, float y, float z) {
-    float px = 0.0f, py = 0.0f;
-    if (!project_point_subpixel(projection, x, y, z, canvas.width(), canvas.height(), &px, &py)) return std::nullopt;
-    return HudPoint{static_cast<float>(canvas.width() - 1) - px, static_cast<float>(canvas.height() - 1) - py};
+    HudPoint p{};
+    if (!project_point_subpixel(projection, x, y, z, canvas.width(), canvas.height(), &p.x, &p.y)) return std::nullopt;
+    return p;
 }
 
 // 궤적 양쪽을 투영한 띠를 가까운 쪽 알파에서 먼 쪽으로 흐리게 칠한다. 접히거나(감기는 방향이
@@ -91,7 +90,7 @@ uint32_t path_color(const HudState &hud) {
 }
 
 void draw_lead_marker(HudCanvas &canvas, const LeadInfo &lead, const ProjectionState &projection) {
-    const auto at = project(canvas, projection, lead.point.x, lead.point.y, kModelHeight);
+    const auto at = project(canvas, projection, lead.model.x, lead.model.y, kModelHeight);
     if (!at) return;
     const float size = std::clamp(15.0f - lead.distance_m * 0.06f, 8.0f, 15.0f);
     const float cx = std::clamp(at->x, size + 6.0f, static_cast<float>(canvas.width()) - size - 6.0f);
@@ -107,7 +106,7 @@ void draw_lead_marker(HudCanvas &canvas, const LeadInfo &lead, const ProjectionS
         canvas.fill_polygon(points, 4, color);
     };
     chevron(3.0f, kShadow);
-    chevron(0.0f, hud_fade(fill, 0.75f + 0.25f * lead.probability));
+    chevron(0.0f, hud_fade(fill, 0.75f + 0.25f * lead.model.probability));
     canvas.text(static_cast<int>(cx), static_cast<int>(cy + size * 0.6f) + 8, lead_text(lead), kHudCaptionFont, kText,
                 HudAlign::Center, true);
 }
@@ -116,15 +115,15 @@ void draw_lead_marker(HudCanvas &canvas, const LeadInfo &lead, const ProjectionS
 
 LeadInfo lead_info(const HudState &hud, const ParsedModelOutput &output) {
     LeadInfo info;
-    info.vision =
-        output.valid && output.leads.primary(kLeadTimeIndex, kLeadProbabilityThreshold, &info.point, &info.probability);
+    info.model = output.lead;
+    info.vision = output.valid && output.lead.probability >= kLeadProbabilityThreshold;
     info.radar = hud.radar_lead_valid && std::isfinite(hud.radar_lead_distance_m) && hud.radar_lead_distance_m > 0.0f;
     if (info.radar) {
         info.distance_m = hud.radar_lead_distance_m;
         info.relative_speed_kph = hud.radar_lead_relative_speed_mps * 3.6f;
     } else if (info.vision) {
-        info.distance_m = std::max(0.0f, info.point.x - kRadarToCameraDistanceM);
-        info.relative_speed_kph = (info.point.velocity - hud.ego_speed_kph / 3.6f) * 3.6f;
+        info.distance_m = std::max(0.0f, info.model.x - kRadarToCameraDistanceM);
+        info.relative_speed_kph = (info.model.velocity - hud.ego_speed_kph / 3.6f) * 3.6f;
     }
     return info;
 }

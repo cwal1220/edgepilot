@@ -51,13 +51,11 @@ class Builder {
   }
 
   geometry(withPaint = true) {
-    if (!this.indices.length) return null;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(this.colors, 3));
     if (withPaint) geometry.setAttribute("paint", new THREE.Float32BufferAttribute(this.paints, 1));
     geometry.setIndex(this.indices);
-    geometry.computeBoundingSphere();
     return geometry;
   }
 }
@@ -70,47 +68,37 @@ function box(x0, x1, y0, y1, z0, z1) {
 
 // -- 로프트: x를 따라 늘어선 단면으로 만든 몸체 -----------------------------------------------------
 // x0부터 x1까지의 스테이션: 안쪽에 든 marks의 모든 점에, 그리고 적어도 step마다.
-function stations(x0, x1, step, marks = []) {
+function stations(x0, x1, step, marks) {
   const xs = [x0, x1, ...marks.filter((x) => x > x0 && x < x1)];
   for (let x = x0 + step; x < x1; x += step) xs.push(x);
   xs.sort((a, b) => a - b);
   return xs.filter((x, i) => i === 0 || x - xs[i - 1] > 2e-3);
 }
 
-// 중심이 centres이고 반지름 ra인 휠 아치 둘레의 스테이션: 각 아치 발 바로 바깥과 아치를 따라 steps 등분.
-function archMarks(centres, ra, steps = 6) {
+// 중심이 centres이고 반지름 ra인 휠 아치 둘레의 스테이션: 각 아치 발 바로 바깥과 아치를 따라 6등분.
+function archMarks(centres, ra) {
   const xs = [];
   for (const c of centres) {
     xs.push(c - ra - 0.01, c + ra + 0.01);
-    for (let i = 0; i <= steps; i++) xs.push(c - ra * Math.cos(Math.PI * i / steps));
+    for (let i = 0; i <= 6; i++) xs.push(c - ra * Math.cos(Math.PI * i / 6));
   }
   return xs;
 }
 
 // 한 스테이션의 단면 {zb, zt: 바닥과 위, hb, ht: 그 높이의 반폭, cb, ct: 그 모따기}: 모따기한 사다리꼴을
-// 점 [y, z]로, 그리고 한 점에서 다음 점까지 각 구간이 무엇인지: bottom, chamferB, side<band>(band는
-// splits의 높이에서 나뉜다), chamferT 또는 top.
-function section(s, splits) {
+// 점 [y, z]로, 그리고 한 점에서 다음 점까지 각 구간이 무엇인지: bottom, chamferB, side, chamferT 또는 top.
+const SEGMENTS = ["chamferB", "side", "chamferT", "top", "chamferT", "side", "chamferB", "bottom"];
+function section(s) {
   const room = Math.max(s.zt - s.zb, 1e-3) / 2.01;
   s = {...s, cb: Math.min(s.cb, room, s.hb * 0.99), ct: Math.min(s.ct, room, s.ht * 0.99)};
-  const zb1 = s.zb + s.cb, zt1 = s.zt - s.ct;
-  const at = (z) => {
-    const t = zt1 > zb1 ? clamp((z - zb1) / (zt1 - zb1), 0, 1) : 0;
-    return [s.hb + (s.ht - s.hb) * t, zb1 + (zt1 - zb1) * t];
-  };
-  const rise = [[s.hb, zb1], ...splits.map(at), [s.ht, zt1]];
-  const points = [[s.hb - s.cb, s.zb], ...rise, [s.ht - s.ct, s.zt], [-(s.ht - s.ct), s.zt],
-                  ...rise.slice().reverse().map(([y, z]) => [-y, z]), [-(s.hb - s.cb), s.zb]];
-  const bands = splits.map((_, k) => "side" + k).concat("side" + splits.length);
-  const segments = ["chamferB", ...bands, "chamferT", "top", "chamferT", ...bands.slice().reverse(), "chamferB", "bottom"];
-  return {points, segments, mid: (s.zb + s.zt) / 2};
+  const left = [[s.hb - s.cb, s.zb], [s.hb, s.zb + s.cb], [s.ht, s.zt - s.ct], [s.ht - s.ct, s.zt]];
+  return {points: [...left, ...left.slice().reverse().map(([y, z]) => [-y, z])], mid: (s.zb + s.zt) / 2};
 }
 
 // stations를 지나는 로프트, 각 단면은 shape(x)가 준다. pick({segment, x, y, z, normal})이 면마다
 // [color, paint]를 주고, 빼려면 null을 준다. 평평한 양 끝면의 segment는 "cap"이다.
-function loft(builder, stations, shape, pick, splits = []) {
-  const rings = stations.map((x) => ({x, ...section(shape(x), splits)}));
-  const n = rings[0].points.length;
+function loft(builder, stations, shape, pick) {
+  const rings = stations.map((x) => ({x, ...section(shape(x))})), n = SEGMENTS.length;
   for (let i = 1; i < rings.length; i++) {
     const a = rings[i - 1], b = rings[i];
     for (let j = 0; j < n; j++) {
@@ -122,7 +110,7 @@ function loft(builder, stations, shape, pick, splits = []) {
       if (length < 1e-9) continue;
       normal = normal.map((v) => v / length);
       if (dot(normal, sub(centre, inside)) < 0) normal = normal.map((v) => -v);
-      const got = pick({segment: a.segments[j], x: centre[0], y: centre[1], z: centre[2], normal});
+      const got = pick({segment: SEGMENTS[j], x: centre[0], y: centre[1], z: centre[2], normal});
       if (got) builder.polygon(quad, got[0], got[1], inside);
     }
   }
@@ -176,7 +164,7 @@ function car(l, w, h) {
        ({segment, x, normal}) => {
          if (segment === "bottom" || segment === "chamferB") return null;
          if (segment === "top") return normal[2] > 0.93 ? [PAINT, 1] : [GLASS, 0];
-         if (segment.startsWith("side")) {
+         if (segment === "side") {
            return Math.abs(x - pillar) < 0.05 || roofLine(x) - base < 0.1 ? [PAINT, 1] : [GLASS, 0];
          }
          return [PAINT, 1];

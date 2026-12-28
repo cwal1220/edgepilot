@@ -8,7 +8,8 @@
 // 모이면 유효하다(블록 사이 표준편차 0.1 s를 넘으면 무효). upstream은 전체 상관을 FFT로 구하지만
 // 쓰는 지연 범위(−0.25~1.25 s)만 직접 계산해도 값은 같다. 하드웨어에 의존하지 않는다.
 
-#include <cstdint>
+#include "common/ipc_messages.h"  // LateralLagStatus
+
 #include <deque>
 #include <string>
 #include <vector>
@@ -46,8 +47,6 @@ struct LateralLagInput {
     bool pose_valid = false;
     bool calib_valid = false;
 };
-
-enum class LateralLagStatus : uint32_t { Unestimated = 0, Estimated = 1, Invalid = 2 };
 
 struct LateralLagOutput {
     double lateral_delay = 0.0;  // 쓸 값: 추정되면 추정, 아니면 초기값

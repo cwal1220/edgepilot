@@ -71,7 +71,7 @@ More recorded drives, drawn the same way:
   board speaker.
 - **Replay and tune.** Replay a recorded drive open- or closed-loop on the host,
   and change parameters live from a web editor.
-- **Tested off the board.** 438 googletest cases run on macOS or Linux without
+- **Tested off the board.** Over 400 googletest cases run on macOS or Linux without
   the board or its SDK.
 
 ## How it works
@@ -383,7 +383,7 @@ params/         runtime parameters, hot-reloaded by the processes
 models/         the axmodel and its manifest
 firmware/       the Panda firmware (firmware/panda)
 tests/          host unit tests and the Python checks
-diagnostics/    replay, dataset, and HUD tools
+diagnostics/    replay and HUD tools
 scripts/        SDK fetch, deploy, host tests, board-side Python
 tools/          build container, route readers, model, HUD, rehearsal, and doc tools
 docs/           documentation (index in docs/README.md) and the README pictures

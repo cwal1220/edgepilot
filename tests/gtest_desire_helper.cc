@@ -1,5 +1,5 @@
 // 차선 변경 상태 머신(DesireHelper, openpilot desire_helper 이식): 깜빡이 다음 운전자가 깜빡이 쪽으로
-// 핸들을 밀어야 변경이 시작되고, 차선선을 0.5초에 빼고 되돌린다. 사각지대면 기다리고, 10초가 넘으면 끈다.
+// 핸들을 밀어야 변경이 시작되고, 차선선을 0.5초에 빼고 되돌린다. 10초가 넘으면 끈다.
 // 도로 경계 쪽으로는 시작하지 않다가 경계가 사라지면 시작한다. 깜빡이를 켠 회전은 차선 변경이 아니고, 깜빡이
 // 한 번에 한 번만 바꾸며, 반대로 밀면 취소한다. 웹 명령으로 시작하는 변경은 방향지시등을 켜 달라고
 // 낸다(blinker_request). 모델 프레임(20 Hz)마다 부른다.
@@ -365,7 +365,7 @@ TEST(DesireHelper, OneLaneChangePerBlinker) {
 
 // 아직 쓰지 않은 깜빡이(fresh_blinker): 켜면 그쪽이고, 차선 변경을 마친 뒤 켜 둔 것과 회전에 쓴 것은 0이다. 껐다
 // 켜거나 반대쪽으로 바꾸면 다시 새 깜빡이다. 차로가 갈라질 때 깜빡이 쪽 차로를 따를지 정한다
-// (LaneSplitConfig::follow_blinker).
+// (fresh_blinker).
 TEST(DesireHelper, FreshBlinkerIsOneNotUsedYet) {
     DesireHelper helper;
     run(&helper, 1, with_blinker(0), open_road());

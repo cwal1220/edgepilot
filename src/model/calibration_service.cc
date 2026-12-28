@@ -111,11 +111,10 @@ void copy_rpy(float dst[3], const float src[3]) {
 
 }  // namespace
 
-CalibrationService::CalibrationService(const AppConfig &config, CalibrationSource requested)
-    : auto_enabled_(config.calibration_auto),
-      calibration_path_(param_path("calibration.json")),
+CalibrationService::CalibrationService(CalibrationSource requested, std::string reset_request_path)
+    : calibration_path_(param_path("calibration.json")),
       flow_path_(param_path("flow_calibration.json")),
-      reset_request_path_(env_string("EDGEPILOT_CALIBRATION_RESET_PATH", "/dev/shm/edgepilot_calibration_reset")),
+      reset_request_path_(std::move(reset_request_path)),
       requested_(requested) {
     StoredCalibration stored;
     std::string load_error;
@@ -130,15 +129,7 @@ CalibrationService::CalibrationService(const AppConfig &config, CalibrationSourc
         copy_rpy(persisted_rpy_, stored.rpy);
         has_persisted_ = true;
         last_persist_ = std::chrono::steady_clock::now();
-        if (auto_enabled_) {
-            calibrator_.output_rpy(online_rpy_);
-            projection_ = make_projection_state(online_rpy_[0], online_rpy_[1], online_rpy_[2]);
-        } else {
-            copy_rpy(fixed_rpy_, stored.rpy);
-            set_fixed_projection();
-        }
-    } else {
-        set_fixed_projection();
+        calibrator_.output_rpy(online_rpy_);
     }
 
     // 광류: 저장해 둔 블록과 시작 설정으로 첫 프레임 워프부터 출처를 정한다. 측정원이 없어도 저장된 추정은
@@ -160,14 +151,11 @@ CalibrationService::CalibrationService(const AppConfig &config, CalibrationSourc
     }
     apply_selection(0.0f);
 
-    const char *mode =
-        auto_enabled_ ? (restored ? "auto-pose-restored" : "auto-pose-live") : (restored ? "stored" : "fixed");
-    std::fprintf(stderr, "calibration mode=%s\n", mode);
-    const ProjectionState current = projection_;
+    std::fprintf(stderr, "calibration mode=%s\n", restored ? "auto-pose-restored" : "auto-pose-live");
+    const float *current = applied_snapshot_.rpy;
     std::fprintf(stderr, "projection calibration deg roll=%.3f pitch=%.3f yaw=%.3f params=%s source=%s (setting %s)\n",
-                 rad_to_deg(current.roll), rad_to_deg(current.pitch), rad_to_deg(current.yaw),
-                 calibration_path_.c_str(), selector_.flow_applied() ? "flow" : "pose",
-                 requested_ == CalibrationSource::Flow ? "flow" : "pose");
+                 rad_to_deg(current[0]), rad_to_deg(current[1]), rad_to_deg(current[2]), calibration_path_.c_str(),
+                 selector_.flow_applied() ? "flow" : "pose", requested_ == CalibrationSource::Flow ? "flow" : "pose");
     logged_flow_applied_ = selector_.flow_applied();
 }
 
@@ -175,31 +163,14 @@ CalibrationService::~CalibrationService() {
     maybe_persist_flow(std::chrono::steady_clock::now(), true);  // 마지막 광류 블록을 남긴다(writer_가 마저 쓴다)
 }
 
-void CalibrationService::set_fixed_projection() {
-    projection_ = make_projection_state(fixed_rpy_[0], fixed_rpy_[1], fixed_rpy_[2]);
-}
+void CalibrationService::input_rpy(float rpy[3]) const { copy_rpy(rpy, applied_snapshot_.rpy); }
 
-void CalibrationService::input_rpy(float rpy[3]) const {
-    const float *src = auto_enabled_ ? applied_rpy_ : fixed_rpy_;
-    rpy[0] = src[0];
-    rpy[1] = src[1];
-    rpy[2] = src[2];
-}
-
-// 워프에 쓸 값을 정한다. 자동 보정이 꺼져 있으면 저장된 값 그대로, 아니면 출처 선택기가 포즈 보정기 출력과 광류 추정과
-// 설정으로 정한다(설정이 포즈면 포즈 보정기 출력 그대로). snapshot의 모든 필드는 그 출처의 것이다
-// (ipc_messages.h CalibrationState).
+// 워프에 쓸 값을 정한다: 출처 선택기가 포즈 보정기 출력과 광류 추정과 설정으로 정한다(설정이 포즈면 포즈 보정기 출력
+// 그대로). snapshot의 모든 필드는 그 출처의 것이다(ipc_messages.h CalibrationState).
 void CalibrationService::apply_selection(float dt_s) {
-    if (!auto_enabled_) {
-        copy_rpy(applied_rpy_, fixed_rpy_);
-        applied_snapshot_ = last_snapshot_;
-        return;
-    }
-    selector_.update(online_rpy_, flow_state_, requested_, engaged_, dt_s);
-    selector_.rpy(applied_rpy_);
-    projection_ = make_projection_state(applied_rpy_[0], applied_rpy_[1], applied_rpy_[2]);
     applied_snapshot_ = last_snapshot_;
-    copy_rpy(applied_snapshot_.rpy, applied_rpy_);
+    selector_.update(online_rpy_, flow_state_, requested_, engaged_, dt_s);
+    selector_.rpy(applied_snapshot_.rpy);
     if (selector_.flow_applied()) {
         // 광류는 3블록 이상, 블록끼리 맞고 범위 안일 때만 쓴다. 결합 조건(controlsd)도 이 상태를 본다.
         applied_snapshot_.status = CalibrationStatus::Calibrated;
@@ -227,17 +198,14 @@ void CalibrationService::apply_selection(float dt_s) {
 
 CalibrationSourceState CalibrationService::source_state() const {
     CalibrationSourceState out;
-    const bool online = auto_enabled_;
-    out.source =
-        static_cast<uint32_t>(online && selector_.flow_applied() ? CalibrationSource::Flow : CalibrationSource::Pose);
+    out.source = static_cast<uint32_t>(selector_.flow_applied() ? CalibrationSource::Flow : CalibrationSource::Pose);
     out.requested = static_cast<uint32_t>(requested_);
-    out.flags = online ? selector_.flags() : 0u;
+    out.flags = selector_.flags();
     out.pose_status = static_cast<uint32_t>(last_snapshot_.status);
     out.pose_valid_blocks = last_snapshot_.valid_blocks;
-    const float *pose = online ? online_rpy_ : fixed_rpy_;
-    out.pose_roll = pose[0];
-    out.pose_pitch = pose[1];
-    out.pose_yaw = pose[2];
+    out.pose_roll = online_rpy_[0];
+    out.pose_pitch = online_rpy_[1];
+    out.pose_yaw = online_rpy_[2];
     return out;
 }
 
@@ -300,10 +268,6 @@ void CalibrationService::poll_reset_request() {
         std::fprintf(stderr, "calibration: unlink %s failed: %s\n", reset_request_path_.c_str(), std::strerror(errno));
         return;
     }
-    if (!auto_enabled_) {
-        std::fprintf(stderr, "calibration: reset request ignored (EDGEPILOT_CALIB_AUTO=0)\n");
-        return;
-    }
     reset_online();
 }
 
@@ -340,11 +304,6 @@ void CalibrationService::update(const ParsedModelOutput &output, float v_ego, bo
         last_update_.time_since_epoch().count() == 0 ? 0.0f : std::chrono::duration<float>(now - last_update_).count();
     last_update_ = now;
     poll_flow_source(now);
-    if (!auto_enabled_) {
-        apply_selection(dt_s);
-        return;
-    }
-
     // 포즈 보정기는 upstream처럼 모델이 자기 값으로 워프된 영상을 봤다고 보고 관측을 자기 값 위에 더한다. 워프가
     // 그 값과 다를 때(광류를 쓰거나 포즈로 돌아오는 중)는 그 가정이 깨지니 멈춰 둔다. 그동안 자기 추정과 저장
     // 파일은 그대로다.

@@ -31,7 +31,6 @@ struct TorqueEstimatorInput {
 struct TorqueParams {
     bool inputs_ok = false;  // 봉투 valid
     bool valid = false;      // 필드 valid
-    bool use_params = true;
     double lat_accel_factor_raw = 0.0;
     double lat_accel_offset_raw = 0.0;
     double friction_raw = 0.0;

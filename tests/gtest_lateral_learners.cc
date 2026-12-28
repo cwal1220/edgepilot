@@ -469,9 +469,7 @@ TEST(LateralLearners, TorqueLearnsParallelogram) {
         if (!published) continue;
         const TorqueParams &p = est.params();
         ASSERT_EQ((frame % 5), 0) << "토크 파라미터는 20 Hz 프레임 5개마다 발행한다";
-        // 입력 범위·use_params·max_resets
         ASSERT_TRUE(p.inputs_ok);
-        ASSERT_TRUE(p.use_params);
         ASSERT_EQ(p.max_resets, 1.0);
         if (p.valid && first_valid_frame < 0) {
             first_valid_frame = frame;
@@ -790,9 +788,9 @@ VehicleCanState driving_vehicle(double t) {
 // controlsd처럼 컨트롤러가 같은 틱에 낸 신선도(kVehicleStateTimeoutS)와 휠 속도로 학습기를 돌린다(조향 중, 핸들 조작
 // 없음).
 void update_learners(LateralLearners *l, const VehicleCanState &vehicle, double now, int apply_torque) {
-    l->update(vehicle, now, vehicle_state_fresh(vehicle, now, kVehicleStateTimeoutS),
+    l->update(vehicle, now, vehicle_state_fresh(vehicle, now),
               signal_time_fresh(vehicle.esp12_time_s, now, kVehicleStateTimeoutS),
-              vehicle_speed_kph(vehicle, now, kVehicleStateTimeoutS) / 3.6, true, apply_torque);
+              vehicle_speed_kph(vehicle, now) / 3.6, true, apply_torque);
 }
 
 // controlsd·재생 도구 공용 판단: 0.5초 안이고 필터가 유효하면 쓴다. inputsOK는 보지 않는다(상류 paramsd).

@@ -1,13 +1,11 @@
 // modeld가 채우고(fill_model_state) overlayd가 HUD가 그리는 것만 되돌리는(parsed_from_model_state) ModelState. 채운 값,
-// 왕복에서 남는 값과 빠지는 값(lead는 t=0 하나, 차선 점의 x는 고정 격자), 보정 상태 칸, 그리고 플래너가 plan에서 구하는
+// 왕복에서 남는 값과 빠지는 값(차선 점의 x는 고정 격자), 보정 상태 칸, 그리고 플래너가 plan에서 구하는
 // lane_t(common/model_output compute_lane_t): 일정 속도 plan이면 거리/속도, 짧은 plan이면 끝 뒤가 NaN, 뒤로 뛰는
 // knot에도 단조.
 #include "hud/hud_state.h"
 #include "model/model_state_fill.h"
 
 #include <gtest/gtest.h>
-#include <algorithm>
-#include <cmath>
 
 namespace {
 
@@ -33,8 +31,7 @@ ParsedModelOutput distinct_output() {
     }
     for (int i = 0; i < kDesireLen; ++i) out.meta.desire_state[i] = 0.1f * i;
     for (int i = 0; i < kMetaPressHorizons; ++i) out.meta.gas_press[i] = 0.05f * i;
-    out.leads.global_probabilities = {0.7f, 0.6f, 0.5f};
-    for (int t = 0; t < kLeadMhpSelection; ++t) out.leads.predictions[t].points[0] = {30.0f + t, 0.5f, 12.0f, -0.5f};
+    out.lead = {0.7f, 30.0f, 0.5f, 12.0f, -0.5f};
     for (int i = 0; i < 3; ++i) {
         out.pose.trans[i] = 1.0f + i;
         out.pose.rot[i] = 0.01f * i;
@@ -51,15 +48,15 @@ TEST(ModelState, RoundTripKeepsWhatTheHudDraws) {
     calibration.status = CalibrationStatus::Calibrated;
     calibration.valid_blocks = 7;
     calibration.spread[1] = 0.002f;
-    const ProjectionState projection = make_projection_state(0.01f, -0.02f, 0.03f);
-    const ModelState state = fill_model_state(in, projection, calibration, 42, 123456789ULL, 15.5f);
+    calibration.rpy[1] = -0.02f;
+    const ModelState state = fill_model_state(in, calibration, 42, 123456789ULL, 15.5f);
 
     ASSERT_EQ(state.frame_id, 42);
     ASSERT_EQ(state.capture_timestamp_ns, 123456789ULL);
     ASSERT_NE(state.model_timestamp_ns, 0) << "발행 시각은 채울 때의 monotonic_now_ns";
     ASSERT_EQ(state.calibration.status, 1);
     ASSERT_EQ(state.calibration.valid_blocks, 7);
-    ASSERT_FLOAT_EQ(state.calibration.pitch, -0.02f) << "보정 rpy는 투영(워프에 쓴 값)에서 온다";
+    ASSERT_FLOAT_EQ(state.calibration.pitch, -0.02f);
     ASSERT_FLOAT_EQ(state.calibration.spread[1], 0.002f);
     for (int i = 0; i < kTrajectorySize; ++i) {
         ASSERT_FLOAT_EQ(state.plan_yaw[i], in.plan.yaw[i]);
@@ -86,10 +83,8 @@ TEST(ModelState, RoundTripKeepsWhatTheHudDraws) {
     for (int lane = 0; lane < 4; ++lane) ASSERT_FLOAT_EQ(out.lanes[lane].probability, in.lanes[lane].probability);
     ASSERT_FLOAT_EQ(out.road_edges[1].std, in.road_edges[1].std);
 
-    // ModelState가 싣지 않는 값
-    ASSERT_FLOAT_EQ(out.leads.global_probabilities[0], 0.7f);
-    ASSERT_FLOAT_EQ(out.leads.predictions[0].points[0].x, 30.0f) << "lead는 t=0 하나만 싣는다";
-    ASSERT_FLOAT_EQ(out.leads.global_probabilities[1], 0.0f);
+    ASSERT_FLOAT_EQ(out.lead.probability, 0.7f);
+    ASSERT_FLOAT_EQ(out.lead.x, 30.0f);
     ASSERT_FLOAT_EQ(out.pose.road_trans[0], 0.0f) << "road_transform은 ModelState에 없다";
 }
 

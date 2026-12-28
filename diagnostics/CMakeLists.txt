@@ -1,7 +1,4 @@
 # 분석·재생·벤치 도구. 호스트 도구는 보드 라이브러리 없이 빌드된다.
-add_host_tool(extract_lateral_dataset extract_lateral_dataset.cc)
-target_link_libraries(extract_lateral_dataset PRIVATE control_core)
-
 add_host_tool(replay_closed_loop replay_closed_loop.cc)
 target_link_libraries(replay_closed_loop PRIVATE planning)
 

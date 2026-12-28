@@ -170,7 +170,7 @@ def check_file(path: Path, root_readme: bool = False):
 
 
 def check_mermaid(rel, lines):
-    """Mermaid 색: classDef는 공통 팔레트의 것만 쓴다."""
+    """Mermaid: classDef는 공통 팔레트의 것만 쓰고, 노드의 괄호는 줄마다 닫는다(안 닫으면 GitHub가 그리지 못한다)."""
     problems = []
     in_mermaid = False
     for i, line in enumerate(lines, 1):
@@ -183,6 +183,9 @@ def check_mermaid(rel, lines):
             if m and PALETTE.get(m.group(1)) != m.group(2):
                 problems.append(f"{rel}:{i}: classDef {m.group(1)} is not one of the shared classes "
                                 "(docs/style-guide.md#diagrams)")
+            bare = re.sub(r'"[^"]*"', "", line)
+            if any(bare.count(a) != bare.count(b) for a, b in ("[]", "()")):
+                problems.append(f"{rel}:{i}: a diagram node is missing its closing bracket")
     return problems
 
 

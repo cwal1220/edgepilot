@@ -1,7 +1,7 @@
 // BEV 탭 옆 열의 두 카드: 정차 중 출발 알림의 판단 근거와 앞차의 거리·상대 속도의 시간 변화. bev.js가 프레임마다
 // draw(scene)를 부른다. 카드 머리와 배지는 BEV 화면의 칸처럼 영어 대문자 약어(DEPART, LEAD, TTC, GREEN …)이고 나머지
 // 글은 번역한다. 색은 createBev가 넘긴 HUD 색 CSS 변수(--hud-<이름>)다.
-import {DEPARTURE_ALERT, GAS_PRESS_HORIZON, HISTORY_S, LEAD_HISTORY_S} from "./bev_data.js";
+import {DEPARTURE_ALERT, HISTORY_S, LEAD_HISTORY_S} from "./bev_data.js";
 import {clamp} from "./bev_math.js";
 import {t} from "./i18n.js";
 import {recall, remember} from "./storage.js";
@@ -82,7 +82,7 @@ export function departureCard(parent) {
     setBadge(badge, ...(departure.alert === DEPARTURE_ALERT.greenLight ? ["GREEN", "go"]
       : departure.alert === DEPARTURE_ALERT.leadDeparted ? ["LEAD GO", "go"]
       : departure.armed ? ["ARMED", "armed"] : ["WAIT", ""]));
-    const gas = departure.gas.length > GAS_PRESS_HORIZON ? departure.gas[GAS_PRESS_HORIZON] : NaN, plan = departure.plan10;
+    const {gas, plan10: plan} = departure;
     meter(gasRow, gas, 1, gas >= DEPART.gas, Number.isFinite(gas) ? gas.toFixed(2) : DASH);
     meter(planRow, plan, DEPART.planMax, plan > DEPART.open, Number.isFinite(plan) ? `${plan.toFixed(1)} m` : DASH);
     // 모델이 값을 못 낸 프레임(NaN)에서는 선을 끊는다(history 행: [시각 s, 2 s 가속 페달 확률, 10 s 계획 거리 m])

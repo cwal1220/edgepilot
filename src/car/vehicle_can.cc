@@ -14,8 +14,7 @@ namespace {
 constexpr double kBlinkerHoldS = 0.5;
 // opendbc hyundai carstate의 STANDSTILL_THRESHOLD(12 × 0.03125 km/h)
 constexpr float kStandstillWheelSpeedKph = 12.0f * 0.03125f;
-// 이보다 깊으면 페달을 밟은 것이다. 2026-10-04 녹화 두 건: 제동 중 스트로크 중앙값 16 mm(하위 5%
-// 4 mm), 비제동 주행의 99%가 3 mm 이하. 이 기준이 AHB1 작동 상태(CF_Ahb_Act)와 98% 같다.
+// 이보다 깊으면 페달을 밟은 것이다(docs/k7-panda-port.md의 Brake signals)
 constexpr float kBrakePedalStrokeMm = 3.0f;
 constexpr float kWheelSpeedScaleKph = 0.03125f;
 
@@ -72,8 +71,7 @@ void update_fixed_cruise_estimate(VehicleCanState *state, const HyundaiClu11Valu
 
 // 제동은 TCS13 DriverBraking이나 AHB1 페달 스트로크로 본다. K7 HEV는 TCS13 비트가 늘 0이라
 // AHB1만 실제로 보인다. 둘을 따로 두고 합쳐야 0만 보내는 TCS13이 AHB1의 제동을 덮어쓰지 않는다.
-// 제동은 순정 크루즈를 끄므로 고정형 크루즈 추정도 끈다. 예전에는 TCS13만 봐서 추정이 꺼지지 않았고,
-// 비전 크루즈가 브레이크 뒤에도 SET-/RES+를 눌러 순정 크루즈를 다시 켰다(2026-09-27 주행).
+// 제동은 순정 크루즈를 끄므로 고정형 크루즈 추정도 끈다: 남기면 비전 크루즈가 누른 버튼이 순정 크루즈를 다시 켠다.
 void update_brake_pressed(VehicleCanState *state) {
     state->brake_pressed = state->tcs13_driver_braking || state->brake_pedal_stroke_mm > kBrakePedalStrokeMm;
     if (state->brake_pressed) {
@@ -95,9 +93,7 @@ Mdps12Values decode_mdps12(const std::array<uint8_t, 8> &data) {
     // openpilot CR_Mdps_StrColTq (factor 1, offset -1024)와 같은 스케일이다.
     values.driver_torque = static_cast<int>(get_signal_le(data.data(), 0, 11)) - 1024;
     values.toi_unavailable = get_signal_le(data.data(), 12, 1) != 0;
-    values.toi_active = get_signal_le(data.data(), 13, 1) != 0;
     values.toi_fault = get_signal_le(data.data(), 14, 1) != 0;
-    values.output_torque = static_cast<int>(get_signal_le(data.data(), 52, 12)) - 2048;
     return values;
 }
 
@@ -106,11 +102,10 @@ Esp12Values decode_esp12(const std::array<uint8_t, 8> &data) {
     const float yaw_rate_deg_s = static_cast<float>(get_signal_le(data.data(), 40, 13)) * 0.01f - 40.95f;
     values.yaw_rate_rad_s = deg_to_rad(yaw_rate_deg_s);
     values.yaw_rate_valid = get_signal_le(data.data(), 54, 1) == 0;
-    // ESP12 LAT_ACCEL도 YAW_RATE처럼 제어 관례와 부호가 반대다. 2026-08-25
-    // 실차 344샘플 회귀: 실측 = -1.022 x (curveYaw*v^2) + 0.158. 반전해 저장.
+    // ESP12 LAT_ACCEL도 YAW_RATE처럼 제어 관례와 부호가 반대라 반전해 저장한다.
     values.lat_accel_mps2 = -(static_cast<float>(get_signal_le(data.data(), 0, 11)) * 0.01f - 10.23f);
     values.lat_accel_valid = get_signal_le(data.data(), 12, 1) == 0;
-    // 주행 로그와 extract_lateral_dataset만 쓴다. 물리 부호(가속이 +인지)는 실측하지 않았다.
+    // 주행 로그만 쓴다. 물리 부호(가속이 +인지)는 실측하지 않았다.
     values.long_accel_mps2 = static_cast<float>(get_signal_le(data.data(), 13, 11)) * 0.01f - 10.23f;
     return values;
 }
@@ -126,7 +121,6 @@ WhlSpd11Values decode_whl_spd11(const std::array<uint8_t, 8> &data) {
 
 Scc11Values decode_scc11(const std::array<uint8_t, 8> &data) {
     Scc11Values values;
-    values.main_mode = get_signal_le(data.data(), 0, 1) != 0;
     values.set_speed_raw = static_cast<float>(get_signal_le(data.data(), 8, 8));
     values.object_valid = get_signal_le(data.data(), 22, 2) != 0;
     values.object_distance_m = static_cast<float>(get_signal_le(data.data(), 33, 11)) * 0.1f;
@@ -175,7 +169,7 @@ ElectGearValues decode_elect_gear(const std::array<uint8_t, 8> &data) {
 // CGW1의 2비트 B-CAN 신호는 0·1이 꺼짐·켜짐(닫힘·열림, 미착용·착용)이고 3이 "B-CAN 신호
 // 타임아웃"이다(svrs_dl3_can_v6.dbc VAL_). 타임아웃은 모르는 값이라 안전한 쪽으로 읽는다:
 // 깜빡이·비상등은 꺼짐(켜짐으로 읽으면 차선 변경 desire가 생긴다), 문은 열림, 안전벨트는
-// 미착용(둘 다 결합을 막는다). 2026-10-02~04 녹화 6건에서 3은 한 번도 나오지 않았다.
+// 미착용(둘 다 결합을 막는다).
 Cgw1Values decode_cgw1(const std::array<uint8_t, 8> &data) {
     Cgw1Values values;
     values.driver_door_open = get_signal_le(data.data(), 8, 2) != 0;
@@ -268,7 +262,6 @@ void apply_mdps12(VehicleCanState *state, const std::array<uint8_t, 8> &data, do
 
 void apply_scc11(VehicleCanState *state, const std::array<uint8_t, 8> &data, double now_s) {
     const Scc11Values scc = decode_scc11(data);
-    state->cruise_main = scc.main_mode;
     state->cruise_set_speed_raw = scc.set_speed_raw;
     state->radar_lead_valid = scc.object_valid;
     state->radar_lead_distance_m = scc.object_distance_m;
@@ -394,9 +387,9 @@ void update_vehicle_can_state(VehicleCanState *state, uint32_t address, const st
     }
 }
 
-bool vehicle_state_fresh(const VehicleCanState &state, double now_s, double timeout_s) {
+bool vehicle_state_fresh(const VehicleCanState &state, double now_s) {
     for (double VehicleCanState::*time : kRequiredMessageTimes)
-        if (!signal_time_fresh(state.*time, now_s, timeout_s)) return false;
+        if (!signal_time_fresh(state.*time, now_s, kVehicleStateTimeoutS)) return false;
     return true;
 }
 
@@ -409,14 +402,15 @@ bool seed_frames_ready(const VehicleCanState &state) {
     return state.has_lkas11_seed && state.has_clu11_seed && state.has_mdps12_seed;
 }
 
-bool tpms_state_fresh(const VehicleCanState &state, double now_s, double timeout_s) {
-    return signal_time_fresh(state.tpms11_time_s, now_s, timeout_s);
+bool tpms_state_fresh(const VehicleCanState &state, double now_s) {
+    constexpr double kTpmsTimeoutS = 5.0;
+    return signal_time_fresh(state.tpms11_time_s, now_s, kTpmsTimeoutS);
 }
 
-bool brake_lights_on(const VehicleCanState &state, double now_s, double timeout_s) {
-    const bool pedal =
-        signal_time_fresh(state.ahb1_time_s, now_s, timeout_s) && state.brake_pedal_stroke_mm > kBrakePedalStrokeMm;
-    const bool held = signal_time_fresh(state.tcs13_time_s, now_s, timeout_s) && state.brake_light;
+bool brake_lights_on(const VehicleCanState &state, double now_s) {
+    const bool pedal = signal_time_fresh(state.ahb1_time_s, now_s, kVehicleStateTimeoutS) &&
+                       state.brake_pedal_stroke_mm > kBrakePedalStrokeMm;
+    const bool held = signal_time_fresh(state.tcs13_time_s, now_s, kVehicleStateTimeoutS) && state.brake_light;
     return pedal || held;
 }
 
@@ -434,8 +428,9 @@ float cluster_speed_kph(const VehicleCanState &state) {
 
 // 바퀴 속도는 14비트 부호 없는 정수 해석이라 낡았는지만 본다. 낡으면 클러스터 속도로 대체하지 않는다. 도메인이
 // 달라(저속에서 1.2배) 조용히 단위가 바뀌면 최소 조향 속도 게이트가 뒤집힌다.
-float vehicle_speed_kph(const VehicleCanState &state, double now_s, double timeout_s) {
-    if (!signal_time_fresh(state.whl_spd11_time_s, now_s, timeout_s)) return std::numeric_limits<float>::quiet_NaN();
+float vehicle_speed_kph(const VehicleCanState &state, double now_s) {
+    if (!signal_time_fresh(state.whl_spd11_time_s, now_s, kVehicleStateTimeoutS))
+        return std::numeric_limits<float>::quiet_NaN();
     return (state.wheel_speed_fl_kph + state.wheel_speed_fr_kph + state.wheel_speed_rl_kph + state.wheel_speed_rr_kph) *
            0.25f;
 }

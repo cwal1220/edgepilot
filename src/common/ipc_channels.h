@@ -94,7 +94,6 @@ public:
     // 비어 있으면 push가 깨울 때까지(최대 timeout_ns) 기다리며 꺼낸다. 소비자는 하나여야 한다.
     bool pop_wait(CanBatch *batch, uint64_t timeout_ns);
     uint64_t depth() const;
-    bool valid() const { return header_ != nullptr; }
 
 private:
     ShmRegion region_;

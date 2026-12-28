@@ -561,8 +561,8 @@ class BevView {
     this.ego.setLamps({left: sides[0], right: sides[1], brake: braking, reverse: !!scene && scene.reverse});
     // 바퀴와 차체는 실제로 움직인 만큼
     if (scene) {
-      const {time, attitude} = this.motion, speed = (scene.reverse ? -1 : 1) * scene.speedKph / 3.6 || 0;
-      this.ego.move({time, speed, curvature: scene.curvature ? -scene.curvature.actual : 0, tilt: attitude.tilt(time)});
+      const {time, attitude, speed} = this.motion;
+      this.ego.move({time, speed: speed || 0, curvature: scene.curvature ? -scene.curvature.actual : 0, tilt: attitude.tilt(time)});
     }
     // 그리고 도로 위의 그 빛: 깜빡이는 쪽 모서리에, 제동 중이거나 밤이면(미등) 차 뒤에. 실제 영상의 낮에는 거의 없다
     const {dark, shine} = this.ego, behind = braking ? shine : 0.35 * dark;

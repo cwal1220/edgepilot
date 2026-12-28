@@ -131,7 +131,7 @@ CALIBRATION_STATE = np.dtype([
     ("spread", "<f4", (3,)),
 ])
 
-# ModelState.pose: 모델의 카메라 오도메트리(ipc_messages.h PoseState). model_layout()["pose"]에서 읽는다.
+# ModelState.pose: 모델의 카메라 오도메트리(ipc_messages.h PoseState)
 POSE_STATE = np.dtype([
     ("valid", "<u4"),
     ("trans", "<f4", (3,)),

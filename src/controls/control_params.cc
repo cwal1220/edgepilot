@@ -10,14 +10,12 @@ namespace {
 constexpr JsonBoolField<SteeringParams> kSteeringBools[] = {
     {"enabled", &SteeringParams::enabled},
     {"avoid_lkas_fault_enabled", &SteeringParams::avoid_lkas_fault_enabled},
-    {"live_bank_compensation", &SteeringParams::live_bank_compensation},
     {"use_live_vehicle_params", &SteeringParams::use_live_vehicle_params},
     {"use_live_torque_params", &SteeringParams::use_live_torque_params},
     {"use_live_delay", &SteeringParams::use_live_delay},
     {"laneless_mode", &SteeringParams::laneless_mode},
     {"lane_keeping_law", &SteeringParams::lane_keeping_law},
     {"lane_split_anchor", &SteeringParams::lane_split_anchor},
-    {"lane_split_follow_blinker", &SteeringParams::lane_split_follow_blinker},
 };
 constexpr JsonIntField<SteeringParams> kSteeringInts[] = {
     {"steering_pressed_threshold", 0, 500, &SteeringParams::steering_pressed_threshold},
@@ -31,18 +29,17 @@ constexpr JsonFloatField<SteeringParams> kSteeringFloats[] = {
     {"torque_friction", 0.0f, 0.3f, &SteeringParams::torque_friction},
     {"steering_angle_deadzone_deg", 0.0f, 3.0f, &SteeringParams::steering_angle_deadzone_deg},
     {"torque_straight_kp_scale", 0.3f, 1.0f, &SteeringParams::torque_straight_kp_scale},
+    {"torque_compare_delay", 0.0f, 1.0f, &SteeringParams::torque_compare_delay},
     {"steer_ratio", 8.0f, 25.0f, &SteeringParams::steer_ratio},
     {"tire_stiffness_factor", 0.2f, 2.0f, &SteeringParams::tire_stiffness_factor},
     {"steer_actuator_delay", 0.01f, 1.0f, &SteeringParams::steer_actuator_delay},
-    {"torque_compare_delay", 0.0f, 1.0f, &SteeringParams::torque_compare_delay},
     {"path_read_lead_s", 0.0f, 0.5f, &SteeringParams::path_read_lead_s},
+    {"min_steer_speed_mps", 0.5f, 20.0f, &SteeringParams::min_steer_speed_mps},
     {"laneless_min_lookahead_m", 0.0f, 10.0f, &SteeringParams::laneless_min_lookahead_m},
     {"laneless_lookahead_keep_accel", 0.01f, 0.5f, &SteeringParams::laneless_lookahead_keep_accel},
     {"angle_offset_deg", -10.0f, 10.0f, &SteeringParams::angle_offset_deg},
     {"torque_lat_accel_offset", -1.0f, 1.0f, &SteeringParams::torque_lat_accel_offset},
     {"lane_path_weight", 0.5f, 10.0f, &SteeringParams::lane_path_weight},
-    {"min_steer_speed_mps", 0.0f, 5.0f, &SteeringParams::min_steer_speed_mps},
-    {"lane_change_min_speed_kph", 0.0f, 80.0f, &SteeringParams::lane_change_min_speed_kph},
 };
 
 // 파라미터 파일을 stat하는 간격. 웹 콘솔에서 바꾼 값도 이 확인으로 1초 안에 적용된다. 제어 스레드에서 SD를 자주
@@ -89,9 +86,8 @@ bool load_control_params(const ControlParamPaths &paths, ControlParams *params, 
 
 std::string control_params_summary(const ControlParams &params) {
     char text[160];
-    std::snprintf(text, sizeof(text), "adaptiveCruise=%u gap=%.1fm/%.1fs decel=%.1fkph/s",
-                  params.cruise.enabled ? 1U : 0U, params.cruise.standstill_gap_m, params.cruise.following_time_s,
-                  params.cruise.deceleration_rate_kph_per_s);
+    std::snprintf(text, sizeof(text), "adaptiveCruise=%u gap=%.1fm/%.1fs", params.cruise.enabled ? 1U : 0U,
+                  params.cruise.standstill_gap_m, params.cruise.following_time_s);
     return text;
 }
 

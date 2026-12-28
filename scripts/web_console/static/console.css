@@ -257,14 +257,12 @@ main {
 .param-head .badge { margin-top: 1px; }
 .param-description { margin: 10px 0 0; color: var(--text-soft); font-size: 13px; line-height: 1.5; }
 .param-notes:empty { display: none; }
-.card.param > .switch-control, .card.param > .stepper, .card.param > .slider-control,
-.card.param > .segmented { margin-top: 12px; }
-.card.param > .segmented { display: flex; width: max-content; max-width: 100%; }
+.card.param > .switch-control, .card.param > .stepper, .card.param > .slider-control { margin-top: 12px; }
 /* 다른 항목 때문에 쓰이지 않는 항목: 제목을 흐린 색으로, 설명과 컨트롤을 반투명으로 한다(고칠 수는 있다). 이유는
    card-note.ignored */
 .card.ignored .card-title { color: var(--muted); }
 .card.param.ignored .param-description, .card.param.ignored .stepper, .card.param.ignored .switch-control,
-.card.param.ignored .slider-control, .card.param.ignored .segmented { opacity: 0.5; }
+.card.param.ignored .slider-control { opacity: 0.5; }
 .param-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; min-height: 26px; }
 .param-effects { flex: 1 1 auto; color: var(--faint); font-size: 12px; }
 .param-effects[open] { flex-basis: 100%; order: 1; }
@@ -388,8 +386,7 @@ main {
 .trend .ref { stroke: #8a949b; stroke-dasharray: 5 4; }
 .trend .low, .trend .high { stroke: #5b646b; stroke-dasharray: 2 4; }
 .trend .main { stroke: var(--accent); stroke-width: 2; }
-.trend .thin, .trend .dash { stroke: var(--muted); stroke-width: 1.2; }
-.trend .dash { stroke-dasharray: 4 3; }
+.trend .thin { stroke: var(--muted); stroke-width: 1.2; }
 .trend .raw { stroke: var(--warn); stroke-width: 1.2; }
 .trend-range { display: flex; justify-content: space-between; margin-top: 3px; color: var(--faint); font-size: 10px; }
 .stream-status { display: flex; align-items: center; gap: 7px; margin: 0 0 10px; color: var(--muted); font-size: 13px; }

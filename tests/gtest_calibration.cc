@@ -1,6 +1,5 @@
 // 온라인 보정을 openpilot 참조식과 대조한다: OnlineCalibrator ↔ calibrationd.py, calibration_service의 저장·복원·
 // 초기화와 광류 출처. 입력 워프의 투영 행렬은 gtest_model_input_transform이 본다.
-#include "common/app_config.h"
 #include "common/utils_math.h"
 #include "model/calibration_online.h"
 #include "model/calibration_service.h"
@@ -527,9 +526,7 @@ TEST(CalibrationEquivalence, CalibrationService) {
     EXPECT_NEAR(restored_output[2], restored_rpy[2], 1e-7) << "복원한 yaw로 보정기를 초기화한다";
     EXPECT_EQ(restored_calibrator.snapshot().valid_blocks, 12) << "복원한 유효 블록 수";
 
-    AppConfig auto_config;
-    auto_config.calibration_auto = true;
-    CalibrationService service(auto_config);
+    CalibrationService service;
 
     const ParsedModelOutput output = parsed_from_pose(make_pose());
     for (int i = 0; i < kBlockSize; ++i) service.update(output, 20.0f);
@@ -542,7 +539,7 @@ TEST(CalibrationEquivalence, CalibrationService) {
 
     const float seeded[3] = {deg_to_rad(0.4f), deg_to_rad(1.0f), deg_to_rad(-0.5f)};
     seed_calibration(params.file("calibration.json"), seeded, 5);
-    CalibrationService restored(auto_config);
+    CalibrationService restored;
     float persisted_rpy[3] = {};
     restored.input_rpy(persisted_rpy);
     EXPECT_NEAR(persisted_rpy[0], seeded[0], 1e-7) << "저장된 roll을 다시 읽는다";
@@ -557,16 +554,13 @@ TEST(CalibrationEquivalence, ResetRequestRecalibratesFromScratch) {
     const TempParamsDir params("calibration_reset");
     const std::string calibration = params.file("calibration.json");
     const std::string reset_request = params.file("calibration_reset");
-    setenv("EDGEPILOT_CALIBRATION_RESET_PATH", reset_request.c_str(), 1);
 
     const float seeded[3] = {0.0f, deg_to_rad(2.3f), 0.0f};
     seed_calibration(calibration, seeded, 5);
 
-    AppConfig auto_config;
-    auto_config.calibration_auto = true;
     const ParsedModelOutput no_pose{};
     {
-        CalibrationService service(auto_config);
+        CalibrationService service(CalibrationSource::Pose, reset_request);
         ASSERT_EQ(service.snapshot().valid_blocks, 5) << "저장된 보정으로 시작한다";
         service.update(no_pose, 0.0f);
         EXPECT_EQ(service.snapshot().valid_blocks, 5) << "요청이 없으면 그대로다";
@@ -589,11 +583,9 @@ TEST(CalibrationEquivalence, ResetRequestRecalibratesFromScratch) {
     }  // 쓰기 스레드가 남은 일을 마칠 때까지 기다린다
     EXPECT_NE(access(calibration.c_str(), F_OK), 0) << "저장된 보정 파일을 지운다";
     {
-        CalibrationService restarted(auto_config);
+        CalibrationService restarted(CalibrationSource::Pose, reset_request);
         EXPECT_EQ(restarted.snapshot().valid_blocks, 0) << "재시작해도 예전 값을 다시 읽지 않는다";
     }
-
-    unsetenv("EDGEPILOT_CALIBRATION_RESET_PATH");
 }
 
 // 초기화 뒤 다시 수렴한 보정은 저장된다(2026-10-01: 초기화의 삭제 표시가 남아 저장 대신 파일을
@@ -603,15 +595,12 @@ TEST(CalibrationEquivalence, RecalibrationAfterResetIsSaved) {
     const TempParamsDir params("calibration_reset_save");
     const std::string calibration = params.file("calibration.json");
     const std::string reset_request = params.file("calibration_reset");
-    setenv("EDGEPILOT_CALIBRATION_RESET_PATH", reset_request.c_str(), 1);
 
     const float seeded[3] = {0.0f, deg_to_rad(2.3f), 0.0f};
     seed_calibration(calibration, seeded, 5);
 
-    AppConfig auto_config;
-    auto_config.calibration_auto = true;
     {
-        CalibrationService service(auto_config);
+        CalibrationService service(CalibrationSource::Pose, reset_request);
         const ParsedModelOutput no_pose{};
         service.update(no_pose, 0.0f);
         std::FILE *request = std::fopen(reset_request.c_str(), "w");
@@ -631,11 +620,9 @@ TEST(CalibrationEquivalence, RecalibrationAfterResetIsSaved) {
     }  // 쓰기 스레드가 남은 일을 마칠 때까지 기다린다
     EXPECT_EQ(access(calibration.c_str(), F_OK), 0) << "다시 수렴한 보정을 저장한다";
     {
-        CalibrationService restarted(auto_config);
+        CalibrationService restarted(CalibrationSource::Pose, reset_request);
         EXPECT_EQ(restarted.snapshot().valid_blocks, 5) << "재시작하면 새 보정으로 시작한다";
     }
-
-    unsetenv("EDGEPILOT_CALIBRATION_RESET_PATH");
 }
 
 // openpilot과 같이 저장된 블록 수를 그대로 쓴다: 5 미만(저장소 기본값 0)이면 rpy는 출발점일 뿐
@@ -669,10 +656,8 @@ TEST(CalibrationEquivalence, StoredCalibrationBelowFiveBlocksStartsUncalibrated)
                      stored[1], stored[2]);
         std::fclose(f);
     }
-    AppConfig auto_config;
-    auto_config.calibration_auto = true;
     {
-        CalibrationService service(auto_config);
+        CalibrationService service;
         EXPECT_EQ(static_cast<int>(service.snapshot().status), static_cast<int>(CalibrationStatus::Uncalibrated));
         float rpy[3] = {};
         service.input_rpy(rpy);
@@ -699,12 +684,6 @@ std::string flow_json(float yaw_deg, float pitch_deg, int blocks) {
 }
 
 ParsedModelOutput no_pose_output() { return ParsedModelOutput{}; }
-
-AppConfig auto_calibration() {
-    AppConfig config;
-    config.calibration_auto = true;
-    return config;
-}
 
 // 광류 측정원 흉내(보드에서는 FlowWorker). 초기화를 받으면 바로 처리한 것으로 센다.
 struct FakeFlowSource : FlowSource {
@@ -748,9 +727,8 @@ TEST(CalibrationFlowSource, StoredFlowAppliesWhenTheSettingIsOn) {
     const float pose[3] = {0.0f, deg_to_rad(-0.6f), deg_to_rad(-0.5f)};
     seed_calibration(params.file("calibration.json"), pose, 5);
     write_text(params.file("flow_calibration.json"), flow_json(-0.03f, -0.2f, 6));
-    const AppConfig config = auto_calibration();
     {
-        CalibrationService pose_only(config, CalibrationSource::Pose);
+        CalibrationService pose_only(CalibrationSource::Pose);
         float rpy[3] = {};
         pose_only.input_rpy(rpy);
         EXPECT_NEAR(rpy[2], deg_to_rad(-0.5f), 1e-6) << "설정이 꺼져 있으면 포즈 보정";
@@ -759,12 +737,12 @@ TEST(CalibrationFlowSource, StoredFlowAppliesWhenTheSettingIsOn) {
         EXPECT_EQ(pose_only.flow_state().estimate_blocks, 6u);
         EXPECT_EQ(pose_only.snapshot().valid_blocks, 5) << "포즈 출처면 포즈 보정기의 블록 수";
     }
-    CalibrationService flow(config, CalibrationSource::Flow);
+    CalibrationService flow(CalibrationSource::Flow);
     float rpy[3] = {};
     flow.input_rpy(rpy);
     EXPECT_NEAR(rpy[1], deg_to_rad(-0.2f), 1e-6) << "첫 프레임부터 광류";
     EXPECT_NEAR(rpy[2], deg_to_rad(-0.03f), 1e-6);
-    EXPECT_NEAR(flow.projection().yaw, deg_to_rad(-0.03f), 1e-6) << "HUD 투영도 같은 값";
+    EXPECT_NEAR(flow.snapshot().rpy[2], deg_to_rad(-0.03f), 1e-6) << "ModelState에 싣는 값도 같다";
     const CalibrationSourceState src = flow.source_state();
     EXPECT_EQ(src.source, 1u);
     EXPECT_EQ(src.requested, 1u);
@@ -793,7 +771,7 @@ TEST(CalibrationFlowSource, PoseLoopPausesWhileFlowDrivesTheWarp) {
     const float pose[3] = {0.0f, 0.0f, deg_to_rad(-0.5f)};
     seed_calibration(params.file("calibration.json"), pose, 5);
     write_text(params.file("flow_calibration.json"), flow_json(-0.5f, 0.0f, 6));
-    CalibrationService service(auto_calibration(), CalibrationSource::Flow);
+    CalibrationService service(CalibrationSource::Flow);
     ASSERT_EQ(service.source_state().source, 1u);
     const float bias = deg_to_rad(-0.3f);  // 모델 pose의 치우침이 남아도
     const ParsedModelOutput biased = parsed_from_pose(make_pose(20.0f, 20.0f * std::tan(bias), 0.0f));
@@ -816,14 +794,13 @@ TEST(CalibrationFlowSource, PoseLoopPausesWhileFlowDrivesTheWarp) {
 TEST(CalibrationFlowSource, ResetClearsBothAndTellsTheSource) {
     const TempParamsDir params("calibration_flow_reset");
     const std::string reset_request = params.file("calibration_reset");
-    setenv("EDGEPILOT_CALIBRATION_RESET_PATH", reset_request.c_str(), 1);
     write_text(params.file("flow_calibration.json"), flow_json(-0.03f, -0.2f, 6));
     const ParsedModelOutput no_pose{};
     FakeFlowSource source;
     source.current = usable_flow_state(-0.03f, -0.2f, 6);
     source.apply_resets = false;  // 측정원이 초기화를 처리하기 전의 상태를 먼저 본다
     {
-        CalibrationService service(auto_calibration(), CalibrationSource::Flow);
+        CalibrationService service(CalibrationSource::Flow, reset_request);
         service.attach_flow(&source);
         ASSERT_EQ(service.source_state().source, 1u);
         write_text(reset_request, "");
@@ -857,16 +834,14 @@ TEST(CalibrationFlowSource, ResetClearsBothAndTellsTheSource) {
         service.attach_flow(nullptr);
     }
     EXPECT_NE(access(params.file("flow_calibration.json").c_str(), F_OK), 0) << "광류 블록 파일도 지운다";
-    unsetenv("EDGEPILOT_CALIBRATION_RESET_PATH");
 }
 
 TEST(CalibrationFlowSource, ResetWaitsForDisengage) {
     const TempParamsDir params("calibration_flow_reset_engaged");
     const std::string reset_request = params.file("calibration_reset");
-    setenv("EDGEPILOT_CALIBRATION_RESET_PATH", reset_request.c_str(), 1);
     write_text(params.file("flow_calibration.json"), flow_json(-0.03f, -0.2f, 6));
     const ParsedModelOutput no_pose{};
-    CalibrationService service(auto_calibration(), CalibrationSource::Flow);
+    CalibrationService service(CalibrationSource::Flow, reset_request);
     write_text(reset_request, "");
     for (int i = 0; i < 12; ++i) {
         struct timespec pause = {0, 100'000'000};
@@ -882,7 +857,6 @@ TEST(CalibrationFlowSource, ResetWaitsForDisengage) {
     }
     EXPECT_EQ(service.source_state().source, 0u) << "해제되면 초기화한다";
     EXPECT_NE(access(reset_request.c_str(), F_OK), 0);
-    unsetenv("EDGEPILOT_CALIBRATION_RESET_PATH");
 }
 
 TEST(CalibrationFlowSource, SavesFlowBlocksFromTheSource) {
@@ -895,13 +869,13 @@ TEST(CalibrationFlowSource, SavesFlowBlocksFromTheSource) {
     source.blocks.windows = 60;
     source.blocks_ready = true;
     {
-        CalibrationService service(auto_calibration(), CalibrationSource::Pose);
+        CalibrationService service(CalibrationSource::Pose);
         service.attach_flow(&source);
         service.update(no_pose, 0.0f, false, CalibrationSource::Pose);  // 첫 저장은 바로 나간다
         EXPECT_FALSE(source.blocks_ready);
         service.attach_flow(nullptr);
     }
-    CalibrationService restarted(auto_calibration(), CalibrationSource::Pose);
+    CalibrationService restarted(CalibrationSource::Pose);
     ASSERT_EQ(restarted.stored_flow_blocks().yaw.size(), 3u);
     EXPECT_EQ(restarted.stored_flow_blocks().windows, 60u);
     EXPECT_EQ(restarted.flow_state().status, 2u);

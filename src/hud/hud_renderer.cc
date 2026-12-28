@@ -521,9 +521,8 @@ void HudRenderer::draw(const HudTarget &target, const ParsedModelOutput &output,
     if (!known) damage_.clear();
     map_ = target.map;
     HudCanvas canvas(target.map, static_cast<int>(target.width), static_cast<int>(target.height),
-                     static_cast<int>(target.stride), coverage_, damage_, target.transpose);
+                     static_cast<int>(target.stride), coverage_, damage_);
     canvas.clear(known);
-    tile_shift_ = canvas.tile_shift();
     const LeadInfo lead = lead_info(hud, output);
     draw_scene(canvas, output, projection, hud, lead);
     draw_lane_position(canvas, output, projection, hud.lane_center_offset_m,

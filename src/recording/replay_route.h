@@ -22,13 +22,7 @@ struct FrameIndex {
 };
 
 // seg_dir/frames.bin을 읽는다. 없거나 머리가 맞지 않거나(깨진 header_size 포함) 레코드가 없으면 false.
-// 리허설(ReplayRoute)과 광류 보정 재생 도구가 같이 쓴다.
 bool read_frame_index(const std::string &seg_dir, FrameIndex *out);
-
-// 세그먼트 영상(road.h264)에서 프레임 하나를 디코더에 넣을 패킷으로 읽는다. 세그먼트 첫 프레임은 파일 처음(코덱
-// 설정 포함)부터 읽고, 다른 키프레임 앞에는 파일 앞 header_bytes(첫 프레임 앞의 코덱 설정)를 붙인다.
-bool read_h264_frame(FILE *file, uint64_t header_bytes, uint64_t offset, uint32_t size, bool keyframe,
-                     bool segment_first, std::vector<uint8_t> *out);
 
 class ReplayRoute {
 public:

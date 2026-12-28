@@ -52,11 +52,6 @@ float LateralController::plan_delay_s() const {
     return live_delay_in_use() ? live_delay_s_ : config_.steering_params.steer_actuator_delay;
 }
 
-float LateralController::torque_compare_delay_s() const {
-    const float compare = config_.steering_params.torque_compare_delay;
-    return compare > 0.0f ? compare : plan_delay_s();
-}
-
 LiveLateralParams LateralController::live_params() const {
     LiveLateralParams live = live_;
     live.vehicle_learned = live_.vehicle_learned && config_.steering_params.use_live_vehicle_params;
@@ -75,10 +70,10 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     const PathAvailability gated_path = debounce_path(path, now_s);
     result.path_usable = gated_path.usable_for_steering;
     result.seeds_ready = seed_frames_ready(vehicle_state);
-    result.vehicle_fresh = vehicle_state_fresh(vehicle_state, now_s, kVehicleStateTimeoutS);
+    result.vehicle_fresh = vehicle_state_fresh(vehicle_state, now_s);
     result.esp12_fresh = signal_time_fresh(vehicle_state.esp12_time_s, now_s, kVehicleStateTimeoutS);
     result.cluster_speed_kph = cluster_speed_kph(vehicle_state);
-    const float raw_speed_kph = vehicle_speed_kph(vehicle_state, now_s, kVehicleStateTimeoutS);
+    const float raw_speed_kph = vehicle_speed_kph(vehicle_state, now_s);
     result.control_speed_kph = static_cast<float>(v_ego_filter_.update(raw_speed_kph / 3.6) * 3.6);
     const float speed_mps = result.control_speed_kph / 3.6f;
     const LiveLateralParams live = live_params();
@@ -103,8 +98,8 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     result.active = engagement.active;
     result.soft_disabling = engagement.soft_disabling;
     result.engage_rejected = engagement.engage_rejected;
-    // 앞선 사유(정차, Panda 대기)는 혼자서는 거부하지 않으므로 거부 알림에는 실제 이유를 보인다
-    if (engagement.engage_rejected && soft_reason != BlockReason::None &&
+    // 앞선 사유(정차, 낮은 속도, Panda 대기)는 혼자서는 거부나 해제 예고를 하지 않으므로 알림에는 실제 이유를 보인다
+    if ((engagement.engage_rejected || engagement.soft_disabling) && soft_reason != BlockReason::None &&
         (kind == BlockKind::Availability || kind == BlockKind::Transient))
         result.active_block = soft_reason;
     // 가용성 대기와 입력 끊김 동안에는 토크만 0으로 하고 steer_req/MDPS 속도 스푸프는
@@ -132,17 +127,13 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
                                  driver_helps_plan, plan_wheel.matches, steer_req_sent_);
     result.large_angle_rest = request_off && angle_guard_.resting();
     result.large_angle_hold = request_off && !result.large_angle_rest;
-    // 상류 latActive: 정차(최소 조향 속도·0.3 m/s 이하 또는 바퀴 정지)와 MDPS 일시 고장에서는 조향하지 않는다.
+    // 상류 latActive: 정차(kStandstillSpeedMps 이하 또는 바퀴 정지)와 MDPS 일시 고장에서는 조향하지 않는다.
     // 운전자가 넘겨받은 큰 회전에서 요청을 끈 동안도 활성이라도 조향을 쉰다. 85도 위의 120 ms 끊기는 조향을 이어가고
     // 토크만 0으로 둔다(steer()): 쉬면 토크 제어기가 지워져 다시 켤 때마다 지연 시간 동안 피드포워드만 낸다.
-    const bool standstill =
-        !(speed_mps > std::max(config_.steering_params.min_steer_speed_mps, kStandstillSteerSpeedMps)) ||
-        wheels_stopped;
+    const bool standstill = !(speed_mps > kStandstillSpeedMps) || wheels_stopped;
     const bool steering = result.active && !result.large_angle_hold && !result.steer_fault && !standstill;
     result.lat_active = steering;
     const bool yaw_rate_valid = result.esp12_fresh && vehicle_state.yaw_rate_valid;
-    road_bank_.update(kDtCtrlF, speed_mps, vehicle_state.lat_accel_mps2, vehicle_state.lat_accel_valid,
-                      vehicle_state.yaw_rate_rad_s, yaw_rate_valid);
 
     update_target_blend(target);
     bool curvature_limited = false;
@@ -158,11 +149,9 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     torque_in.speed_mps = speed_mps;
     torque_in.desired_curvature = result.desired_curvature;
     torque_in.steering_angle_deg = vehicle_state.steering_angle_deg;
-    torque_in.steer_limited_by_safety = steer_limited_by_safety_;
-    torque_in.lat_delay_s = torque_compare_delay_s();
     torque_in.yaw_rate_rad_s = vehicle_state.yaw_rate_rad_s;
     torque_in.yaw_rate_valid = yaw_rate_valid;
-    torque_in.road_bank_lat_accel = road_bank_.lat_accel();
+    torque_in.path_delay_s = plan_delay_s();
     torque_in.live = live;
     torque_in.lane_keeping_share = target.lane_keeping_share;
     if (steering) {
@@ -173,8 +162,6 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
         // 0을 넘기면 커브 중 결합할 때 지연 버퍼가 0-setpoint로 P를 튀게 한다
         torque_controller_.update(torque_in, config_.steering_params);
         copy_torque_state(&result);
-        result.desired_torque = 0;
-        result.apply_torque = 0;
     }
 
     // 결합 중이거나 해제 직후(kInactiveReleaseS) 동안은 토크 0으로 계속 보내 MDPS가 부드럽게 놓게 한다(활성이면 결합 중이다).
@@ -215,10 +202,9 @@ PathAvailability LateralController::debounce_path(const PathAvailability &path, 
     return gated_path;
 }
 
-// 연이은 계획 사이의 출력 섞기. 계획은 20 Hz로 바뀌는데 목표 곡률은 100 Hz 틱마다 새 계획 위로 계단처럼 뛰고, 토크
-// 변화율 한계(올림 3, 내림 7)가 그 계단에 비대칭으로 걸려 곡선에서 보낸 토크가 요구에 못 미쳤다. 상류 modeld의
-// LAT_SMOOTH_SECONDS 거르기가 같은 자리였는데 2026-01부터 0이다. 50 ms에 걸쳐 섞는다(docs/lateral-control.md의
-// Request between plans).
+// 연이은 계획 사이의 출력 섞기. 계획은 20 Hz로 바뀌므로 그대로 쓰면 목표 곡률이 새 계획 위로 계단처럼 뛰고, 토크 변화율
+// 한계가 그 계단에 걸려 곡선에서 보낸 토크가 요구에 못 미친다. 50 ms에 걸쳐 섞는다(docs/lateral-control.md의 Request
+// between plans).
 void LateralController::update_target_blend(const LateralTarget &target) {
     TargetBlend &blend = target_blend_;
     if (!blend.have_current || target.capture_timestamp_ns != blend.current.capture_timestamp_ns) {
@@ -319,12 +305,10 @@ float LateralController::laneless_min_lookahead(const LateralTarget &target, flo
     return plain + (1.0f - keep) * (lookahead - plain);
 }
 
-// 모델 경로로 가는 저속 직진에서는 핸들이 1.5~2.5 Hz로 떨린다(15~29 km/h에서 차선 경로의 약 5배): 프레임마다 흔들리는
-// 작은 명령에 저속의 큰 비례 이득이 곱해진 것이다(2026-11-30 진단). 그 명령만 1차 저역통과로 거른다. 시정수 0.25초를
-// 20 km/h까지 다 쓰고 30 km/h에서 0으로 줄이며, 명령(지금 값과 직전 출력 중 큰 쪽)이 곡률 0.006 /m를 넘으면 줄이기
-// 시작해 0.015 /m에서 0이다. 시정수가 0인 회전과 30 km/h 위, 그리고 모델 경로로 조향하지 않는 틱에는 명령 그대로다.
-// carrot 4e9f9869의 직진 한정 평활에서 왔고, 어디에나 거는 기본 0.10초는 회전 오차를 늘려 뺐다
-// (docs/lateral-control.md의 Slow model-path command).
+// 모델 경로로 가는 저속 직진에서는 프레임마다 흔들리는 작은 명령에 저속의 큰 비례 이득이 곱해져 핸들이 약 2 Hz로
+// 떨린다. 그 명령만 1차 저역통과로 거른다: 시정수 0.25초를 20 km/h까지 다 쓰고 30 km/h에서 0으로 줄이며, 명령(지금 값과
+// 직전 출력 중 큰 쪽)의 곡률이 0.006에서 0.015 /m로 가며 0으로 줄인다. 회전과 30 km/h 위, 모델 경로로 조향하지 않는
+// 틱에는 명령 그대로다(docs/lateral-control.md의 Slow model-path command).
 float LateralController::smooth_slow_model_path(bool on, float speed_mps, float plain) {
     constexpr float kTimeConstantS = 0.25f;
     const float previous = slow_command_;
@@ -340,7 +324,6 @@ float LateralController::smooth_slow_model_path(bool on, float speed_mps, float 
 // 토크 제어기의 진단값을 결과에 옮긴다.
 void LateralController::copy_torque_state(LateralControlOutput *result) const {
     result->actual_curvature = torque_controller_.actual_curvature();
-    result->actual_curvature_vm = torque_controller_.actual_curvature_vm();
     result->actual_curvature_yaw = torque_controller_.actual_curvature_yaw();
     result->curvature_error = result->desired_curvature - result->actual_curvature;
     result->normalized_output = torque_controller_.normalized_output();
@@ -353,14 +336,11 @@ void LateralController::steer(const VehicleCanState &vehicle_state, const Torque
                               LateralControlOutput *result) {
     const SteeringParams &control_params = config_.steering_params;
     const float speed_mps = torque_in.speed_mps;
-    // 85도 위에서는 적분기를 얼린다. 120 ms 끊기(large_angle_rest)는 요청을 끄는 프레임에 토크를 레이트 한계 없이 바로
-    // 0으로 떨어뜨리고 끈 동안 0으로 둔다. Panda는 0으로 바로 내리는 것을 허용하고(해제와 운전자가 넘겨받은 정지도
-    // 그렇다), MDPS는 요청을 끄면 10~20 ms 안에 어시스트를 뺀다. 끊기 전에 steer_delta_down으로 미리 내리면 85도 위
-    // 평균 토크가 원한 만큼의 약 31 %였다(2026-12-05/06 주행, 바로 떨어뜨리면 약 44 %). 끈 동안 토크 값을 그대로
-    // 두면 MDPS가 끈 지 52~64 ms에 ToiFlt를 냈다(2026-12-07 정차 시험, 14번 중 14번).
+    // 85도 위에서는 적분기를 얼린다. 120 ms 끊기(large_angle_rest)는 요청을 끄는 프레임에 토크를 바로 0으로 떨어뜨리고
+    // (Panda가 허용한다) 끈 동안 0으로 둔다: 미리 내리면 85도 위의 힘이 줄고, 토크를 그대로 두면 MDPS가 고장을 낸다
+    // (params/README.md의 avoid_lkas_fault_enabled).
     const bool above_fault_angle =
-        control_params.avoid_lkas_fault_enabled &&
-        std::fabs(vehicle_state.steering_angle_deg) >= control_params.avoid_lkas_fault_max_angle_deg;
+        control_params.avoid_lkas_fault_enabled && std::fabs(vehicle_state.steering_angle_deg) >= kFaultAngleDeg;
     // steer()는 조향 중(운전자가 넘겨받은 큰 회전에서 요청을 끈 동안이 아닐 때)에만 불린다
     const bool cut = result->large_angle_rest;
     TorqueController::Input in = torque_in;
@@ -476,8 +456,8 @@ BlockReason LateralController::active_block_reason(const PathAvailability &path,
         // 모델이 낡았거나 무효면 속도와 상관없이 입력이 끊긴 것이다(해제 예고 뒤 해제).
         if (path.model_lost) return BlockReason::ModelLost;
         // 정지에서는 plan이 원래 짧아 path 무효가 정상이다. 오류가 아니라
-        // 대기로 보고한다. 이 속도 밑은 min_steer_speed로 토크도 0이다.
-        if (speed_kph / 3.6f < config_.steering_params.min_steer_speed_mps) return BlockReason::Stopped;
+        // 대기로 보고한다. 이 속도 밑은 토크도 0이다.
+        if (speed_kph / 3.6f < kStandstillSpeedMps) return BlockReason::Stopped;
         return BlockReason::PathInvalid;
     }
     if (!target.valid || !target.mpc_solution_valid) return BlockReason::LateralPlanInvalid;
@@ -485,6 +465,9 @@ BlockReason LateralController::active_block_reason(const PathAvailability &path,
     // 낡은 프레임의 플랜도 쓰지 않는다.
     if (target.capture_timestamp_ns != 0 && plan_age_s > static_cast<float>(kModelTimeoutS))
         return BlockReason::LateralPlanStale;
+    const float speed_mps = speed_kph / 3.6f;
+    if (speed_mps > kStandstillSpeedMps && speed_mps <= config_.steering_params.min_steer_speed_mps)
+        return BlockReason::SpeedTooLow;
     // SoftDisable 사유는 맨 끝에 둔다.
     return soft_reason;
 }
@@ -518,8 +501,7 @@ std::vector<CanFrame> LateralController::build_frames(const VehicleCanState &veh
 
     // should_send면 세 seed가 다 있다(seed_frames_ready).
     return build_lateral_can_frames(decode_lkas11(vehicle_state.lkas11_seed), decode_clu11(vehicle_state.clu11_seed),
-                                    vehicle_state.mdps12_seed, command, lkas_active, vehicle_state.speed_unit_mph,
-                                    frame);
+                                    vehicle_state.mdps12_seed, command, lkas_active, frame);
 }
 
 int LateralController::next_lkas11_counter(const VehicleCanState &vehicle_state) {

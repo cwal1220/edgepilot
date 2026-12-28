@@ -30,6 +30,21 @@ LateralPlannerInput steering_pushed_input(float v_ego) {
     return in;
 }
 
+// 곧은 계획과 곧은 두 차선(차로 반폭 half_width)의 프레임
+ModelState straight_lane(float v, float prob, float std = 0.05f, float half_width = 1.75f) {
+    ModelState ms{};
+    ms.valid = 1;
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        ms.plan[i] = {v * model_t_idx(i), 0.0f, 0.0f};
+        ms.lanes[1][i] = {-half_width, 0.0f};
+        ms.lanes[2][i] = {half_width, 0.0f};
+    }
+    ms.lane_probabilities[1] = ms.lane_probabilities[2] = prob;
+    ms.lane_stds[1] = ms.lane_stds[2] = std;
+    ms.desire_state[0] = 1.0f;
+    return ms;
+}
+
 // laneless 모드는 openpilot 메인의 get_curvature_from_plan이다: 모델 plan의 yaw·yaw rate만 쓰고
 // plan 위치·MPC를 쓰지 않는다.
 TEST(LateralPlanner, LanelessUsesPlanYawLikeUpstream) {
@@ -59,7 +74,7 @@ TEST(LateralPlanner, LanelessUsesPlanYawLikeUpstream) {
     // yaw가 0이면 plan이 옆으로 0.5 m 떨어져 있어도 목표는 직진이다
     LateralTarget straight = planner.update(model_for(0.0f, 0.5f), vehicle, steering_input(v));
     EXPECT_NEAR(lag_adjusted_curvature(straight, v, 0.05f, 0.34f), 0.0f, 1e-7f)
-        << "위치와 경로 오프셋은 laneless 곡률에 들어가지 않는다";
+        << "위치는 laneless 곡률에 들어가지 않는다";
 }
 
 // Laneless 모드 계획만 모델 plan 방향각을 격자 전체(10 s)로 담는다. 저속의 최소 앞보기(laneless_min_lookahead_m)가
@@ -145,17 +160,7 @@ TEST(LateralPlanner, CancelledLaneChangeKeepsTheLanes) {
     SteeringParams steering;
     LateralPlanner planner(steering);
     const float v = 20.0f;
-    ModelState ms{};
-    ms.valid = 1;
-    for (int i = 0; i < kTrajectorySize; ++i) {
-        const float t = model_t_idx(i);
-        ms.plan[i] = {v * t, 0.0f, 0.0f};
-        ms.lanes[1][i] = {-1.75f, 0.0f};
-        ms.lanes[2][i] = {1.75f, 0.0f};
-    }
-    ms.lane_probabilities[1] = ms.lane_probabilities[2] = 0.9f;
-    ms.lane_stds[1] = ms.lane_stds[2] = 0.05f;
-    ms.desire_state[0] = 1.0f;
+    ModelState ms = straight_lane(v, 0.9f);
     VehicleCanState vehicle{};
     LateralTarget r;
     for (int i = 0; i < 40; ++i) r = planner.update(ms, vehicle, steering_input(v));
@@ -215,26 +220,15 @@ TEST(LateralPlanner, SlowBlinkerGivesNoDesire) {
         << "시작한 변경은 감속해도 이어진다";
 }
 
-// Lane 모드에서 차선이 안 보이면(교차로) laneless 모드와 같은 openpilot 메인 계산으로 목표를 낸다:
-// plan 위치가 직진이어도 plan yaw가 곡률 κ를 말하면 목표는 κ다. 차선을 잃는 순간에는 한 프레임에
-// 바꾸지 않고 0.5초에 걸쳐 섞는다.
 // 깜빡이만 켠 단계(PreLaneChange)는 차선을 빼지 않으므로, 차선이 약하면 평소처럼 모델 경로로 대체한다. 차선을
 // 실제로 빼는 단계(변경 중)에서만 대체하지 않는다. 예전에는 깜빡이를 켜면 대체가 꺼져 약한 차선이 경로에 섞였다.
 TEST(LateralPlanner, BlinkerAloneKeepsTheModelPathFallback) {
     const float v = 15.0f;  // 54 km/h: 차선 변경 속도 위
-    ModelState ms{};
-    ms.valid = 1;
+    ModelState ms = straight_lane(v, 0.25f);
     for (int i = 0; i < kTrajectorySize; ++i) {
-        const float t = model_t_idx(i);
-        ms.plan[i] = {v * t, 0.0f, 0.0f};
-        ms.plan_yaw[i] = 0.01f * v * t;
+        ms.plan_yaw[i] = 0.01f * v * model_t_idx(i);
         ms.plan_yaw_rate[i] = 0.01f * v;
-        ms.lanes[1][i] = {-1.75f, 0.0f};
-        ms.lanes[2][i] = {1.75f, 0.0f};
     }
-    ms.lane_probabilities[1] = ms.lane_probabilities[2] = 0.25f;  // 약한 차선
-    ms.lane_stds[1] = ms.lane_stds[2] = 0.05f;
-    ms.desire_state[0] = 1.0f;
     SteeringParams steering;
     LateralPlanner planner(steering);
     VehicleCanState vehicle{};
@@ -251,23 +245,18 @@ TEST(LateralPlanner, BlinkerAloneKeepsTheModelPathFallback) {
     EXPECT_FALSE(r.uses_model_path) << "변경 중에는 대체하지 않는다";
 }
 
+// Lane 모드에서 차선이 안 보이면(교차로) laneless 모드와 같은 openpilot 메인 계산으로 목표를 낸다:
+// plan 위치가 직진이어도 plan yaw가 곡률 κ를 말하면 목표는 κ다. 차선을 잃는 순간에는 한 프레임에
+// 바꾸지 않고 0.5초에 걸쳐 섞는다.
 TEST(LateralPlanner, LaneModeFallbackMatchesLaneless) {
     const float v = 6.0f;
     const float kappa = 0.02f;
     auto model_for = [&](float lane_prob) {
-        ModelState ms{};
-        ms.valid = 1;
+        ModelState ms = straight_lane(v, lane_prob);
         for (int i = 0; i < kTrajectorySize; ++i) {
-            const float t = model_t_idx(i);
-            ms.plan[i] = {v * t, 0.0f, 0.0f};  // 위치는 직진
-            ms.plan_yaw[i] = kappa * v * t;    // yaw는 κ로 회전
+            ms.plan_yaw[i] = kappa * v * model_t_idx(i);  // yaw는 κ로 회전
             ms.plan_yaw_rate[i] = kappa * v;
-            ms.lanes[1][i] = {-1.75f, 0.0f};
-            ms.lanes[2][i] = {1.75f, 0.0f};
         }
-        ms.lane_probabilities[1] = ms.lane_probabilities[2] = lane_prob;
-        ms.lane_stds[1] = ms.lane_stds[2] = 0.05f;
-        ms.desire_state[0] = 1.0f;
         return ms;
     };
     SteeringParams steering;
@@ -301,18 +290,7 @@ TEST(LateralPlanner, LaneModeFallbackMatchesLaneless) {
 TEST(LateralPlanner, LaneProbabilityAdjustmentsDifferFromUpstream) {
     const float v = 20.0f;
     const auto model_for = [&](float half_width, float std, float prob) {
-        ModelState ms{};
-        ms.valid = 1;
-        for (int i = 0; i < kTrajectorySize; ++i) {
-            const float t = model_t_idx(i);
-            ms.plan[i] = {v * t, 0.0f, 0.0f};
-            ms.lanes[1][i] = {-half_width, 0.0f};
-            ms.lanes[2][i] = {half_width, 0.0f};
-        }
-        ms.lane_probabilities[1] = ms.lane_probabilities[2] = prob;
-        ms.lane_stds[1] = ms.lane_stds[2] = std;
-        ms.desire_state[0] = 1.0f;
-        return ms;
+        return straight_lane(v, prob, std, half_width);
     };
     // 또렷한 차선(폭 3.5 m, std 0.05)으로 Lane 모드에 자리 잡은 뒤 model로 바뀌었을 때 차선을 따르는가
     const auto lane_mode_after = [&](const ModelState &model) {
@@ -349,19 +327,7 @@ TEST(LateralPlanner, LaneProbabilityAdjustmentsDifferFromUpstream) {
 // 프레임에 차선으로 바꾼다. 블렌드 밴드(0.15~0.4)로 판정하던 때는 std 0.35인 차선(0.2배, 0.18)으로는 돌아오지 않았다.
 TEST(LateralPlanner, ReacquiresLanesWhoseStdIsStillHigh) {
     const float v = 15.0f;
-    const auto model_for = [&](float prob, float std) {
-        ModelState ms{};
-        ms.valid = 1;
-        for (int i = 0; i < kTrajectorySize; ++i) {
-            ms.plan[i] = {v * model_t_idx(i), 0.0f, 0.0f};
-            ms.lanes[1][i] = {-1.75f, 0.0f};
-            ms.lanes[2][i] = {1.75f, 0.0f};
-        }
-        ms.lane_probabilities[1] = ms.lane_probabilities[2] = prob;
-        ms.lane_stds[1] = ms.lane_stds[2] = std;
-        ms.desire_state[0] = 1.0f;
-        return ms;
-    };
+    const auto model_for = [&](float prob, float std) { return straight_lane(v, prob, std); };
     // 차선이 없는 교차로(확률 0, std 1)를 지나 std가 std_now인 차선이 나타난 뒤 Lane으로 돌아오기까지 프레임 수(없으면 -1)
     const auto frames_to_lanes = [&](float std_now) {
         LateralPlanner planner{SteeringParams{}};
@@ -383,19 +349,7 @@ TEST(LateralPlanner, ReacquiresLanesWhoseStdIsStillHigh) {
 // std가 0.5초(10프레임) 넘게 높을 때만 한다(판정은 최근 10프레임 std의 최솟값을 본다).
 TEST(LateralPlanner, BriefLaneStdSpikeKeepsTheLanes) {
     const float v = 20.0f;
-    const auto model_for = [&](float std) {
-        ModelState ms{};
-        ms.valid = 1;
-        for (int i = 0; i < kTrajectorySize; ++i) {
-            ms.plan[i] = {v * model_t_idx(i), 0.0f, 0.0f};
-            ms.lanes[1][i] = {-1.75f, 0.0f};
-            ms.lanes[2][i] = {1.75f, 0.0f};
-        }
-        ms.lane_probabilities[1] = ms.lane_probabilities[2] = 0.9f;
-        ms.lane_stds[1] = ms.lane_stds[2] = std;
-        ms.desire_state[0] = 1.0f;
-        return ms;
-    };
+    const auto model_for = [&](float std) { return straight_lane(v, 0.9f, std); };
     LateralPlanner planner{SteeringParams{}};
     LateralTarget r;
     for (int i = 0; i < 40; ++i) r = planner.update(model_for(0.05f), VehicleCanState{}, steering_input(v));
@@ -419,19 +373,7 @@ TEST(LateralPlanner, BriefLaneStdSpikeKeepsTheLanes) {
 // 0.15 밑이면 기다리지 않는다.
 TEST(LateralPlanner, FallbackEntryWaitsUnlessTheLanesVanish) {
     const float v = 20.0f;
-    const auto model_for = [&](float prob) {
-        ModelState ms{};
-        ms.valid = 1;
-        for (int i = 0; i < kTrajectorySize; ++i) {
-            ms.plan[i] = {v * model_t_idx(i), 0.0f, 0.0f};
-            ms.lanes[1][i] = {-1.75f, 0.0f};
-            ms.lanes[2][i] = {1.75f, 0.0f};
-        }
-        ms.lane_probabilities[1] = ms.lane_probabilities[2] = prob;
-        ms.lane_stds[1] = ms.lane_stds[2] = 0.05f;
-        ms.desire_state[0] = 1.0f;
-        return ms;
-    };
+    const auto model_for = [&](float prob) { return straight_lane(v, prob); };
     // 확률 0.35(대체 문턱 위)로 자리 잡은 차선에서 확률이 low로 내려간 뒤 대체까지 프레임 수(없으면 -1)
     const auto frames_to_fallback = [&](float low, int low_frames) {
         LateralPlanner planner{SteeringParams{}};
@@ -451,22 +393,11 @@ TEST(LateralPlanner, FallbackEntryWaitsUnlessTheLanesVanish) {
     EXPECT_LE(frames_to_fallback(0.0f, 40), 3) << "0.15 밑이면 바로";
 }
 
-// lane_path_weight는 Lane 모드 MPC가 차선 중심에서 벗어난 위치를 되돌리는 세기다. 차가 차선 중심에서
-// 0.3 m 오른쪽에 있으면 가중치 3이 1보다 왼쪽(음) 곡률을 더 크게 요구한다.
 // Lane MPC는 직전 해의 곡률에 잰 곡률을 0.25만큼 섞어 출발한다(0.7.x는 잰 곡률, 0.8.x는 직전 해). 곧은 차로 가운데서
 // 자리 잡은 뒤 차가 0.01 1/m로 돈다고 재면 다음 해의 첫 곡률은 0.0025다. 잰 곡률이 직전 해와 같으면 그대로다.
 TEST(LateralPlanner, MpcStartsPartlyFromTheMeasuredCurvature) {
     const float v = 20.0f;
-    ModelState ms{};
-    ms.valid = 1;
-    for (int i = 0; i < kTrajectorySize; ++i) {
-        ms.plan[i] = {v * model_t_idx(i), 0.0f, 0.0f};
-        ms.lanes[1][i] = {-1.75f, 0.0f};
-        ms.lanes[2][i] = {1.75f, 0.0f};
-    }
-    ms.lane_probabilities[1] = ms.lane_probabilities[2] = 0.9f;
-    ms.lane_stds[1] = ms.lane_stds[2] = 0.05f;
-    ms.desire_state[0] = 1.0f;
+    ModelState ms = straight_lane(v, 0.9f);
     LateralPlanner planner{SteeringParams{}};
     LateralTarget r;
     for (int i = 0; i < 40; ++i) r = planner.update(ms, VehicleCanState{}, steering_input(v));
@@ -478,39 +409,49 @@ TEST(LateralPlanner, MpcStartsPartlyFromTheMeasuredCurvature) {
     EXPECT_NEAR(r.curvatures[0], 0.0025f, 1e-6f);
 }
 
-TEST(LateralPlanner, LanePathWeightStrengthensCentering) {
+// Lane 모드 MPC는 차선 중심에서 벗어난 차를 되돌린다. 세기는 경로 가중치 3의 값이다(상류의 1이면 이보다 약하다).
+TEST(LateralPlanner, LaneMpcReturnsTheCarToTheLaneCentre) {
     const float v = 20.0f;
-    auto model_for = [&]() {
-        ModelState ms{};
-        ms.valid = 1;
-        for (int i = 0; i < kTrajectorySize; ++i) {
-            const float t = model_t_idx(i);
-            ms.plan[i] = {v * t, 0.0f, 0.0f};
-            ms.lanes[1][i] = {-2.05f, 0.0f};  // 차가 차선 중심보다 0.3 m 오른쪽
-            ms.lanes[2][i] = {1.45f, 0.0f};
-        }
-        ms.lane_probabilities[1] = ms.lane_probabilities[2] = 0.99f;
-        ms.lane_stds[1] = ms.lane_stds[2] = 0.05f;
-        ms.desire_state[0] = 1.0f;
-        return ms;
-    };
-    auto desired = [&](float weight) {
-        SteeringParams steering;
-        steering.lane_path_weight = weight;
-        LateralPlanner planner(steering);
-        VehicleCanState vehicle{};
+    ModelState ms{};
+    ms.valid = 1;
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        ms.plan[i] = {v * model_t_idx(i), 0.0f, 0.0f};
+        ms.lanes[1][i] = {-2.05f, 0.0f};  // 차가 차선 중심보다 0.3 m 오른쪽
+        ms.lanes[2][i] = {1.45f, 0.0f};
+    }
+    ms.lane_probabilities[1] = ms.lane_probabilities[2] = 0.99f;
+    ms.lane_stds[1] = ms.lane_stds[2] = 0.05f;
+    ms.desire_state[0] = 1.0f;
+    LateralPlanner planner{SteeringParams{}};
+    LateralTarget r;
+    for (int i = 0; i < 40; ++i) r = planner.update(ms, VehicleCanState{}, steering_input(v));
+    EXPECT_FALSE(r.uses_model_path);
+    EXPECT_NEAR(lag_adjusted_curvature(r, v, 0.0f, 0.42f), -1.102e-3f, 1e-5f);
+}
+
+// lane_path_weight: 차가 차로 가운데에서 0.3 m 오른쪽이면 3이 1보다 세게 왼쪽(음)으로 되돌린다.
+TEST(LateralPlanner, LanePathWeightStrengthensCentring) {
+    const float v = 20.0f;
+    ModelState model = straight_lane(v, 0.99f);
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        model.lanes[1][i].y -= 0.3f;
+        model.lanes[2][i].y -= 0.3f;
+    }
+    const auto desired = [&](float weight) {
+        SteeringParams params;
+        params.lane_path_weight = weight;
+        LateralPlanner planner(params);
         LateralTarget r;
-        for (int i = 0; i < 40; ++i) r = planner.update(model_for(), vehicle, steering_input(v));
+        for (int i = 0; i < 40; ++i) r = planner.update(model, VehicleCanState{}, steering_input(v));
         EXPECT_FALSE(r.uses_model_path);
         return lag_adjusted_curvature(r, v, 0.0f, 0.42f);
     };
     const float upstream = desired(1.0f);
-    const float stronger = desired(3.0f);
-    EXPECT_LT(upstream, 0.0f) << "차선 중심(왼쪽)으로 돌아간다";
-    EXPECT_LT(stronger, upstream * 1.2f) << "가중치 3은 더 강하게 되돌린다";
+    EXPECT_LT(upstream, 0.0f);
+    EXPECT_LT(desired(3.0f), 1.2f * upstream);
 }
 
-// 차로 갈라짐 테스트(LaneSplitConfig)의 도로. 자차 차로 폭 2.6 m, 바깥 선은 3 m 더 밖이다. 차가 s m를 달렸을 때의
+// 차로 갈라짐 테스트의 도로. 자차 차로 폭 2.6 m, 바깥 선은 3 m 더 밖이다. 차가 s m를 달렸을 때의
 // 모델 출력이며, 꺾이는 쪽(side -1 왼쪽, 1 오른쪽) 선이 kSplitTaperStartM부터 kSplitTaperLengthM에 걸쳐
 // kSplitTaperOutM 바깥으로 벌어진다(좌회전 포켓, 우회전 차로의 테이퍼). outer_left/outer_right는 바깥 선 확률이다
 // (0.05면 그쪽이 도로 끝).
@@ -589,17 +530,14 @@ TEST(LateralPlanner, LaneSplitKeepsTheEdgeLaneOnTheContinuingLine) {
     EXPECT_LT(stays_wide.max_step, 0.04f) << "돌아갈 때도 천천히";
 }
 
-// 아직 쓰지 않은 깜빡이를 갈라지는 쪽으로 켜면(lane_split_follow_blinker) 그쪽 선 ± 폭/2를 따라 새 차로로 간다.
+// 아직 쓰지 않은 깜빡이를 갈라지는 쪽으로 켜면 그쪽 선 ± 폭/2를 따라 새 차로로 간다.
 // 왼쪽 선은 0.7 m 꺾여 -2.0 m이므로 그 선에서 1.3 m 안쪽은 -0.7 m다. 붙이는 중에 깜빡이를 켜면 가중을 0까지 내린
 // 뒤 새 쪽에서 올려, 경로가 두 붙일 곳 사이를 한 번에 건너뛰지 않는다.
 TEST(LateralPlanner, LaneSplitFollowsAFreshBlinkerTowardTheEdge) {
-    SteeringParams follow;
-    SteeringParams no_follow;
-    no_follow.lane_split_follow_blinker = false;
+    const SteeringParams follow;
     const SplitRun pocket = drive_split(follow, -1, 0.05f, 0.9f, 0.0, -1);
     EXPECT_NEAR(pocket.end_y, -0.7f, 0.1f) << "가장 왼쪽 차로 + 왼쪽 깜빡이: 꺾이는 왼쪽 선을 따른다(포켓)";
     EXPECT_LT(pocket.max_step, 0.04f);
-    EXPECT_NEAR(drive_split(no_follow, -1, 0.05f, 0.9f, 0.0, -1).end_y, 0.0f, 0.08f) << "끄면 깜빡이를 보지 않는다";
     EXPECT_NEAR(drive_split(follow, -1, 0.05f, 0.9f, 0.0, 1).end_y, 0.0f, 0.08f) << "반대쪽 깜빡이는 그대로";
     EXPECT_NEAR(drive_split(follow, 1, 0.9f, 0.05f, 0.0, 1).end_y, 0.7f, 0.1f) << "가장 오른쪽 + 오른쪽 깜빡이";
 
@@ -787,26 +725,7 @@ TEST(LateralPlanner, LanelessSplitLetsGoAtOnce) {
     EXPECT_LE(frames_to_release(switched_off, pocket, VehicleCanState{}, false), 11) << "기능을 끔";
 }
 
-// 깨진 선 값(NaN)이 한 프레임 들어와도 모델 경로 그대로고, 그 뒤의 포켓에서는 평소처럼 작동한다.
-TEST(LateralPlanner, LanelessSplitIgnoresABrokenLine) {
-    const ModelState straight = split_road_at(0.0, 0, 0.05f, 0.9f);
-    for (int point = 0; point < kTrajectorySize; ++point) {
-        LanelessPair pair;
-        for (int i = 0; i < 40; ++i) pair.frame(straight);
-        ModelState broken = straight;
-        broken.lanes[1][point].y = std::numeric_limits<float>::quiet_NaN();
-        for (int i = 0; i < 20; ++i) {
-            pair.frame(i == 0 ? broken : straight);
-            ASSERT_EQ(pair.share(), 0.0f) << point << ", " << i;
-            ASSERT_EQ(pair.with_anchor.lane_split_weight, 0.0f) << point << ", " << i;
-            ASSERT_TRUE(pair.same_command()) << point << ", " << i;
-        }
-        pair.drive_to_pocket();
-        ASSERT_FLOAT_EQ(pair.share(), 1.0f) << point;
-    }
-}
-
-// 왼쪽 깜빡이를 켜면(lane_split_follow_blinker) Laneless 모드도 Lane 모드처럼 왼쪽 선을 따라 포켓으로 간다. 모델은
+// 왼쪽 깜빡이를 켜면 Laneless 모드도 Lane 모드처럼 왼쪽 선을 따라 포켓으로 간다. 모델은
 // 곧게 가려 하므로 옮겨 가는 것은 차선 경로다.
 TEST(LateralPlanner, LanelessFollowsALeftBlinkerIntoThePocket) {
     const ModelState pocket = split_road_at(kSplitTaperEndM, -1, 0.05f, 0.9f);
@@ -852,29 +771,20 @@ TEST(LateralPlanner, LanelessFollowsALeftBlinkerIntoThePocket) {
     changing.road_edge_stds[0] = 0.9f;
     const ModelState narrow = changing;
     changing.desire_state[static_cast<int>(Desire::LaneChangeLeft)] = 0.9f;
-    SteeringParams no_follow;
-    no_follow.lane_split_follow_blinker = false;
-    for (const SteeringParams &params : {SteeringParams{}, no_follow}) {
-        LanelessPair pushed(params);
-        for (int i = 0; i < 40; ++i) pushed.frame(split_road_at(0.0, 0, 0.05f, 0.9f));
-        for (int i = 0; i < 30; ++i) pushed.frame(changing, i < 8 ? push : left_blinker, kSplitSpeedMps, i < 8);
-        ASSERT_EQ(pushed.with_anchor.desire, Desire::LaneChangeLeft);
-        for (int i = 0; i < 60 && pushed.with_anchor.desire != Desire::None; ++i) pushed.frame(narrow, left_blinker);
-        ASSERT_EQ(pushed.with_anchor.desire, Desire::None) << "차선 변경이 끝났다";
-        for (int i = 0; i < 10; ++i) pushed.frame(narrow, left_blinker);
-        for (int i = 0; i < 100; ++i) {
-            pushed.frame(open_side, left_blinker);
-            ASSERT_TRUE(pushed.same_command()) << i;
-        }
-        for (int i = 0; i < 100; ++i) pushed.frame(split_road_at(0.0, 0, 0.05f, 0.9f));
-        pushed.drive_to_pocket();
-        EXPECT_FLOAT_EQ(pushed.share(), 1.0f) << "다음 포켓";
+    LanelessPair pushed;
+    for (int i = 0; i < 40; ++i) pushed.frame(split_road_at(0.0, 0, 0.05f, 0.9f));
+    for (int i = 0; i < 30; ++i) pushed.frame(changing, i < 8 ? push : left_blinker, kSplitSpeedMps, i < 8);
+    ASSERT_EQ(pushed.with_anchor.desire, Desire::LaneChangeLeft);
+    for (int i = 0; i < 60 && pushed.with_anchor.desire != Desire::None; ++i) pushed.frame(narrow, left_blinker);
+    ASSERT_EQ(pushed.with_anchor.desire, Desire::None) << "차선 변경이 끝났다";
+    for (int i = 0; i < 10; ++i) pushed.frame(narrow, left_blinker);
+    for (int i = 0; i < 100; ++i) {
+        pushed.frame(open_side, left_blinker);
+        ASSERT_TRUE(pushed.same_command()) << i;
     }
-
-    LanelessPair ignored(no_follow);
-    ignored.drive_to_pocket(left_blinker);
-    EXPECT_FLOAT_EQ(ignored.share(), 1.0f);
-    EXPECT_NEAR(ignored.with_anchor.target_y_m, 0.0f, 0.08f) << "끄면 깜빡이를 보지 않는다(Lane 모드와 같다)";
+    for (int i = 0; i < 100; ++i) pushed.frame(split_road_at(0.0, 0, 0.05f, 0.9f));
+    pushed.drive_to_pocket();
+    EXPECT_FLOAT_EQ(pushed.share(), 1.0f) << "다음 포켓";
 }
 
 // 두 선이 또렷한 직선 차로의 프레임. 차로 가운데는 차에서 middle_y만큼 오른쪽에 있고, 앞으로 1 m마다 slope만큼 더
@@ -1158,13 +1068,12 @@ TEST(LateralPlanner, LaneKeepingLawForgetsABrokenFrame) {
     steering.lane_keeping_law = true;
     const float v = 20.0f, nan = std::numeric_limits<float>::quiet_NaN();
     const VehicleCanState vehicle{};
-    ModelState nan_line = clear_lane(v), far_point = clear_lane(v);
-    nan_line.lanes[1][3].y = nan;
+    ModelState far_point = clear_lane(v);
     far_point.plan[8].y = 1e6f;
     LateralPlannerInput nan_yaw = steering_input(v);
     nan_yaw.yaw_curvature = nan;
-    const std::vector<std::pair<ModelState, LateralPlannerInput>> broken = {
-        {nan_line, steering_input(v)}, {far_point, steering_input(v)}, {clear_lane(v), nan_yaw}};
+    const std::vector<std::pair<ModelState, LateralPlannerInput>> broken = {{far_point, steering_input(v)},
+                                                                            {clear_lane(v), nan_yaw}};
     for (size_t k = 0; k < broken.size(); ++k) {
         LateralPlanner planner(steering);
         LateralTarget r;

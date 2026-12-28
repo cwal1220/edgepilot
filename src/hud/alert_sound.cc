@@ -1,7 +1,5 @@
 #include "hud/alert_sound.h"
 
-#include "common/utils_process.h"
-
 #include <fcntl.h>
 #include <sound/asound.h>
 #include <sys/ioctl.h>
@@ -16,6 +14,7 @@
 
 namespace {
 
+constexpr char kPcmDevice[] = "/dev/snd/pcmC0D1p";  // 보드 스피커
 constexpr int kRate = 48000;
 constexpr int kChannels = 2;
 constexpr int kChunkFrames = kRate / 50;  // 20 ms씩 흘린다
@@ -44,8 +43,8 @@ void set_integer(snd_pcm_hw_params &params, int param, unsigned int value) {
 
 // 재생 장치를 열어 형식을 정하고 쓸 준비까지 한다(tinyalsa pcm_open과 같은 순서: 모든 마스크·구간을 열어 둔 채
 // 원하는 값만 고정해 HW_PARAMS, 그다음 SW_PARAMS, PREPARE). 실패하면 -1.
-int open_pcm(const std::string &path) {
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+int open_pcm() {
+    const int fd = ::open(kPcmDevice, O_WRONLY | O_CLOEXEC);
     if (fd < 0) return -1;
     snd_pcm_hw_params hw{};
     for (snd_mask &mask : hw.masks) std::fill(std::begin(mask.bits), std::end(mask.bits), ~0U);
@@ -66,7 +65,7 @@ int open_pcm(const std::string &path) {
     sw.stop_threshold = kChunkFrames * kPeriods;   // 비면 언더런으로 멈춘다
     if (ioctl(fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) < 0 || ioctl(fd, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) < 0 ||
         ioctl(fd, SNDRV_PCM_IOCTL_PREPARE) < 0) {
-        std::fprintf(stderr, "alert sound: %s setup failed: %s\n", path.c_str(), std::strerror(errno));
+        std::fprintf(stderr, "alert sound: %s setup failed: %s\n", kPcmDevice, std::strerror(errno));
         ::close(fd);
         return -1;
     }
@@ -93,13 +92,10 @@ bool write_frames(int fd, const int16_t *data, size_t frames) {
 
 }  // namespace
 
-AlertSound::AlertSound() : pcm_(env_string("EDGEPILOT_ALERT_PCM", "/dev/snd/pcmC0D1p")) {
-    if (!env_flag("EDGEPILOT_ALERT_SOUND", true)) return;
-    set_volume_percent(env_float("EDGEPILOT_ALERT_VOLUME", 70.0f));
+AlertSound::AlertSound() {
     // 100% 크기로 한 번 만들어 두고 재생할 때 volume_을 곱한다.
     for (int id = 0; id < static_cast<int>(AlertSoundId::Count); ++id)
         clips_.push_back(stereo(render_alert_tone(static_cast<AlertSoundId>(id), kRate)));
-    enabled_ = true;
     thread_ = std::thread(&AlertSound::loop, this);
 }
 
@@ -111,9 +107,7 @@ AlertSound::~AlertSound() {
 
 void AlertSound::set_volume_percent(float percent) { volume_ = std::clamp(percent, 0.0f, 100.0f) / 100.0f; }
 
-void AlertSound::play(AlertSoundId id) {
-    if (enabled_) pending_ = static_cast<int>(id);
-}
+void AlertSound::play(AlertSoundId id) { pending_ = static_cast<int>(id); }
 
 void AlertSound::close_pcm() {
     if (pcm_fd_ >= 0) ::close(pcm_fd_);  // 남은 버퍼는 무음이라 비우지 않고 닫는다
@@ -138,7 +132,7 @@ void AlertSound::loop() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 continue;
             }
-            pcm_fd_ = open_pcm(pcm_);
+            pcm_fd_ = open_pcm();
             if (pcm_fd_ < 0) {
                 std::this_thread::sleep_for(std::chrono::seconds(1));
                 continue;

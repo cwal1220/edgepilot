@@ -22,14 +22,10 @@ StateRecorder::StateRecorder(const std::string &topic_suffix)
       localization_topic_(kLocalizationStateTopic + topic_suffix),
       gps_topic_(kGpsLocationTopic + topic_suffix) {}
 
-void StateRecorder::record(RecordingWriter &writer, bool include_control) {
+void StateRecorder::record(RecordingWriter &writer) {
     if (model_.attach(model_topic_.c_str()) && model_.poll()) {
         const ModelState &model = model_.latest();
         writer.write_state(RecordType::ModelState, model.model_timestamp_ns, &model, sizeof(model));
-    }
-    if (include_control && control_.attach(control_topic_.c_str()) && control_.poll()) {
-        const ControlState &control = control_.latest();
-        writer.write_state(RecordType::ControlState, control.timestamp_ns, &control, sizeof(control));
     }
     if (panda_.attach(panda_topic_.c_str()) && panda_.poll()) {
         const PandaState &panda = panda_.latest();
@@ -55,13 +51,11 @@ void StateRecorder::record(RecordingWriter &writer, bool include_control) {
     }
 }
 
-bool StateRecorder::record_control(RecordingWriter &writer, int timeout_ms) {
+void StateRecorder::record_control(RecordingWriter &writer, int timeout_ms) {
     if (!control_.attach(control_topic_.c_str())) {
         std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
-        return false;
+    } else if (control_.poll(timeout_ms)) {
+        const ControlState &control = control_.latest();
+        writer.write_state(RecordType::ControlState, control.timestamp_ns, &control, sizeof(control));
     }
-    if (!control_.poll(timeout_ms)) return false;
-    const ControlState &control = control_.latest();
-    writer.write_state(RecordType::ControlState, control.timestamp_ns, &control, sizeof(control));
-    return true;
 }

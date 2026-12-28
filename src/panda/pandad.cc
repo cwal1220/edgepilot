@@ -20,7 +20,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -44,22 +43,14 @@ constexpr uint64_t kStatsWindowNs = 1'000'000'000ULL;      // 통계 로그 한 
 // 웹 콘솔(web_console)과 주고받는 파일. 요청 파일에는 쓸 이미지의 버전 문자열이 들어 있다.
 constexpr char kFirmwareStatusPath[] = "/dev/shm/edgepilot_panda_status.json";
 constexpr char kFlashRequestPath[] = "/dev/shm/edgepilot_panda_flash";
-constexpr char kDefaultFirmwarePath[] = "firmware/panda.bin.signed";
-
-// controlsd가 결합하는 모드는 hyundaiCommunity뿐이다(control_holds.h). 그 밖에는 송신하지 않는 nooutput.
-uint16_t parse_safety_model(const char *name) {
-    const char *value = std::getenv(name);
-    const std::string mode = value && value[0] ? value : "nooutput";
-    if (mode == "hyundaiCommunity") return kPandaSafetyHyundaiCommunity;
-    return kPandaSafetyNoOutput;
-}
+constexpr char kFirmwarePath[] = "firmware/panda.bin.signed";
 
 void fill_rx_batch(CanBatch *batch, const PandaCanFrame *frames, size_t size) {
     fill_can_batch(batch, frames, size, [](IpcCanFrame *dst, const PandaCanFrame &src) {
         dst->address = src.address;
         dst->src = src.bus;
         dst->data_len = src.data_len;
-        dst->flags = (src.returned ? kCanFrameReturned : 0U) | (src.rejected ? kCanFrameRejected : 0U);
+        dst->flags = src.rejected ? kCanFrameRejected : 0U;  // returned는 service_rx가 이미 버렸다
         std::memcpy(dst->data, src.data, std::min<size_t>(src.data_len, sizeof(dst->data)));
     });
 }
@@ -200,7 +191,7 @@ void publish_rx(const std::vector<PandaCanFrame> &frames, CanQueue &can_pub, Can
 
 // USB 연결과 safety 모델 설정. 실패하면 false를 돌려주고 호출자가 다음 루프에서
 // 다시 시도한다. 연결이 안 되거나 safety 설정이 맞지 않으면 1초 쉰다.
-bool connect_and_configure(PandaClient &panda, uint16_t safety_model, uint16_t safety_param, BridgeStats *stats) {
+bool connect_and_configure(PandaClient &panda, uint16_t safety_model, BridgeStats *stats) {
     // 기다리기 시작할 때 한 번만 알린다(1초마다 찍으면 Panda 없는 시간 동안 로그의 1/5을 차지했다)
     static bool waiting_logged = false;
     if (!panda.connect()) {
@@ -210,18 +201,17 @@ bool connect_and_configure(PandaClient &panda, uint16_t safety_model, uint16_t s
         return false;
     }
     waiting_logged = false;
-    std::fprintf(stderr, "pandad: connected serial=%s hw_type=%u health_v=%u can_v=%u\n", panda.usb_serial().c_str(),
-                 panda.hw_type(), panda.health_packet_version(), panda.can_packet_version());
+    std::fprintf(stderr, "pandad: connected serial=%s hw_type=%u\n", panda.usb_serial().c_str(), panda.hw_type());
     PandaHealthPacket configured_health{};
-    if (!panda.set_safety_model(safety_model, safety_param) || !panda.get_health(&configured_health) ||
-        configured_health.safety_mode_pkt != safety_model || configured_health.safety_param_pkt != safety_param) {
+    if (!panda.set_safety_model(safety_model, kPandaSafetyParam) || !panda.get_health(&configured_health) ||
+        configured_health.safety_mode_pkt != safety_model || configured_health.safety_param_pkt != kPandaSafetyParam) {
         // 같은 실패가 이어지면 처음 한 번만 알리고, 1초 쉬고 다시 잇는다(쉬지 않으면 재접속만 되풀이했다)
         static std::string last_failure;
         const std::string failure = std::to_string(configured_health.safety_mode_pkt) + ":" +
                                     std::to_string(configured_health.safety_param_pkt);
         if (failure != last_failure)
-            std::fprintf(stderr, "pandad: safety setup failed expected=%u:%u actual=%s\n", safety_model, safety_param,
-                         failure.c_str());
+            std::fprintf(stderr, "pandad: safety setup failed expected=%u:%u actual=%s\n", safety_model,
+                         kPandaSafetyParam, failure.c_str());
         last_failure = failure;
         ++stats->errors;
         panda.close();
@@ -317,7 +307,7 @@ private:
 
 // USB 수신 한 번. 실패하면 false이고 호출자가 연결을 끊고 다시 잇는다. Panda는 쌓인 것이 없으면 빈 응답을
 // 바로 돌려준다(펌웨어 EP1 IN).
-bool service_rx(PandaClient &panda, bool log_can, std::vector<PandaCanFrame> *frames, BridgeStats *stats) {
+bool service_rx(PandaClient &panda, std::vector<PandaCanFrame> *frames, BridgeStats *stats) {
     if (!panda.receive(frames, 10)) {
         ++stats->errors;
         return false;
@@ -329,12 +319,6 @@ bool service_rx(PandaClient &panda, bool log_can, std::vector<PandaCanFrame> *fr
         }
     }
     stats->rx_frames += static_cast<unsigned>(frames->size());
-    if (log_can) {
-        for (const PandaCanFrame &frame : *frames) {
-            std::fprintf(stderr, "can rx bus=%u addr=0x%x len=%u returned=%u rejected=%u\n", frame.bus, frame.address,
-                         frame.data_len, frame.returned ? 1 : 0, frame.rejected ? 1 : 0);
-        }
-    }
     // Panda가 버스에 낸 프레임(버스 사이 전달과 우리 송신)은 returned로 다시 온다. 받은 프레임의 약 2/3(경로 하나에
     // 700 MB 넘게)이고 읽는 쪽이 모두 버리므로 올리지도 녹화하지도 않는다. 거부된 프레임(rejected)은 둔다.
     frames->erase(std::remove_if(frames->begin(), frames->end(), [](const PandaCanFrame &f) { return f.returned; }),
@@ -342,8 +326,7 @@ bool service_rx(PandaClient &panda, bool log_can, std::vector<PandaCanFrame> *fr
     return true;
 }
 
-// 송신 스레드. 상류 can_send_thread처럼 sendcan이 오면 바로 Panda로 보낸다. 예전에는 수신 루프가 빈 수신 뒤
-// 5 ms씩 자는 동안 sendcan도 기다려, 보내기까지 평균 약 2 ms, 길게는 5 ms가 걸렸다(10-12 주행 기록).
+// 송신 스레드. 상류 can_send_thread처럼 sendcan이 오면 바로 Panda로 보낸다(수신 루프는 빈 수신 뒤 5 ms씩 잔다).
 // 보낼 수 있는지(접속 + safety 설정 확인)와 100 ms 신선도는 PandaClient::send가 USB 잠금을 얻은 뒤 다시 본다:
 // 메인 스레드의 USB 작업(수신, 하트비트, 상태 조회, 재접속)을 기다린 묶음이 낡았거나 재접속 직후 설정 전이면 보내지 않는다.
 void run_tx(CanQueue &sendcan_sub, CanQueue &sendcan_log_pub, PandaClient &panda, bool tx_enabled,
@@ -427,23 +410,16 @@ int main() {
         sendcan_log_pub.reset();
 
         const bool tx_enabled = env_flag("EDGEPILOT_PANDA_TX", false);
-        // 동봉한 펌웨어(firmware/panda)는 하트비트의 결합 값을 읽지 않고 타이머만 되돌린다. 새 펌웨어가 읽는다
-        const bool heartbeat_engaged = env_flag("EDGEPILOT_PANDA_ENGAGED", false);
-        const bool log_can = env_flag("EDGEPILOT_PANDA_LOG_CAN", false);
-        const uint16_t safety_model = parse_safety_model("EDGEPILOT_PANDA_SAFETY");
-        const uint16_t safety_param = static_cast<uint16_t>(env_unsigned("EDGEPILOT_PANDA_SAFETY_PARAM", 0));
-
-        if (tx_enabled) {
-            std::fprintf(stderr, "pandad: TX enabled safety=%u param=%u engaged=%u\n", safety_model, safety_param,
-                         heartbeat_engaged ? 1 : 0);
-        } else {
-            std::fprintf(stderr, "pandad: shadow mode TX disabled safety=%u param=%u\n", safety_model, safety_param);
-        }
+        // 보내지 않을 때는 Panda도 송신하지 않는 모드(nooutput)로 둔다: controlsd는 어차피 결합하지 않는다
+        // (control_holds.h)
+        const uint16_t safety_model = tx_enabled ? kPandaSafetyHyundaiCommunity : kPandaSafetyNoOutput;
+        std::fprintf(stderr, "pandad: %s safety=%u\n", tx_enabled ? "TX enabled" : "shadow mode TX disabled",
+                     safety_model);
 
         PandaClient panda;
         BridgeStats stats;
         TxStats tx_stats;
-        FirmwareService firmware(env_string("EDGEPILOT_PANDA_FIRMWARE", kDefaultFirmwarePath));
+        FirmwareService firmware(kFirmwarePath);
         uint64_t last_health_ns = 0;
         uint64_t last_heartbeat_ns = 0;
         uint64_t last_log_ns = 0;
@@ -470,13 +446,13 @@ int main() {
                     firmware.write_status(panda);
                     last_firmware_ns = monotonic_now_ns();
                 }
-                if (!connect_and_configure(panda, safety_model, safety_param, &stats)) continue;
+                if (!connect_and_configure(panda, safety_model, &stats)) continue;
                 last_health_ns = 0;
                 last_heartbeat_ns = 0;
                 next_cycle = Clock::now();
             }
 
-            if (!service_rx(panda, log_can, &frames, &stats)) {
+            if (!service_rx(panda, &frames, &stats)) {
                 panda.close();
                 continue;
             }
@@ -487,7 +463,7 @@ int main() {
             // 두 번 연달아 기다리지 않게 한다.
             bool control_transfer = false;
             if (now - last_heartbeat_ns >= kHeartbeatIntervalNs) {
-                panda.send_heartbeat(heartbeat_engaged && tx_enabled);
+                panda.send_heartbeat(tx_enabled);
                 last_heartbeat_ns = now;
                 control_transfer = true;
             }
@@ -497,11 +473,11 @@ int main() {
                 // 접속 뒤에도 safety 모드를 본다. 하트비트가 5초 끊기면 펌웨어는 NOOUTPUT으로 바꾸고 다음 하트비트에도
                 // 그대로 둔다. 그대로 두면 재접속할 때까지 조향이 막힌다. 이때 controls_allowed는 이미 0이라 다시
                 // 설정해도 잃는 것이 없다(운전자 버튼으로 다시 얻는다). 상태 조회 주기(0.5초)마다만 다시 보낸다.
-                if (have_health &&
-                    (last_health.safety_mode_pkt != safety_model || last_health.safety_param_pkt != safety_param)) {
+                if (have_health && (last_health.safety_mode_pkt != safety_model ||
+                                    last_health.safety_param_pkt != kPandaSafetyParam)) {
                     std::fprintf(stderr, "pandad: safety is %u:%u, setting %u:%u again\n", last_health.safety_mode_pkt,
-                                 last_health.safety_param_pkt, safety_model, safety_param);
-                    panda.set_safety_model(safety_model, safety_param);
+                                 last_health.safety_param_pkt, safety_model, kPandaSafetyParam);
+                    panda.set_safety_model(safety_model, kPandaSafetyParam);
                 }
             }
             if (now - last_log_ns >= kStatsWindowNs) {

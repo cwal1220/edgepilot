@@ -26,20 +26,21 @@ Each rule, where it lives, and where its evidence is:
 | Rule | Code | Evidence |
 | --- | --- | --- |
 | Lane probability falls with lane width from 4.5 to 5.5 m (upstream 4 to 5 m) | `lateral_planner.cc`, lane probabilities | [Lane width](#lane-width) |
-| An edge lane that widens keeps to the line that continues, or with a fresh blinker toward the split follows it | `lateral_planner.cc`, `LaneSplitConfig` | [Lane splits](#lane-splits) |
-| Laneless mode follows that lane path too, but only while a left pocket opens beside the leftmost lane and for 1.5 s after | `lateral_planner.cc`, `laneless_share` | [Left pockets in Laneless mode](#left-pockets-in-laneless-mode) |
+| An edge lane that widens keeps to the line that continues, or with a fresh blinker toward the split follows it | `lane_split.*`, `LaneSplit::update` | [Lane splits](#lane-splits) |
+| Laneless mode follows that lane path too, but only while a left pocket opens beside the leftmost lane and for 1.5 s after | `lane_split.*`, `laneless_share` | [Left pockets in Laneless mode](#left-pockets-in-laneless-mode) |
 | The switch to the model path reads the smallest lane std of the last 0.5 s, on a 0.25 to 0.5 band | `lateral_planner.cc`, `switch_std_mod` | [Lane std](#lane-std) |
 | Without lanes the target is the plan-yaw law, mixed in over 0.5 s and out over 0.25 s | `lateral_planner.cc`, `update_path_source` | [Model path](#model-path) |
 | The lane MPC starts from 25 % measured curvature | `kMeasuredCurvatureSeed` | [Lane MPC](#lane-mpc) |
 | The lane MPC's rotation radius is the camera lever, capped at 1.5 m | `car_specs.h` | [Pose correction](closed-loop-replay.md#pose-correction) |
-| The lane MPC's heading weight falls from 1 to 0.15 between 5 and 10 m/s | `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
+| The lane MPC's path weight is 3 (upstream 1), and its heading weight falls from 1 to 0.15 between 5 and 10 m/s | `lane_path_weight`, `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
 | With `lane_keeping_law`, a fitted law and the inverse of the steering plant steer above 30 km/h in steady lane following | `lane_keeping_law.*`, `share_with_lane_keeping`, `inverse_torque` | [Lane keeping law](#lane-keeping-law) |
-| The path is read 0.2 s beyond the learned delay, the lane path only at speed (none at 50 km/h, all from 80; a mixed path by its share) | `path_read_lead`, `drive_helpers.h` | [Read lead](#read-lead) |
+| The path is read 0.2 s beyond the learned delay, the lane path only at speed (none at 50 km/h, all from 80; a mixed path by its share) | `path_read_lead_s`, `drive_helpers.h` | [Read lead](#read-lead) |
 | The request moves from one plan to the next over 50 ms | `LateralController::update_target_blend` | [Request between plans](#request-between-plans) |
 | Below 30 km/h the model path's request is low-passed on straights (0.25 s up to 20 km/h) | `LateralController::smooth_slow_model_path` | [Slow model-path command](#slow-model-path-command) |
 | The integrator is cleared while steering is inactive | `TorqueController::update` | [Integrator](#integrator) |
-| After a pause the error is ignored for the compare delay (0.3 s) | `TorqueController::update` | [Steering angle and LKAS fault protection](../params/README.md#steering-angle-and-lkas-fault-protection) |
-| Lower gain and a friction dead zone on slow straights | `lateral_torque.cc` | [Low-speed wheel shake](../params/README.md#low-speed-wheel-shake) |
+| The PID compares the wheel with the request of 0.3 s ago, and after a pause ignores the error for as long | `torque_compare_delay` | [Torque controller](#torque-controller) |
+| Lower gain and a friction dead zone on slow straights | `torque_straight_kp_scale`, `steering_angle_deadzone_deg` | [Low-speed wheel shake](#low-speed-wheel-shake) |
+| The controller stops at the torque the MDPS follows (`steer_torque_max`) | `torque_output_limit` | [MDPS torque limit](#mdps-torque-limit) |
 | Above 85° the steer request is cut for 120 ms after each 0.88 s, or rests in a turn the driver took over | `angle_fault_guard.*` | [Large steering angles](#large-steering-angles) |
 | A blinker turn is a turn; one lane change per blinker | `desire_helper.cc` | [Lane changes and turns](#lane-changes-and-turns) |
 | The turn signal stays on through a lane change | `desire_helper.cc`, `src/obd/` | [Turn signal](#turn-signal) |
@@ -128,8 +129,7 @@ goes off mid-split), the weight goes down to 0 and comes up again on the new
 side, at the same 2 per second, so the path crosses over in about a second.
 Switching the side at once, as first written, moved the path by the whole
 width excess in one frame: in hands-off replay of 11 drives 5 times by
-more than 0.2 m, up to 0.65 m (2026-11-29, motorway, 495 s). The setting is
-`lane_split_follow_blinker`.
+more than 0.2 m, up to 0.65 m (2026-11-29, motorway, 495 s).
 
 Hands-off replay (driver threshold 10000) of the 20 splits on 13 drives with
 the blinker toward the edge, distance from where the car really went (m,
@@ -164,9 +164,9 @@ So while a pocket opens beside the leftmost lane, Laneless mode follows the
 anchored lane path of [Lane splits](#lane-splits), solved by the same lane MPC
 and mixed with the model's path by the anchor weight. When the weight starts
 to fall the share stays for 1.5 s and then goes back to the model over 1 s.
-It is off below 25 km/h and full from 35. The settings are Lane mode's,
-`lane_split_anchor` and `lane_split_follow_blinker`; with the first off, the
-command is bit-identical to the model path.
+It is off below 25 km/h and full from 35. The setting is Lane mode's,
+`lane_split_anchor`; with it off, the command is bit-identical to the model
+path.
 
 It hands back to the model without the wait, in 0.5 s, when
 
@@ -263,9 +263,16 @@ the 90th percentile.
 ### Model path
 
 Where no lane is visible, Lane mode uses the same plan-yaw law as Laneless
-mode. It used to follow the model path's position with the lane MPC; the
-replay of 2026-10-05 that ended that is with `laneless_mode` in
-[Path mode](../params/README.md#path-mode).
+mode. Following the model path's position with the lane MPC, as until
+2026-10-05, turned 26 to 30 % less than that below 25 km/h and 0.3 to 0.4 s
+later (replay), and drivers held 152 against 80 in slow turns.
+
+It switches below an effective probability of 0.3 for 0.3 s, or below 0.15 at
+once, and back above 0.4. Before the 0.3 s wait, 42 to 72 % of the switches
+ended within a second while the stock camera saw both lines 79 to 96 % of the
+time, and the lane-centre error on the model path is twice that on the lanes.
+The wait cut the switches from 1.75 to 1.25 a minute without changing that
+error.
 
 The hand-over between the two is mixed in the output (heading and curvature).
 At the switching threshold, an effective probability of 0.3, the lane blend
@@ -298,8 +305,11 @@ the lateral offset has no DC stiffness, and in curves the car settles 0.3 to
 0.5 m outside (2026-08-25: requested curvature 3.4 % short and an outside
 offset of 0.375 m).
 
-**Path weight** is a setting; see `lane_path_weight` in
-[Vehicle model and delay](../params/README.md#vehicle-model-and-delay).
+**Path weight.** openpilot 0.9.4's `PATH_COST` is 1. In closed-loop replay on
+2026-10-05, 3 cut the inside bias on right-hand motorway curves from 13.4 to
+10.6 cm, for 12 to 19 % more lateral jerk. On 48 drives (2026-12-01), 4 took
+another 1.6 mm off the lane-centre error for 3.5 % more lateral acceleration
+at 0.5 to 3 Hz.
 
 ### Lane keeping law
 
@@ -344,7 +354,7 @@ limited P and an I term. In replay the wheel follows a request after 0.17 to
 
 **The gain at low speed.** With a strong P term the wheel rings at 2 to 3 Hz
 below 50 km/h, much as it did before 2026-10-15
-([Low-speed wheel shake](../params/README.md#low-speed-wheel-shake)); the
+([Low-speed wheel shake](#low-speed-wheel-shake)); the
 plant above does not show it. On four steering models fitted to the bumps of
 2026-12-02 (0.076 to 0.101° per raw, 2.8 to 3.5 Hz, 110 to 140 ms) a gain of
 3.5 kept the wheel ringing after a bump and 2.0 let it settle as fast as the
@@ -375,15 +385,16 @@ with the PID alone). In the 15 s after 1220 hand-backs in 54 recorded drives
 the car strays over 20 cm further than with the PID alone in 2, and less far
 in 1; with 2 s it was 11 and 4.
 
-**Broken frames.** What the law has seen stays in its memory for a second
-and in its means for longer. A request above 5 m/s², or one that is not a
-number, comes from a broken frame or input, or from a bend far beyond the
-law's limits: the law forgets everything and the MPC steers from that frame
-on. On the 54 recorded drives no request passed that limit while the law
-steered. With random faults in 4000 simulated drives (invalid numbers,
-dropped frames, wrong lines, faint lines, the driver's hand, switching,
-stops) the car left the lane as often and as far as with the law off (by more
-than 1 m in 1371 and 1369 of them).
+**Broken frames.** What the law has seen stays in its memory for a second and in
+its means for longer. A request above 5 m/s², or one that is not a number, comes
+from a broken frame or input, or from a bend far beyond the law's limits: the
+law forgets everything and the MPC steers from that frame on. (A lane point that
+is not a number would stay in the lane-line filter too and stop the MPC; none of
+2.2 million recorded frames had one.) On the 54 recorded drives no request
+passed that limit while the law steered. With random faults in 4000 simulated
+drives (invalid numbers, dropped frames, wrong lines, faint lines, the driver's
+hand, switching, stops) the car left the lane as often and as far as with the
+law off (by more than 1 m in 1371 and 1369 of them).
 
 **How it was judged.** The weights come from 30 drives (2026-11-03 to 12-25):
 fits by gradient through a model of the torque path on several variants of
@@ -441,11 +452,11 @@ drives:
 
 ### Read lead
 
-The request is read from the plan at lagd's delay plus the plan's age plus
-`path_read_lead_s` (0.2 s). The model path takes all of it at every speed, the
-lane path none up to 50 km/h and all of it from 80 km/h (`path_read_lead` in
-`drive_helpers.h`), and Laneless mode beside a left pocket mixes the two by the
-lane path's share: with 0.2 s at every speed, 16 instead of 8 of 54 turns
+The request is read from the plan at lagd's delay plus the plan's age plus a
+lead (`path_read_lead_s`, 0.2 s). The model path takes all of it at every speed,
+the lane path none up to 50 km/h and all of it from 80 km/h (`path_read_lead`
+in `drive_helpers.h`), and Laneless mode beside a left pocket mixes the two by
+the lane path's share: with 0.2 s at every speed, 16 instead of 8 of 54 turns
 under a 200 m radius came within 20 cm of the inner line in replay. openpilot
 0.9 added 0.2 s to its fixed delay; today's, with lagd, adds nothing.
 
@@ -480,8 +491,9 @@ above 45 km/h).
   adds about a fifth to the sway.
 - **Also tried:** other torque gains changed nothing, other path weights made
   the same trade, and more friction compensation added torque noise. The lead
-  and a `torque_compare_delay` of 0.2 s together cut the sway by 35 %, but lagd
-  then learns a shorter delay: 28 % is left, for more fine wheel motion.
+  and a [compared request](#torque-controller) of 0.2 s ago together cut the
+  sway by 35 %, but lagd then learns a shorter delay: 28 % is left, for more
+  fine wheel motion.
 
 ### Request between plans
 
@@ -543,6 +555,84 @@ wheel gets has to be measured on the road, closed-loop replay cannot move the
 model path: the torque sent moves only 7 to 16 % less in that band, about 30 %
 less at 5 to 15 km/h.
 
+### Torque controller
+
+**Compared request.** Upstream compares the measured curvature with the request
+of the path delay ago (lagd's estimate). Here it is the request of 0.3 s ago:
+part of a change in the request stays in the error, so the PID turns the wheel
+earlier. In closed-loop replay on 2026-11-07 (four drives, the plant timed to
+the car) that cut the 3 to 8 s weave on straights by 12 to 15 %, for a fifth
+more wheel motion at 0.5 to 2 Hz. On the road the next night the wheel followed
+the request after 0.43 s, not 0.60 to 0.65. On 48 drives (2026-12-01) 0.3 s was
+the best of 0, 0.2, 0.3 and 0.4. A request older than the car's own delay is
+worse than none: when a curve tightens the error changes sign and the torque
+drops out in the middle of it (with 0.46 s in 36 % of 69 such curves, with
+0.34 in 14 %).
+
+**After a pause** the error is ignored for as long, and only the feed-forward
+is sent. While steering rests the requests are the measured curvature, so the
+error would compare the wheel with where it was 0.3 s before: in 30 of 34
+releases of the 85° pause (2026-10-14 to 22) the P term then pushed the wheel
+back into the turn with over 100. The mean torque into the turn over the first
+0.42 s went from 56 to −25 (64 releases, replay).
+
+**Gain by speed** is upstream's `KP_INTERP` with its last point (`torque_kp`),
+0.8. On 48 drives any last point from 0.5 to 1.2 steered the same.
+
+### Low-speed wheel shake
+
+On straights at 20 to 50 km/h the wheel shook at 1.7 to 2.3 Hz by 3 to 7°
+(2026-10-10 to 10-15), for this share of the engaged straight time:
+
+| Speed (km/h) | 10–20 | 20–30 | 30–40 | 40–50 | 60–80 | 80+ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shaking | 15.5 % | 11.5 % | 5.4 % | 2.7 % | 0.6 % | 0 % |
+
+The request stays flat there. The proportional term and the friction
+compensation push back on the angle, the torque rate limit delays that by
+another 40 to 50°, and the loop closes on itself, most where the wheel is
+light. So on straights (a request under 0.003 1/m, fading out to 0.008) the
+gain is 0.7 of upstream's up to 36 km/h and all of it from 54, and the friction
+term ignores an error within 1° of wheel up to 40 km/h, fading out by 60 (at
+speed 1° would take away nearly all of the friction compensation). In a model
+of the loop that shakes like the car, the ringing after a disturbance ends
+after 0.9 s, not 4.7, at 20 km/h and after 0.5 s, not 2.1, at 40. Turns keep
+the full gain: at 10 to 30 km/h the proportional term makes most of their
+torque, and the car turns only 0.68 to 0.81 of the request.
+
+### Another car
+
+Which settings have to follow the car: 20 K7 drives in closed-loop replay with
+another steering motor in the simulated car, and with the delay and the friction
+its learners would find (2026-12-28, `lane_keeping_law` off).
+
+| Steering motor | Path delay | Best `torque_compare_delay` | Best `path_read_lead_s` in bends above 60 km/h |
+| --- | ---: | ---: | ---: |
+| Quick (time constant 0.12 s) | 0.24 s | 0.1 to 0.2 s | 0.1 to 0.2 s |
+| K7 (0.29 s) | 0.42 s | 0.2 to 0.3 s | 0 |
+| Slow (0.55 s, 50 ms later) | 0.65 s, lagd's most | 0.3 to 0.4 s | 0 |
+| Sticky (2.2 times the friction) | 0.42 s | 0.3 to 0.4 s | 0 to 0.1 s |
+
+A longer lead calms the slow sway in all of them. With the slow motor and a
+compare delay of 0 the car ran 13.6 cm RMS from the middle on straights at 30 to
+60 km/h, with 0.3 s 10.2. On slow straights its wheel moved 2.5° at 1.4 to 3 Hz
+with a `torque_straight_kp_scale` of 0.7 and 1.7° with 0.4; the K7's 2.0° with
+0.7. `torque_kp` from 0.3 to 2 changed the distance from the middle by under 2
+%, also with 0.6 and 1.6 times the force, and above 30 km/h a `lane_path_weight`
+of 3 stayed within 1 cm of the best.
+
+### MDPS torque limit
+
+The K7's MDPS follows an LKAS request only up to a point: its output torque
+(MDPS12 `CR_Mdps_OutTq`) reaches about 10.4 at a request of 270 to 290 and
+stays there up to 384, at every speed and to both sides (mountain road,
+2026-12-08, light hands; the same output reaches 48 when the driver turns the
+wheel). With 384 allowed, the request spent 59 s of that drive above 290 for no
+force, saturation was seen 0.3 s after the force had run out, and at the end of
+a curve the force stayed on for 0.5 s while the request came back down. In
+closed-loop replay with this limit in the simulated car, 290 and 384 steered
+the same (curve drift within 0.02 cm).
+
 ### Integrator
 
 Upstream (#24606) keeps the integrator while lateral control is inactive.
@@ -557,9 +647,21 @@ made the lane-centre error larger when setting off after a stop:
 
 ### Large steering angles
 
-The MDPS fault above 85°, the frame counts and the 120 ms cut after which
-the request comes back on above 85° are in [Steering angle and LKAS fault
-protection](../params/README.md#steering-angle-and-lkas-fault-protection).
+What the request does above 85° is in [Steering angle and LKAS fault
+protection](../params/README.md#steering-angle-and-lkas-fault-protection). The
+MDPS faults when the request stays on above 85° for 0.98 to 1.12 s, whatever
+the torque (2026-09-18). At a standstill on 2026-12-05 (wheel at 170 to 235°,
+no torque), its timer ran down about 9 times as fast with the request off as it
+builds up with it on:
+
+| Request off, after 0.89 s on | What followed |
+| --- | --- |
+| 100 ms | the next 0.89 s passed without a fault (13 of 13) |
+| 70 ms | a fault about 750 ms after the request came back (3 of 3) |
+| 50 ms | a fault after 550 to 650 ms (4 of 4) |
+| 2 frames, 50 or 100 ms with the ToiFlt bit set, as upstream cuts | a fault within about 100 ms (20 of 20) |
+
+The cut is 120 ms, for some margin.
 
 Until 2026-12-04 the request stayed off until the wheel was back under 85°,
 and the controller's own target stopped at 83°
@@ -572,9 +674,10 @@ after each 0.88 s on. During the cut the torque controller keeps running with
 its output held at 0. Resting it instead would clear it, and after each cut it
 would give only feed-forward for the delay time. Until 2026-12-07 the torque
 was ramped down to 0 before each cut, which left about 31 % of the wanted
-torque above 85°; it now drops to 0 in the frame the request goes off. A
-standstill test that day ruled out keeping the torque through the cut: the
-MDPS faulted about 60 ms after the request went off with torque still sent.
+torque above 85°; dropping it to 0 in the frame the request goes off leaves
+about 44 %. A standstill test that day ruled out keeping the torque through the
+cut: with 50 still sent, the MDPS faulted 52 to 64 ms after the request went off
+(14 of 14).
 
 Two cases shaped the rule for a turn the driver took over, which still
 rests:
@@ -665,6 +768,12 @@ With 200, 24 lane changes already started just before a junction turn, which
 the 45° rule ends. Lowering the shared threshold to 150 instead would have
 raised the driver-steering decisions outside lane changes, which stop the
 integrator, from 104 to 187 an hour.
+
+The push is read at the model frame only. Upstream's filtered
+`steeringPressed` (6 ticks) misses short taps (4 of 130 did not start). The
+largest torque since the last frame would start 2 more of them, one just
+before a junction turn, and 10 changes 0.35 to 1.9 s early on short spikes
+over 150.
 
 ### Turn signal
 

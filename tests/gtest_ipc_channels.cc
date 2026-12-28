@@ -1,5 +1,5 @@
 // CanQueue: 공유 메모리 CAN 링 큐. 가득 참, 순서, 생산자 재열기·reset, 신선도 판정, 생길 수 없는 인덱스 복구.
-// futex 대기: 발행되면 깨고, 깨우지 않는 예전 빌드 생산자에는 폴링으로 내려갔다가 깨우는 생산자가 오면 돌아온다.
+// futex 대기: 발행되면 깨고, 발행이 없으면 시간 초과로 돌아온다.
 // LatestChannel: 쓰는 동안 읽어도 찢어진 스냅샷을 내지 않는다(FrameRing 슬롯도 같다).
 // Subscription: 헤더가 맞지 않는 채널에는 붙지 않는다.
 #include "common/ipc_channels.h"
@@ -7,7 +7,6 @@
 
 #include <gtest/gtest.h>
 
-#include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -21,23 +20,6 @@
 #include <vector>
 
 namespace {
-
-// 테스트가 예전 빌드의 생산자처럼 머리를 직접 쓰려고 shm을 따로 매핑한다.
-struct RawMap {
-    void *data = MAP_FAILED;
-    size_t size = 0;
-    RawMap(const std::string &name, size_t bytes) : size(bytes) {
-        const int fd = shm_open(name.c_str(), O_RDWR, 0);
-        if (fd >= 0) {
-            data = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-            ::close(fd);
-        }
-    }
-    ~RawMap() {
-        if (data != MAP_FAILED) munmap(data, size);
-    }
-    bool ok() const { return data != MAP_FAILED; }
-};
 
 CanBatch batch_for(uint32_t value) {
     CanBatch batch;
@@ -131,9 +113,9 @@ TEST(CanQueue, PopClearsImpossibleIndices) {
     ASSERT_TRUE(producer.open(name.c_str(), 4, true));
     producer.reset();
     ASSERT_TRUE(consumer.open(name.c_str(), 4, false));
-    RawMap raw(name, sizeof(CanQueueHeader));
-    ASSERT_TRUE(raw.ok());
-    auto *header = static_cast<CanQueueHeader *>(raw.data);
+    ShmRegion raw;
+    ASSERT_TRUE(raw.open(name.c_str(), false) && raw.map(sizeof(CanQueueHeader)));
+    auto *header = static_cast<CanQueueHeader *>(raw.data());
     const std::unique_ptr<CanBatch> got(new CanBatch);
 
     header->read_seq.store(7);

@@ -11,14 +11,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict
 
-from .files import env_path, write_text_atomic
-from .param_store import ParamStore
+from .files import write_text_atomic
 from .refusal import Refusal
 from .shm_channel import IpcReader, age_s, boottime_ns, read_json_status, topic_path
 from .state_layout import (CONTROL_STATE_MAX_AGE_S, CONTROL_STATE_SIZE, CONTROL_STATE_TOPIC, HUD_FLAG_BITS,
                            control_value)
 
-# controlsd(lane_change_request.h)와 같은 변수로 바꿀 수 있다
 LANE_CHANGE_REQUEST_PATH = "/dev/shm/edgepilot_lane_change_request"
 SIDES = ("left", "right")
 # 명령을 막는 이유 코드. 페이지가 lane_change.reason.<코드> 문구로 보인다.
@@ -31,7 +29,7 @@ OBD_STATUS_MAX_AGE_S = 4.5  # 답하지 않는 ELM327에 ATZ를 보내고 기다
 OBD_LINKS = ("none", "off", "ready", "absent", "no_answer", "lost")
 REFUSAL_SHOWN_S = 30.0  # 게이트웨이 거절을 이만큼 보인다
 MAX_COMMAND_AGE_S = 2.0  # 페이지가 본 상태에서 명령이 도착하기까지(상태는 0.5초마다 읽는다)
-MIN_SPEED_GROUP, MIN_SPEED_KEY = "steering", "lane_change_min_speed_kph"
+MIN_SPEED_KPH = 30.0  # desire_helper.h kLaneChangeMinSpeedKph
 
 
 def hud_flag(flags: int, name: str) -> bool:
@@ -39,35 +37,30 @@ def hud_flag(flags: int, name: str) -> bool:
 
 
 class LaneChangeControl:
-    def __init__(self, store: ParamStore, control_path: str = topic_path(CONTROL_STATE_TOPIC),
-                 request_path: str | None = None, obd_path: str | None = None):
-        self.store = store
+    def __init__(self, control_path: str = topic_path(CONTROL_STATE_TOPIC),
+                 request_path: str = LANE_CHANGE_REQUEST_PATH, obd_path: str = OBD_STATUS_PATH):
         self.control = IpcReader(control_path, CONTROL_STATE_SIZE)
-        self.request_path = Path(request_path) if request_path else env_path("EDGEPILOT_LANE_CHANGE_REQUEST_PATH",
-                                                                             LANE_CHANGE_REQUEST_PATH)
-        self.obd_path = Path(obd_path) if obd_path else env_path("EDGEPILOT_OBD_STATUS_PATH", OBD_STATUS_PATH)
+        self.request_path = Path(request_path)
+        self.obd_path = Path(obd_path)
 
     def blinker(self) -> Dict[str, Any]:
-        """obdd의 ELM327 링크(OBD_LINKS), 지금 켠 등(left·right·None), 최근 REFUSAL_SHOWN_S 안의 게이트웨이 거절
-        코드(정수, 없으면 None)."""
+        """obdd의 ELM327 링크(OBD_LINKS)와 최근 REFUSAL_SHOWN_S 안의 게이트웨이 거절 코드(정수, 없으면 None)."""
         _, status = read_json_status(self.obd_path, OBD_STATUS_MAX_AGE_S)
         if status is None:
-            return {"link": "none", "lamp": None, "refused": None}
+            return {"link": "none", "refused": None}
         blinker = status.get("blinker", {})
         refused_ns = blinker.get("refused_ns", 0)
         recent = blinker.get("refused_nrc") and refused_ns and age_s(refused_ns) <= REFUSAL_SHOWN_S
-        return {"link": status["link"], "lamp": {-1: "left", 1: "right"}.get(blinker.get("lamp")),
-                "refused": blinker["refused_nrc"] if recent else None}
+        return {"link": status["link"], "refused": blinker["refused_nrc"] if recent else None}
 
     def status(self) -> Dict[str, Any]:
         """state는 none·waiting(깜빡이를 켜고 밀기를 기다림)·signalling(명령을 받아 방향지시등을 켜고 기다림)·changing
         이고, side는 그 방향이다. blocker는 지금 명령을 받지 않는 이유(없으면 빈 문자열)다. 조향이 쉬는 동안(85도 정지,
         MDPS 결함)은 플래너도 명령을 버린다. board_ns는 이 상태를 읽은 보드 시각(CLOCK_BOOTTIME)으로, 페이지가 명령에
         실어 돌려준다. blinker는 blinker()다."""
-        min_speed = self.store.read_group(MIN_SPEED_GROUP)[MIN_SPEED_KEY]
         result, payload = self.control.read_status(CONTROL_STATE_MAX_AGE_S)
-        result.update(state="none", side=None, min_speed_kph=min_speed, blocker="control_stale", board_ns=boottime_ns(),
-                      blinker=self.blinker())
+        result.update(state="none", side=None, min_speed_kph=MIN_SPEED_KPH, blocker="control_stale",
+                      board_ns=boottime_ns(), blinker=self.blinker())
         if payload is None or result["stale"]:
             return result
         flags = control_value(payload, "hud_flags")
@@ -91,7 +84,7 @@ class LaneChangeControl:
         elif result["state"] in ("changing", "signalling"):
             blocker = result["state"]
         else:
-            blocker = "" if speed >= min_speed else "slow"
+            blocker = "" if speed >= MIN_SPEED_KPH else "slow"
         result["blocker"] = blocker
         return result
 

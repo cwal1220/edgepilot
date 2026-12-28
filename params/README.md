@@ -26,8 +26,7 @@ flowchart LR
     cruise --> controlsd
     steering -.-> locationd
     recording --> recordd
-    display --> modeld
-    display --> overlayd
+    display --> modeld & overlayd & obdd
     calib <--> modeld
     flow <--> modeld
     classDef pixel fill:#e7f5f4,stroke:#1f9e9a,color:#1f2328
@@ -37,7 +36,7 @@ flowchart LR
     class params group
     class controlsd,locationd,modeld compute
     class overlayd pixel
-    class web,steering,cruise,recording,display,calib,flow,recordd proc
+    class web,steering,cruise,recording,display,calib,flow,recordd,obdd proc
 ```
 
 modeld loads the two calibration files at start and saves them as it learns.
@@ -63,10 +62,9 @@ loader clamps a number to.
   tables below.
 - JSON has no comments, so the descriptions are kept in this document.
 - Do not replace the vehicle specs with another car's values.
-- The web console (port 8080) runs by default whenever control does. Its
-  Vehicle tab chooses Auto-learn or Manual for each learner's values
-  (`use_live_*` below); see
-  [Runtime options](../docs/runtime-options.md#web-console).
+- The web console (port 8080) always runs with the manager. Its Vehicle tab
+  chooses Auto-learn or Manual for each learner's values (`use_live_*` below);
+  see [Runtime options](../docs/runtime-options.md#web-console).
 - The web console greys out a value while another value leaves it unused and
   says why, for example the cruise gaps while vision cruise is off. It can
   still be edited. The conditions are the `unused` entries in
@@ -77,7 +75,6 @@ loader clamps a number to.
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
 | `enabled` | false | bool | | Changed from the web Recording tab, or by a long press on the HUD's status pill. On, it saves the 1280x720 20 FPS frames the model actually selected with the AX630C hardware H.264 encoder (VENC), and records CAN RX/TX and the model and control state with them. |
-| `bitrate_bps` | 8000000 | bps | 1M to 10M | Target bitrate of the H.264 encoder. The encoder is opened once when recordd starts, so a change applies from the next restart. Above 10M the tmpfs staging would outgrow its cap while a closed segment moves to the SD card. |
 
 A recording is created under `recordings/<time>/`. The video is split into
 60 s H.264 segments (`road.h264`). The original capture time of each frame
@@ -92,12 +89,12 @@ start, or the one in progress ends.
 |---|---:|---|---|---|
 | `enabled` | true | bool | | Turns only the backlight on or off (duty 0); the LCD video pipeline keeps running. |
 | `brightness_percent` | 100 | % | 1 to 100 | Duty of backlight PWM3 (pwmchip0/pwm3, 10 kHz, normal polarity). The actual duty is brightness x the board maximum (`disp_max_backlight` in `/boot/board`, default 95%). |
-| `alert_volume_percent` | 40 | % | 0 to 100 | Volume of the alert sounds on the board speaker. 0 makes no sound. overlayd checks the file every second, applies a change and plays a confirmation tone once. Without a value, `EDGEPILOT_ALERT_VOLUME` (default 70) is used. |
+| `alert_volume_percent` | 40 | % | 0 to 100 | Volume of the alert sounds on the board speaker. 0 makes no sound. overlayd checks the file every second, applies a change and plays a confirmation tone once. |
 | `lane_change_sound` | true | bool | | Plays the lane-change start sound, two short notes when a lane change starts ([Alert sounds](../docs/hud.md#alert-sounds)). Off, a lane change starts silently; the other alerts are not affected. Without a value it is on. |
-| `obd_enabled` | true | bool | | Connects to the Bluetooth ELM327 in the OBD port. obdd checks the file every second and starts or stops `edgepilot-elm327.service`. Off, a lane change asked for from the web console starts after 2 s without the turn signal. Without an ELM327 around, the search slows Wi-Fi ([The ELM327 link](../docs/board-setup.md#the-elm327-link)). Without a value it is on. |
+| `obd_enabled` | false | bool | | Connects to the Bluetooth ELM327 in the OBD port. obdd checks the file every second and starts or stops `edgepilot-elm327.service`. Off, a lane change asked for from the web console starts after 2 s without the turn signal. Without an ELM327 around, the search slows Wi-Fi ([The ELM327 link](../docs/board-setup.md#the-elm327-link)). Without a value it is off. |
 | `camera_offset_m` | 0.05 | m | -0.35 to 0.35 | When the board is mounted to one side of the car's centre, shifts the input image so the model sees as if from the car's centre (the sunnypilot camera offset method). Positive moves the car left within the lane (with the board on the driver's side, + by that distance). Applies in both Lane and Laneless modes, and the HUD lane lines follow. Beyond ±0.35 m the lead and traffic-light detection get worse, so it is blocked. modeld checks the file every second and moves a changed value at 0.1 m/s. |
 | `camera_height_m` | 1.22 | m | 0.8 to 2.0 | Height of the camera above the road. It sizes the effect of `camera_offset_m` and places the lead in the image for the optical-flow lead track. modeld moves a changed value at 0.1 m/s, as it does the offset. |
-| `calibration_use_flow` | true | bool | | Takes the warp calibration's pitch and yaw from the optical-flow estimate (the direction of camera motion measured directly in the image, `flow_calibration.json`). It is used only while the flow estimate is usable (3 blocks or more, block-median standard deviation within 0.5°, within upstream's angle limits); otherwise the model pose calibration (`calibration.json`) is used. Roll is the pose calibration's value. modeld checks the file every second and switches to flow only while disengaged (if the setting changes while engaged, or the flow estimate appears while driving, it waits for the disengagement). If flow stops being usable (standard deviation over 0.8° and so on), it goes back to pose even while engaged. It moves the warp towards the new value by 1/5 of the remaining difference per second, at least 0.05°/s. While flow drives the warp (moving included), the pose calibrator pauses and leaves its last value and `calibration.json` as they are. Changed only from the camera calibration card of the web Vehicle tab: the card's `POST /api/calibration/source` is refused while engaged, and the parameter API (`PATCH /api/params/display`) does not accept this key. It does not appear on the Device settings tab ([Flow calibration](../docs/flow-calibration.md)). |
+| `calibration_use_flow` | true | bool | | Takes the warp calibration's pitch and yaw from the optical-flow estimate (the direction of camera motion measured directly in the image, `flow_calibration.json`). It is used only while the flow estimate is usable (3 blocks or more, block-median standard deviation within 0.5°, within upstream's angle limits); otherwise the model pose calibration (`calibration.json`) is used. Roll is the pose calibration's value. modeld checks the file every second and switches to flow only while disengaged (if the setting changes while engaged, or the flow estimate appears while driving, it waits for the disengagement). If flow stops being usable (standard deviation over 0.8° and so on), it goes back to pose even while engaged. It moves the warp towards the new value by 1/5 of the remaining difference per second, at least 0.05°/s. While flow drives the warp (moving included), the pose calibrator pauses and leaves its last value and `calibration.json` as they are. Changed from the camera calibration card on the web Vehicle tab, which refuses it while engaged ([Flow calibration](../docs/flow-calibration.md)). |
 
 The settings are changed from the web Device settings tab. The web console only
 edits the file; overlayd applies the backlight and the alert volume within 1 s,
@@ -121,24 +118,19 @@ buttons that turned the stock cruise back on.
 
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
-| `enabled` | true | bool | | Turns on the vision-based stock cruise button control. Changing it to `false` releases the automatic button pulse in progress and the session at once. |
+| `enabled` | false | bool | | Turns on the vision-based stock cruise button control. Changing it to `false` releases the automatic button pulse in progress and the session at once. |
 | `standstill_gap_m` | 5.0 | m | 2 to 20 | Base distance added to the target gap whatever the speed. |
 | `following_time_s` | 1.8 | s | 0.8 to 4.0 | Time gap multiplied by the current speed to make the dynamic gap. |
-| `gap_correction_gain` | 0.25 | gain | 0.05 to 1.0 | Ratio that turns the error between the actual and the target distance into a target speed correction. |
-| `max_slowdown_correction_mps` | 4.0 | m/s | 0.5 to 10 | Largest correction that can lower the target speed when the lead is close or slow. |
-| `max_speedup_correction_mps` | 2.5 | m/s | 0 to 5 | Largest correction that can set the target above the lead's speed when the gap is large enough. It never exceeds the first SET limit. |
-| `deceleration_rate_kph_per_s` | 0.5 | km/h/s | 0.2 to 5 | How fast the car actually slows when `SET-` lowers the set speed. A fixed-speed cruise only cuts acceleration and does not brake, so it is weak (measured on the K7 HEV: median 0.15 m/s² after repeated `SET-`, about 0.5 km/h/s, and no stronger with a lower set speed). The closing speed on the lead is limited to what this deceleration can remove before the wanted gap (√(2·deceleration·remaining distance)), and the distance closed during the button response is counted in advance. |
-| `lead_hold_s` | 0.6 | s | 0.1 to 2.0 | How long the last lead is kept when the vision detection drops out briefly. |
-| `lead_restore_delay_s` | 2.0 | s | 1 to 10 | Wait after the lead disappears before going back to the first SET limit. |
-| `command_interval_s` | 1.0 | s | 0.5 to 5.0 | Shortest interval at which consecutive button pulses can start. |
+| `deceleration_rate_kph_per_s` | 0.5 | km/h/s | 0.2 to 5 | How fast the car really slows when `SET-` lowers the set speed. A fixed-speed cruise only cuts the throttle, so it is weak, and no faster with a lower set speed. Set too high, the car ends up too close to the lead. |
 
-The number of CLU11 frames sent for one button press (5) is a code constant, as
-in upstream and the community forks
-(`AdaptiveCruiseParams::button_pulse_frames`).
+The rules of the button decision are code constants (`adaptive_cruise.cc`):
 
-The other rules of the button decision are code constants too
-(`adaptive_cruise.cc`):
-
+- The gap error times 0.25 corrects the lead's speed, by 4 m/s down and 2.5 m/s
+  up at most. The closing speed is also limited to what the car can lose before
+  the wanted gap (√(2 · `deceleration_rate_kph_per_s` · distance left)).
+- One press is 5 CLU11 frames, and presses are at least 1 s apart.
+- A lead that drops out is kept for 0.6 s; 2 s after it is gone the set speed
+  goes back up to the driver's.
 - When the car is already slowing down (or speeding up) that way, the set speed
   is not sent more than 6 km/h from the actual speed. Widening the gap further
   does not change the speed faster and only adds buttons to undo. If the car
@@ -157,118 +149,72 @@ The other rules of the button decision are code constants too
 
 ### Base torque limits
 
-`steer_max` (384), `steer_delta_up` (3), `steer_delta_down` (7),
-`steer_driver_allowance` (50), `steer_driver_multiplier` (2) and
-`steer_driver_factor` (1) were taken out of the runtime keys, because the
-panda's hyundai safety enforces the same numbers (`safety_hyundai.h`). Raising
-them makes the panda reject frames, and lowering them only makes the steering
-weaker than stock. They are code constants, as in upstream opendbc's
-`CarControllerParams` (`kHyundaiSteer*` in `src/car/hyundai_can.h`); to change
-them, change the panda firmware with them. The steering-angle gate
-(`max_steering_angle_deg`) was a dead path that never ran while fault avoidance
-is on, so the parameter and the code were removed together. Fault avoidance
-itself (`avoid_lkas_fault_enabled`) must stay on: the measurements of
-2026-09-18 showed that without it the MDPS faults after about 1 s above 85°.
-
-The torque controller itself stops at `steer_torque_max` (290 on this car,
-in the table below), which is never above the panda's 384. The MDPS
-follows an LKAS request only up to some torque, and that torque differs from
-car to car; on a car that follows all of it, set 384.
+The torque limits are code constants, not settings: 384 at most, 3 up and 7
+down per frame, and the driver clamp (allowance 50, multiplier 2) are what the
+panda's Hyundai safety enforces (`kHyundaiSteer*` in `src/car/hyundai_can.h`,
+`safety_hyundai.h`). To change them, change the panda firmware with them.
 
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
 | `enabled` | true | bool | | `false` disables the steering controller. |
-| `steering_pressed_threshold` | 200 | MDPS raw torque | 0 to 500 | Driver steering threshold: past it the torque PID's integral stops and `lane_keeping_law` hands over. It goes through a 5-frame filter, as in RK openpilot, and is separate from `steer_driver_allowance`, the CAN safety limit. Upstream's Hyundai value is 150; this car has used 200 since 2026-10-02. |
+| `steering_pressed_threshold` | 200 | MDPS raw torque | 0 to 500 | Above this the driver is steering: the torque PID's integral stops and `lane_keeping_law` hands over. It goes through a 5-frame filter and is separate from the panda's driver clamp. Upstream's Hyundai value is 150; this car has used 200 since 2026-10-02. |
 
 ### openpilot torque controller
 
-The values have the same form as openpilot's `latcontrol_torque`
-(lateral-acceleration space). Torque =
-(FF + P + I) ÷ `torque_lat_accel_factor` + friction, so changing only the
-factor moves all three terms together, and KP and KI compare directly with the
-upstream numbers whatever the factor. The
-loader rejects the `torque_*_raw` keys of files from before 2026-09-24. To
-convert: factor = max_lat_raw ÷ kf_raw, KP = kp_raw ÷ 10, KI = ki_raw ÷ kf_raw,
-friction = friction_raw ÷ 1000.
+The values have the form of openpilot's `latcontrol_torque`
+(lateral-acceleration space): torque = (FF + P + I) ÷ `torque_lat_accel_factor`
++ friction, so KP and KI compare with the upstream numbers whatever the factor
+([Torque controller](../docs/lateral-control.md#torque-controller)).
 
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
-| `torque_lat_accel_factor` | 2.66 | m/s² | 0.5 to 5.0 | Lateral acceleration that normalised torque 1.0 produces (openpilot `latAccelFactor`). The feed-forward, proportional and integral torques are all divided by this value. 2.66 is the board's setting, taken into the repository on 2026-11-27; torqued starts from it and learns. Before that the repository held 2.75, what torqued had learned by 2026-09-27. The earlier 4.44 only worked paired with the excess feedback of SR 16.8; once SR was corrected to 14.9, it showed as understeer in curves (left-curve curvature ratio 0.86, 0.3 m to the outside). With 2.78 on the road on 2026-09-23, the left and right curves came back to the centre (−0.07/−0.03 m). |
-| `torque_kp` | 0.8 | gain | 0 to 10 | Proportional gain on the lateral-acceleration error (openpilot `KP`). It is the last point (30 m/s and above) of the gain-by-speed curve `KP_INTERP` [250, 120, 65, 30, 11.5, 5.5, 3.5, 2.0, KP]. The other points are fixed upstream values, so this value does not change the low-speed gain. The earlier 2.0 was an inherited value never tuned since the v0.11 port. Checked on the road on 2026-09-20. |
-| `torque_ki` | 0.15 | gain | 0 to 2 | Integral gain on the lateral-acceleration error (openpilot `KI`, the upstream default). The old raw notation hid that the earlier value, 0.33, was 2.2 times upstream's. With 0.15 on the road on 2026-09-24, the left-curve curvature ratio went from 0.90 to 0.96 (n≈17), and the wobble on straights stayed the same. |
-| `torque_friction` | 0.1 | normalised torque | 0 to 0.3 | Torque added in the error's direction to overcome the steering friction (openpilot `friction`; upstream adds it in torque space too). |
-| `steering_angle_deadzone_deg` | 1.0 | ° | 0 to 3 | No friction compensation while the lateral-acceleration error is within what this steering angle produces (openpilot `steeringAngleDeadzoneDeg`; upstream uses it only on some Toyotas, 0.2°, and openpilot_c2 used 1°). Unlike upstream it fades from 40 km/h to zero at 60 km/h: set as an angle it grows with v², and at 80 km/h and above a 1° dead zone would remove about 90% of the friction compensation. See [Low-speed wheel shake](#low-speed-wheel-shake). |
-| `torque_straight_kp_scale` | 0.7 | factor | 0.3 to 1.0 | Factor on the `KP_INTERP` curve on slow straights: in full below 10 m/s (36 km/h) with a desired curvature under 0.003 1/m, back to 1 at 15 m/s (54 km/h) or 0.008 1/m. The desired curvature is the larger of the current request and the delayed one the error compares against, so the whole of a turn keeps the full gain. 1 is upstream. See [Low-speed wheel shake](#low-speed-wheel-shake). |
-| `torque_compare_delay` | 0.3 | s | 0 to 1.0 | How long ago the request is that the torque controller compares with the current measurement (the steering angle's curvature). 0 uses the path delay, as upstream: lagd's estimate with `use_live_delay`, else `steer_actuator_delay`. With that path delay the steering angle follows the request about 0.5 s late in the 3–8 s band (0.47–0.57 s on the drives of 2026-10-06 to 10-15). Comparing with a newer request than that leaves part of the request's change in the error, so the PID turns the wheel earlier (a lead term): more loop margin, more fine wheel motion. lagd's estimate is not wrong (the learned values match October's); this only stops the PID from using it. A positive value sets this delay on its own and leaves the path delay (the lead into curves) as it is. In closed-loop replay on 2026-11-07 (two shippedadag drives and two October shipped-model drives, plant timed to the car), 0.30 cut the 3–8 s weave on Lane-mode straights by 12–15% with lagd's 0.57 s as the path delay, and by 25–35% when the model was made to see the car's own motion 0.15 s late; the 0.5–2 Hz steering-angle motion rose by about a fifth. On the road (2026-11-08 night drive, shippedadag, 0.30) the steering angle followed the request 0.43 s late instead of 0.60–0.65 s, the Lane-mode straight weave was about a quarter smaller than on the 2026-11-07 drives (other roads), and the 0.5–2 Hz steering rose 9%. |
-| `steer_torque_max` | 290 | MDPS raw torque | 100 to 384 | The most torque the torque controller sends. The PID's output and its integrator stop here, the request is cut here, and the saturation check (`TAKE CONTROL` "Turn exceeds steering limit") counts torque at this value as at the limit. The normalisation stays at 384 (`kHyundaiSteerMax`), so the learned torque factor and the friction keep their meaning, and the panda's 384 stays the hard limit. The K7 MDPS limits what it does for an LKAS request: its output torque (MDPS12 `CR_Mdps_OutTq`) reaches about 10.4 at a command of 270-290 and stays there up to 384, at every speed and in both directions (mountain road, 2026-12-08, driver's hands light; the same output reaches 48 when the driver turns the wheel). With 384, the command spent time between 290 and 384 that bought no force (59 s of that drive), saturation was seen about 0.3 s after the force had run out, and at the end of a curve the MDPS kept its full force while the command came back down from 384 to 290 (median 0.5 s). In closed-loop replay of that drive with the MDPS limit in the simulated car (which then follows the recorded curves better, RMSE 0.255 → 0.223 m/s²), 290 and 384 steered the same (curve drift ±0.02 cm, exit lag ±0.003 s, eight curves the simulation could run alone). The HUD torque bar (torque / 384) then fills to 75 % at most; the bar and the path turn amber against this limit, which controlsd publishes in `ControlState` (`steer_torque_limit`). 384 is the old behaviour, for a car whose MDPS follows all of it. |
-
-### Low-speed wheel shake
-
-On straights at 20–50 km/h the wheel shook at 1.7–2.3 Hz by 3–7° (drives of
-2026-10-10 to 10-15). The share of engaged straight time shaking was:
-
-| Speed (km/h) | 10–20 | 20–30 | 30–40 | 40–50 | 60–80 | 80+ |
-|---|---|---|---|---|---|---|
-| Shaking | 15.5% | 11.5% | 5.4% | 2.7% | 0.6% | 0% |
-
-The desired curvature stays flat. The proportional term and the friction
-compensation push back on the angle. The torque rate limit (3 up / 7 down per
-10 ms) delays that request by another 40–50°. The angle lags the applied torque
-by about 130°, so the loop closes at 360° with a gain of about 1. The wheel is
-light at low speed, which is where the loop gain peaks.
-
-- `steering_angle_deadzone_deg` stops the friction term from chattering on
-  small errors.
-- `torque_straight_kp_scale` lowers the gain on straights only.
-
-In slow turns the proportional term makes most of the torque: at 10–30 km/h
-its mean is 312–646 against 78–103 for the feed-forward, and the car already
-turns 0.68–0.81 of the request. The scale therefore leaves turns alone.
-
-In a model of the loop that reproduces the shake, together they cut the
-ringing after a disturbance:
-
-| Speed | Before | After |
-|---|---|---|
-| 20 km/h | 4.7 s | 0.9 s |
-| 30 km/h | 2.3 s | 0.7 s |
-| 40 km/h | 2.1 s | 0.5 s |
+| `torque_lat_accel_factor` | 2.66 | m/s² | 0.5 to 5.0 | Lateral acceleration that normalised torque 1.0 produces (openpilot `latAccelFactor`). torqued starts from it and learns. |
+| `torque_kp` | 0.8 | gain | 0 to 10 | Proportional gain on the lateral-acceleration error from 30 m/s up (openpilot `KP`). It is the last point of upstream's gain by speed, whose points up to 15 m/s are fixed. |
+| `torque_ki` | 0.3 | gain | 0 to 2 | Integral gain on the lateral-acceleration error (openpilot `KI`). A higher value clears a lasting error sooner, such as the drift at the end of a curve. Upstream has 0.15; with 0.3 the car keeps 1 to 3 % closer to the lane centre in replay. |
+| `torque_friction` | 0.1 | normalised torque | 0 to 0.3 | Torque added in the error's direction to overcome the steering friction (openpilot `friction`). torqued starts from it and learns. |
+| `steering_angle_deadzone_deg` | 1.0 | ° | 0 to 3 | No friction compensation while the error is within what this steering angle produces (openpilot `steeringAngleDeadzoneDeg`), up to 40 km/h and fading out by 60. With `torque_straight_kp_scale` it stops the K7's [wheel shake](../docs/lateral-control.md#low-speed-wheel-shake) on slow straights. 0 is upstream's Hyundai value. |
+| `torque_straight_kp_scale` | 0.7 | factor | 0.3 to 1.0 | Factor on the proportional gain on straights up to 36 km/h, back to 1 by 54. 1 is upstream. |
+| `torque_compare_delay` | 0.3 | s | 0 to 1.0 | The PID compares the wheel with the request sent this long ago. 0 uses the path delay, as upstream. Shorter turns the wheel earlier: less slow weave, more fine wheel motion. Longer than the car's own steering delay, the torque drops out as a curve tightens. |
+| `steer_torque_max` | 280 | MDPS raw torque | 100 to 384 | The most torque the controller sends; its output, its integrator and the saturation check (`TAKE CONTROL`) stop here. The K7's MDPS follows a request only up to about 270 to 290 ([MDPS torque limit](../docs/lateral-control.md#mdps-torque-limit)): more buys no force and leaves late at the end of a curve. The normalisation and the panda's limit stay at 384. Another car starts from its `STEER_MAX` in opendbc. |
 
 ### Vehicle model and delay
 
+On the web console's Vehicle tab each `use_live_*` switch reads Auto-learn or
+Manual.
+
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
-| `steer_ratio` | 16.23 | ratio | 8 to 25 | Ratio of the steering-wheel angle to the front-wheel angle. 16.23 is the board's setting, taken into the repository on 2026-11-27; paramsd starts from it and learns. Before that the repository held 14.72, what paramsd had learned by 2026-09-27. RK's KIA K7 HEV value is 16.8. |
-| `tire_stiffness_factor` | 0.83 | factor | 0.2 to 2.0 | Car-specific correction applied to the reference tyre lateral stiffness. It is the paramsd learned value (2026-09-27); RK's K7 default factor is 1.0. |
-| `steer_actuator_delay` | 0.42 | s | 0.01 to 1.0 | Steering actuator delay. **It is used in two places.** `lag_adjusted_curvature` reads the path this far ahead (plus `path_read_lead_s`) to lead the curve entry, and the torque controller's request buffer compares the target from this long **ago** with the current measurement. So raising it adds lead but makes the feedback staler. When the curvature tightens quickly and the car is already past the stale target, the error's sign flips and the torque drops out in the middle of the curve — at 0.46, 36% of 69 tightening curves had the requested torque collapse below 30% within 0.4 s, against 14% at 0.34 (paired comparison, McNemar p=0.0015). The upstream Hyundai default is 0.1 (0.2 for some). `torque_compare_delay` above 0 takes over the second use. |
-| `angle_offset_deg` | -1.77 | ° | -10 to 10 | Straight-ahead offset of the steering-angle sensor. It is subtracted from the sensor angle before the actual curvature is estimated. −1.77° is the board's setting, taken into the repository on 2026-11-27; before that it was −1.57°, the paramsd learned mean of the drives of 2026-09-21 to 23 (−1.5 to −1.6°). The earlier −0.7° was 0.9° off and got the curvature wrong by about 4e-4, making left curves look under-turned and right curves over-turned. |
-| `torque_lat_accel_offset` | -0.23 | m/s² | -1.0 to 1.0 | Subtracts from the feed-forward the constant lateral-acceleration bias that a mount roll error and the like cause (openpilot latAccelOffset). Enter the offset torqued learned (with a recording, the one `diagnostics/replay_lateral_learners` finds) as it is. Positive = the direction to raise when the car pulls right (+y = right convention, the opposite wording to the openpilot docs). |
-| `live_bank_compensation` | true | bool | | Corrects the feed-forward in real time for the road bank estimated from the ESP12 measurements (2 s filter). The bank absorbs the bias the sensors see (crown, zero), so `torque_lat_accel_offset` is only a trim for the torque-path or mechanical bias the sensors do not see. This replaced the static roll key, which was removed. |
-| `use_live_vehicle_params` | true | bool | | Like openpilot paramsd, uses the steering ratio, tyre stiffness, steering-angle zero (total) and road roll learned while driving. On, the actual curvature uses the learned values instead of `steer_ratio` and `angle_offset_deg`, and the roll goes into the actual curvature, the feed-forward (−roll·g) and the curvature's lateral-acceleration limit, replacing `live_bank_compensation`. When the learned values become invalid (zero or roll beyond its limit and so on, after calibration has completed) it disengages with `paramsd_invalid`. Off, it only computes and records. The learning state is kept in `live_parameters.json` (checked every minute, written when it changed) and carries on at the next start. In the web console, choose Auto-learn or Manual on the Vehicle tab. |
-| `use_live_torque_params` | true | bool | | Like openpilot torqued, learns the torque-to-lateral-acceleration factor (latAccelFactor), the offset and the friction, and uses them in the torque controller. The factor stays within ±30% of `torque_lat_accel_factor` (2.66), the friction within ±50% of `torque_friction`. On, `torque_lat_accel_offset` is replaced by the learned offset. Until the buckets are full (`cal_perc` < 100) the starting values are used: the saved ones, or else `torque_lat_accel_factor` and `torque_friction` with an offset of 0. The fit uses every collected point (upstream samples 2000 at random to save CPU). The learner pauses while the CAN inputs are stale (the car is off), as upstream runs torqued only while the car is on. A point is left out while the driver steers by upstream's Hyundai rule (more than 150 for 5 ticks), not by `steering_pressed_threshold`. With the threshold at 200 before 2026-10-22, the learned friction came out about 1 % higher in a replay of the drives since 10-12. The points and the filters are kept in `live_torque_parameters.bin` (every 12 s when new points arrived). In the web console, choose Auto-learn or Manual on the Vehicle tab. |
-| `use_live_delay` | true | bool | | Like openpilot lagd, uses the steering delay that locationd estimates (desired curvature → actual yaw rate) for the path delay (when the desired curvature is read), the torque controller's request delay (unless `torque_compare_delay` is above 0) and the torqued delay. It applies only once the estimate is settled (5 blocks); until then `steer_actuator_delay` is used. If locationd stops, the last estimate stays in use, as in openpilot. In the web console, choose Auto-learn or Manual on the Vehicle tab. |
-| `lane_path_weight` | 3.0 | weight | 0.5 to 10 | Path (lateral position) weight of the Lane-mode MPC. openpilot 0.9.4's `PATH_COST` is 1. In closed-loop replay on 2026-10-05, 3 cut the inside bias on right-hand highway curves from 13.4 cm to 10.6 cm (sharp curves 18→14 cm), and the lateral jerk rose 12-19%. In Laneless mode it acts only beside a left pocket (`lane_split_anchor`). |
-| `lane_keeping_law` | false | bool | | **KIA K7 YG HEV only**: its weights and steering plant were fitted to this car and are not learned while driving, so leave it off in any other car. Lane mode above 30 km/h: a fitted law steers instead of the lane MPC and the torque PID. It sees the last second of lane lines, wheel angle and yaw rate, not one frame, and its torque comes from the inverse of the measured steering plant. The MPC and the PID still steer at lower speed, on the model path, in lane changes, while the driver turns the wheel, more than 0.4 m from the lane's centre and in bends over 2.7 m/s², and, except after a drop in speed, for 3 s after any of these. In closed-loop replay the slow sway fell by 8 to 13 %; the other results and the costs are under [Lane keeping law](../docs/lateral-control.md#lane-keeping-law). Off by default; first driven on 2026-12-27. Switch it on only after lagd has settled, which does not learn while the law steers. These do not act while it steers: `lane_path_weight`, `path_read_lead_s`, `steer_actuator_delay`, `use_live_delay`, `torque_compare_delay`, `torque_kp`, `torque_ki`, `torque_straight_kp_scale`, `steering_angle_deadzone_deg`, `torque_friction`, `torque_lat_accel_factor`, `torque_lat_accel_offset` and `use_live_torque_params`. |
-| `lane_split_anchor` | true | bool | | Lane mode, where an edge lane widens and splits (a left-turn pocket beside the leftmost lane; a right-turn lane, exit gore, merge or bus bay beside the rightmost): instead of the middle of the two lines, the path keeps half the pre-widening width from the line that continues, the right line in the leftmost lane (outer-left line probability below 0.3) and the left line in the rightmost. It starts when the width 1.5 s ahead is 0.2 m over the recent width and is full at 0.5 m; if the lane stays wide for 150 m it goes back to the middle over a few seconds. Middle lanes are unchanged. Laneless mode uses the same path instead of the model's, but only beside a left pocket: it stays 1.5 s after the split, returns to the model's path over 1 s, and is off below 25 km/h and full from 35 (added on 2026-12-26, not yet confirmed on the road; [Left pockets in Laneless mode](../docs/lateral-control.md#left-pockets-in-laneless-mode)). Added on 2026-12-07 for the left-turn pocket before Samjeon station: there the car followed the middle of the widening lane and moved 0.4–0.5 m right only once the divider appeared, 1–2 s later. In closed-loop replay of that pocket on four drives the offset from the through lane's centre when the divider appears fell from 0.42–0.53 m to 0.14–0.31 m; on 16 drives (9.8 h) it was active 5.5 % of the time, the time within 0.2 m of a line did not change, and the largest moves were all real splits on video ([Lane splits](../docs/lateral-control.md#lane-splits)). |
-| `lane_split_follow_blinker` | true | bool | | With `lane_split_anchor`: when a blinker that has not been used for a lane change or a turn points to the edge where the lane splits, the path follows that side instead, the outer line plus or minus half the reference width: into a left-turn pocket with the left blinker, a right-turn lane or exit with the right. A blinker kept on after a lane change is ignored, but one set early for the next junction is not told apart from one for the pocket. In Laneless mode it applies to left pockets only, and when the blinker goes off or the divider appears the model's path takes over instead of the continuing line. Turned on or off mid-split, the path crosses over in about a second (the weight goes to 0 and back at 2 per second). Added on 2026-12-07: without it the anchoring held the line away from where the driver was signalling. In hands-off closed-loop replay of the 8 splits where it acted (exit ramps, right-turn lanes, a branch, lane changes) the largest distance from where the car really went fell from 0.75 to 0.62 m, and 2 s after from 0.57 to 0.45 m; on 16 drives the whole-drive figures did not change and it moved the car more than 0.15 m for over a second 0.4 times an hour, each time toward the blinker on video ([Lane splits](../docs/lateral-control.md#lane-splits)). |
-| `min_steer_speed_mps` | 0.5 | m/s | 0 to 5 | No steering torque below this speed (openpilot CP.minSteerSpeed). 0.5 m/s (1.8 km/h) is the board's setting, taken into the repository on 2026-11-27. The earlier 1.0 covered the 1.1-3.6 km/h creep band, where the v0.9.4 model's plan gave saturated commands; that model is no longer used. |
+| `steer_ratio` | 16.23 | ratio | 8 to 25 | Steering-wheel angle to front-wheel angle. paramsd starts from it and learns. |
+| `tire_stiffness_factor` | 0.83 | factor | 0.2 to 2.0 | Correction of the reference tyre stiffness. paramsd starts from it and learns. |
+| `angle_offset_deg` | -1.77 | ° | -10 to 10 | Straight-ahead offset of the steering-angle sensor, subtracted before the curvature is computed. With it wrong, curves to one side look under-turned and to the other over-turned. |
+| `torque_lat_accel_offset` | -0.23 | m/s² | -1.0 to 1.0 | Constant lateral-acceleration bias subtracted from the feed-forward (openpilot `latAccelOffset`). Positive corrects a pull to the right. torqued's own offset replaces it. |
+| `steer_actuator_delay` | 0.42 | s | 0.01 to 1.0 | How far ahead the path is read until lagd's estimate is settled (the [read lead](../docs/lateral-control.md#read-lead) comes on top). |
+| `path_read_lead_s` | 0.2 | s | 0 to 0.5 | Read this much further ahead than the delay; the lane path takes it only at speed. Less slow sway on straights, further inside in curves ([Read lead](../docs/lateral-control.md#read-lead)). openpilot with lagd adds nothing. |
+| `min_steer_speed_mps` | 0.5 | m/s | 0.5 to 20 | At or below this speed steering rests (openpilot `CP.minSteerSpeed`): zero torque, the HUD reads `SPEED LOW`, and it stays engaged. The steer request stays on, unlike upstream. |
+| `use_live_vehicle_params` | true | bool | | Uses what paramsd learns while driving (steering ratio, tyre stiffness, steering-angle zero, road roll) instead of the values above. If the learned values become invalid after calibration, it disengages with `paramsd_invalid`. Off, it only computes and records. The state is kept in `live_parameters.json`. |
+| `use_live_torque_params` | true | bool | | Uses what torqued learns: the factor within ±30 %, the friction within ±50 %, and the offset. Until its buckets are full the saved values apply, or the ones above with an offset of 0. It leaves out points while the driver steers by upstream's Hyundai rule (more than 150 for 5 ticks) and pauses while the car is off. The state is kept in `live_torque_parameters.bin`. |
+| `use_live_delay` | true | bool | | Uses the steering delay lagd estimates (desired curvature → actual yaw rate) for the path and for torqued, once it is settled (5 blocks). If locationd stops, the last estimate stays in use. |
+
+### Lane mode
+
+| Key | Value | Unit | Range | Description |
+|---|---:|---|---|---|
+| `lane_path_weight` | 3.0 | weight | 0.5 to 10 | How hard the lane MPC pulls the car back to the lane centre (openpilot 0.9.4's `PATH_COST`, 1). More: closer to the centre in curves, more lateral jerk ([Lane MPC](../docs/lateral-control.md#lane-mpc)). |
+| `lane_keeping_law` | false | bool | | **KIA K7 YG HEV only**: its weights and steering plant were fitted to this car and are not learned while driving, so leave it off in any other car. In Lane mode above 30 km/h a fitted law steers instead of the lane MPC and the torque PID, which take over again at lower speed, on the model path, in lane changes, in hard bends and while the driver turns the wheel. While it steers, `torque_*`, `steer_actuator_delay`, `use_live_delay`, `path_read_lead_s`, `steering_angle_deadzone_deg` and `lane_path_weight` do not act. Switch it on only after lagd has settled, which does not learn while it steers. Gains and costs: [Lane keeping law](../docs/lateral-control.md#lane-keeping-law). |
+| `lane_split_anchor` | true | bool | | Where an edge lane widens and splits (a pocket beside the leftmost lane; a right-turn lane, exit, merge or bus bay beside the rightmost), the path keeps half the pre-widening width from the line that continues, not the middle of the two lines. With a blinker toward the split that has not been used for a lane change or a turn, it follows that side's line into the new lane. Laneless mode does this only beside a left pocket. See [Lane splits](../docs/lateral-control.md#lane-splits). |
 
 ### Path mode
 
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
-| `laneless_mode` | false | bool | | `false` is Lane mode: with a high lane probability it blends in the lane-centre path, and as the probability drops it uses only the model path. `true` is Laneless mode, the same method as openpilot master (`get_curvature_from_plan`). Without lanes or MPC (except beside a left pocket, `lane_split_anchor`), it makes the desired curvature `2·ψ(t_d)/(v·t_d) − ψ̇(0)/v` from the model plan's yaw and yaw rate (t_d = steering delay + plan age + `path_read_lead_s`). Lane mode uses the same calculation when no lanes are visible (intersections and so on, effective probability below 0.3 for 0.3 s or below 0.15 at once, back to the lanes above 0.4; not while a lane change takes the lanes out, though a blinker alone does not stop it). The 0.3 s wait came on 2026-10-22: 42–72 % of the switches to the model path ended within a second while the stock camera still saw both lines 79–96 % of the time, and the lane-centre error on the model path is twice that on the lanes. In replay of all routes, it cut the switches by 29 % (1.75 to 1.25 a minute) with no change in the closed-loop lane-centre error. For this switch the lane-line std counts only once it has stayed high for 0.5 s: the model's std passes 0.4 for a moment even on clear lines, and each time it used to drop to the model path and back (3 times a minute, mostly for under a second; 2026-10-19). The switch also takes a wider std band than the blend (full below 0.25, none above 0.5, against 0.15–0.4): lines that come back after an intersection have a high std (median 0.62 on a 2026-10-22 town drive), and with the blend's band the car stayed on the model path for 0.70 s (p90 1.81 s) after the model saw them, 12–27 cm off the lane centre, while lines at std 0.4–0.6 were within 7 cm. With the wider band it is 0.55 s (p90 1.31 s), with fewer switches back within a second. The lane weight in the blend still falls with that frame's std, since a high-std line is less accurate (median error against the stock camera's line 3.9 cm, 8.5 cm at std 0.4–0.6), and the handover with the lane MPC blends the desired curvature (0.5 s when dropping the lanes, 0.25 s when getting them back). Before 2026-10-06 this stretch followed the plan positions through the lane MPC, which below 25 km/h turned 26-30% less than laneless and 0.3-0.4 s later (recording replay). On real drives, the median driver torque in slow turns was also 152, twice laneless's 80. Changed on the web console's Steering tab; the HUD shows the path in use as `LANE`/`LANELESS`. Lane changes work through the model's desire input in both modes. |
-| `path_read_lead_s` | 0.2 | s | 0 to 0.5 | Lead added to the time at which the path is read: the desired curvature is read at the path delay plus the plan's age plus this. The model path takes all of it at every speed, the lane path none up to 50 km/h and all of it from 80 km/h (Laneless mode beside a left pocket: mixed by the lane path's share). A short lead amplifies side disturbances with a period of 2 to 3 s into a left-right sway; a long one takes the car further inside in curves. Until 2026-12-24 it was `model_path_read_lead_s` and left the lane path out; a value set under that name is not carried over. See [Read lead](../docs/lateral-control.md#read-lead). |
+| `laneless_mode` | false | bool | | `false` is Lane mode: the lane centre while the lines are clear, the model path where they are not ([Model path](../docs/lateral-control.md#model-path)). `true` is Laneless mode, openpilot master's method (`get_curvature_from_plan`): the desired curvature is `2·ψ(t_d)/(v·t_d) − ψ̇(0)/v` from the model plan, with t_d the steering delay plus the plan's age plus the read lead. The HUD shows the path in use as `LANE` or `LANELESS`. Lane changes work through the model's desire input in both. |
 | `laneless_min_lookahead_m` | 4 | m | 0 to 10 | Laneless mode at low speed: reads the desired curvature no closer than the time it takes to drive this distance, `t = max(t_d, m / v)` in `2·ψ(t)/(v·t) − ψ̇(0)/v`, with ψ from the whole model plan (10 s). It is mixed with the plain command by the size of the plain command over the last 0.5 s (50 ticks): fully the look-ahead below a mean curvature of 0.03 /m and a mean lateral acceleration of `laneless_lookahead_keep_accel`, fully the plain command at twice either, linear between (whichever hands back more wins). 0 turns it off; on at 4 m by default since 2026-12-06 (the smaller of the two simulated distances: in replay of the 2026-12-05/06 drives 6 m turned in harder at low-speed turn starts for 12 s in 2 hours, 4 m for 2.6 s). It changes the command only where `m / v` is longer than the read delay (path delay + plan age + `path_read_lead_s`, about 0.7 s on the road), so below about 20 km/h for 4 m and about 30 km/h for 6 m (replay of the 2026-12-05/06 drives: none above 27 and 35 km/h); above that and in Lane mode the command is bit-identical. Why: the low-speed straight wobble of the 2026-11 models is the car's delay times the return gain on small commands, and model training kept trading it against the re-centring after crossing exits (13 rounds up to 2026-12-06), because both are the same offset response. In the server's K7 simulation on 2026-12-06 (`lowspeed_cmd.py` A4a0.05 / A6a0.05 on 66_w3cw10cdthah), 4 m cut the straight steering p-p at 3–13 km/h by 7.4 % (13–20 km/h: 8.6 %) and 6 m by 8.1 % (15.5 %), with the exit re-centring and slow turns unchanged; a plain 4 m look-ahead without the mixing (G4, 2026-11-30) failed on slow turns in the residual car (+82 cm). The simulated wobble period is 5–6 s against 3–4 s on the road. |
 | `laneless_lookahead_keep_accel` | 0.05 | m/s² | 0.01 to 0.5 | The lateral acceleration of the plain command (mean over the last 0.5 s) at which `laneless_min_lookahead_m` starts handing back to the plain command, fully at twice the value. 0.05 keeps the re-centring after exits (about 0.15 m/s²) and turns on the plain command and softens the straight wobble (0.01–0.02 m/s²). In the 2026-12-06 simulation 0.10 softened the wobble more but lost the exit re-centring and slow turns in the residual car. |
 
 ### Lane change
 
-| Key | Value | Unit | Range | Description |
-|---|---:|---|---|---|
-| `lane_change_min_speed_kph` | 30.0 | km/h | 0 to 80 | No lane-change desire below this speed. |
-
-Lane changes work as in openpilot's desire_helper. Turning on the blinker and
+Lane changes work as in openpilot's desire_helper, from 30 km/h up
+(`kLaneChangeMinSpeedKph`; upstream 20 mph). Turning on the blinker and
 pushing the wheel that way (driver torque over 150, 1.17 Nm at the column)
 starts one: the model gets a lane-change desire pulse, the lane-line weight is
 taken away over 0.5 s, and the board plays a short two-note sound ([Alert
@@ -307,7 +253,7 @@ On top of openpilot:
   change started with the lever and a push leaves the turn signal to the
   driver. The server refuses the command when
   `controlsd` is not steering, when steering is paused or faulted, below
-  `lane_change_min_speed_kph`, during a lane change or its turn signal, or
+  30 km/h, during a lane change or its turn signal, or
   when it arrives more than 2 s after the reading the press was made on (a
   Wi-Fi stall). The planner drops
   it when that side is a road edge, during a blinker turn, or with the other
@@ -337,14 +283,10 @@ On top of openpilot:
   turn desire came on 44 times, all in turns past 53°.
 
 Holding the wheel does not reduce the requested torque (as in openpilot). Only
-torque against the driver is reduced, gradually, by the same driver clamp as
-the panda's (allowance 50 + driver torque x 2) and the rate limit (3 up / 7
-down per frame). While the driver turns the wheel past
+torque against the driver is reduced, gradually, by the driver clamp and the
+rate limit above. While the driver turns the wheel past
 `steering_pressed_threshold`, the torque controller's integrator stops and
-`lane_keeping_law` hands over. The old `driver_torque_threshold` (driver torque
-over 170 for 1 s brought the torque down to 0 whatever its direction) also
-removed the assist in sharp curves where the driver was helping in the same
-direction, so it was deleted on 2026-09-27.
+`lane_keeping_law` hands over.
 
 ### Path limits
 
@@ -358,11 +300,25 @@ and the absolute cap on the final desired curvature, openpilot's `0.2 1/m`
 
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
-| `avoid_lkas_fault_enabled` | true | bool | | Uses the large-steering-angle fault avoidance. Measured on the K7 YG HEV (2026-09-18): when the steer request stays on above 85° for 0.98-1.12 s, the MDPS sets ToiFlt/FailState whatever the torque. Above 85° the torque is still output in full for 88 frames. On the next frame the steer request goes off for 120 ms without ToiFlt and the torque drops straight to 0 in that frame; then the request comes back on, above 85° too, the torque rises again from 0, and it counts again. The Panda allows a drop straight to 0, and the MDPS stops assisting within 10-20 ms of the request going off anyway. Ramping the torque down to 0 by `steer_delta_down` before the cut, as until 2026-12-07, left about 31 % of the wanted torque above 85° (drives 2026-12-05/06); dropping it at the cut gives about 44 %. The torque cannot be kept through the cut: at a standstill on 2026-12-07, with 50 still sent while the request was off, the MDPS set ToiFlt 52-64 ms after the request went off (14 of 14). During the cut steering goes on with the torque held at 0, so the torque controller keeps its state; the HUD shows nothing. The same holds while waiting at a stop, and a request newly turned on above 85° (engaging, after an MDPS fault) also waits until it has been off for 120 ms. Measured at a standstill on 2026-12-05 (wheel at 170-235°, zero torque): the MDPS timer runs down about 9 times as fast while the request is off as it builds up while it is on. After 0.89 s on, a 100 ms cut let the next 0.89 s pass without a fault (13 of 13 or more), while a 70 ms cut faulted about 750 ms after the request came back (3 of 3) and a 50 ms cut 550-650 ms after (4 of 4). Turning the request off also cleared a fault within about 120 ms with the wheel still above 85°. If the driver turned the wheel during that stay away from the plan (steering detected), the cut request is not raised again: it stays off until the angle comes below 15° and the hands leave the wheel (carrotpilot's release condition), and the HUD shows STEERING PAUSED. It does not push a driver who is straightening the wheel out of a turn. It also comes back below 120°, above 85° too, once the planned curvature has matched the wheel's curvature (same side, within 25%) for 1 s, as when the driver holds a ramp; above 120° (junctions, U-turns) the driver often unwinds against a plan that matched. A driver turning the wheel further the way the plan wants (driver torque on the side of the angle, plan at least 75% of the wheel's curvature) helps and does not pause it. Off, upstream hyundai `carcontroller.py`'s `common_fault_avoidance` is used: above 85°, after 89 frames of request it cuts 2 frames (ToiFlt on, torque unchanged) and counts again. On the K7 a request cut with ToiFlt faulted about 100 ms after it came back (2026-10-03 within 3-14 ms of a 2-frame cut, 4 of 4; 2026-12-05 after 50 and 100 ms cuts, 16 of 16). Do not turn it off. |
+| `avoid_lkas_fault_enabled` | true | bool | | Avoids the MDPS fault at large steering angles, as below. Off, upstream Hyundai's `common_fault_avoidance` is used (after 89 frames above 85° it cuts 2 frames with ToiFlt on), which faults on the K7. Do not turn it off. |
 
-With the avoidance on, the steer request moves between these states. A
-request that would begin above 85° starts at once if it has been off for
-120 ms, and otherwise waits out the rest of the 120 ms:
+The K7's MDPS faults (ToiFlt, FailState) when the steer request stays on above
+85° for about 1 s, whatever the torque. So above 85° the request goes on for 88
+frames with the full torque and then off for 120 ms without ToiFlt, the torque
+dropping straight to 0; then it comes back on, above 85° too, and is counted
+again. Steering goes on meanwhile, and the HUD shows nothing. A request newly
+turned on above 85° also waits until it has been off for 120 ms.
+
+If the driver turned the wheel away from the plan above 85°, the request stays
+off (`STEERING PAUSED`) until the wheel is under 15° with the hands off it, or
+the plan has matched the wheel's curvature for 1 s below 120°, as on a ramp the
+driver holds. So it does not push a driver who is straightening the wheel out of
+a turn. A driver who turns the wheel further the way the plan wants helps, and
+does not pause it. The measurements are in
+[Large steering angles](../docs/lateral-control.md#large-steering-angles).
+
+A request that would begin above 85° starts at once if it has been off for
+120 ms, and otherwise waits out the rest:
 
 ```mermaid
 stateDiagram-v2
@@ -381,34 +337,16 @@ stateDiagram-v2
     held --> on: under 15° and hands off, or<br>plan matches the wheel 1 s under 120°
 ```
 
-The MDPS fault limit is a code constant (`SteeringParams`,
-`avoid_lkas_fault_max_frames` 89): with the avoidance on, the request stays on
-for 88 frames above 85°, 10 fewer than the measured fault floor of 98, and goes
-off on the frame the count reaches 89. It is the same value as upstream hyundai
-`carcontroller.py`'s `MAX_ANGLE` and `MAX_ANGLE_FRAMES`; upstream (the avoidance
-off) cuts once the count passes it, after 89 frames. The length of the request
-cut with the avoidance off (2 frames) is also a code constant, the same as
-upstream `MAX_ANGLE_CONSECUTIVE_FRAMES`. If a case is found where the fault
-comes earlier, lower this constant.
-
-When steering starts again, after this pause or any other, the torque
-controller sends only the feed-forward for the compare delay
-(`torque_compare_delay`, 0.3 s): no P, I or
-friction from the error. Its error compares the request from one delay ago
-with the wheel now, and while steering rested those requests were the
-measured curvature. When the pause releases at 15°, that is the curvature of
-the wheel at about 45° a moment before. Before 2026-10-22 the P term then
-pushed into the turn the driver was unwinding: in 30 of 34 releases on the
-drives of 2026-10-14 to 22 it exceeded 100 (median about 360). In replay
-over all 34 routes, the mean into-turn torque over the first 0.42 s after a
-release went from 56 to −25 (median over 64 releases).
+The angle and the frame counts are code constants
+(`src/controls/angle_fault_guard.h`), 10 frames below the shortest fault
+measured. If a fault ever comes earlier, lower `kFaultAngleFrames`.
 
 ### State and CAN
 
 These are code constants, as upstream (openpilot, opendbc, the community forks)
-has them, and are not read from the file (`kModelTimeoutS`,
-`kVehicleStateTimeoutS` and `kInactiveReleaseS` in
-`src/controls/control_params.h`; the MDPS speed is `kMdpsSpeedSpoofKph` in
+has them, and are not read from the file (`kModelTimeoutS` and
+`kInactiveReleaseS` in `src/controls/control_params.h`, `kVehicleStateTimeoutS`
+in `src/car/vehicle_can.h`; the MDPS speed is `kMdpsSpeedSpoofKph` in
 `src/car/hyundai_can.cc`):
 
 - the time after which the model path and the vehicle CAN state count as stale
@@ -422,10 +360,9 @@ has them, and are not read from the file (`kModelTimeoutS`,
 ## calibration.json
 
 This file is not a normal tuning file but the saved state of the online camera
-calibration. It is updated from the model pose and the actual vehicle speed,
-unless `EDGEPILOT_CALIB_AUTO=0` turns the online calibration off. If the board
-or the camera mounting angle changes, or the camera intrinsics are measured
-again, do not keep using the old values; calibrate again.
+calibration. It is updated from the model pose and the actual vehicle speed. If
+the board or the camera mounting angle changes, or the camera intrinsics are
+measured again, do not keep using the old values; calibrate again.
 
 The values here are the initial seed for a new install.
 `scripts/upload_to_board.sh` does not overwrite a runtime file already on the
@@ -510,22 +447,44 @@ web console's calibration reset deletes it together with `calibration.json`.
 | `version` | schema version | 1 |
 | `yaw_rad`, `pitch_rad` | rad | The block medians. They must have the same length; if any value is not finite or exceeds 10°, the whole file is discarded |
 | `windows` | count | Number of measurement windows accepted so far |
-| `mount_changes` | count | Number of times old blocks were dropped for a mount change (the last 3 blocks over 1° on the same side) |
+| `mount_changes` | count | Number of times old blocks were dropped for a mount change (the last 3 blocks over 0.5° on the same side, 0.25° right after boot) |
 
 ## Recommended tuning order
 
 1. Fix the camera mount and complete the online calibration.
 2. Set the lane-centre position first, with the device setting
    `camera_offset_m`.
-3. Check that `angle_offset_deg` and `steer_ratio` match the real car. The
-   wheelbase and the centre of gravity are code constants
-   (`src/car/car_specs.h`, as opendbc `CarSpecs`).
-4. Adjust `torque_lat_accel_factor`, `torque_kp`, `torque_ki` and
-   `torque_friction`, one at a time.
-5. Once the torque tracks properly, adjust `steer_actuator_delay`. The lateral
-   jerk and acceleration limits are not runtime keys, so they are not changed
-   here (see [Path limits](#path-limits) above).
-6. Last, check the fault avoidance options (`avoid_lkas_fault_*`).
+3. Drive until the three learners on the Vehicle tab have settled. They find
+   the steer ratio, the torque response and the delay themselves, so the manual
+   values need no tuning.
+4. Then adjust `torque_ki`, and `steer_torque_max` if the car asks for more
+   torque than it gets in bends.
+
+In **another car**, first fit `src/car`: the port expects a hybrid with the K7's
+CAN messages, the MDPS on bus 1 and the K7's wheelbase (`car_specs.h`). Delete
+`params/live_delay.json`, or lagd goes on from the K7's delay. Then turn
+`lane_keeping_law` off, set `angle_offset_deg` and `torque_lat_accel_offset` to
+0, and start from the car's entry in opendbc and upstream's values:
+
+| Key | Start | Then |
+|---|---:|---|
+| `steer_ratio`, `tire_stiffness_factor` | opendbc | paramsd learns them |
+| `torque_lat_accel_factor` | opendbc × 384 ÷ `STEER_MAX`, at most 5 | torqued learns it, within ±30 % |
+| `torque_friction` | opendbc × `STEER_MAX` ÷ 384 | torqued learns it, within ±50 % |
+| `steer_actuator_delay` | 0.3 | lagd learns it, up to 0.65 s |
+| `steer_torque_max` | `STEER_MAX` in opendbc (384, 270, 255 or 170) | lower it if more request brings no more force |
+| `steering_pressed_threshold` | 150 | raise it if it reads the road as the driver's hand |
+| `torque_ki` | 0.15 | raise it if the car stays off the centre after curves |
+| `torque_compare_delay` | 0 | slow weave on straights: half to two thirds of the delay lagd learned |
+| `path_read_lead_s` | 0 | sway every 2 to 3 s at speed: raise it; the car then cuts further inside in curves |
+| `steering_angle_deadzone_deg`, `torque_straight_kp_scale` | 0, 1 | wheel shakes at about 2 Hz on slow straights: raise the first, lower the second |
+| `min_steer_speed_mps` | 0.5 | raise it if the MDPS does not follow at low speed. It is told 60 km/h while steering, so opendbc's `minSteerSpeed` need not apply |
+| `deceleration_rate_kph_per_s` | measure | how fast the car slows after a few `SET-` presses |
+
+`torque_kp` and `lane_path_weight` come last: in [simulated
+cars](../docs/lateral-control.md#another-car) with other steering motors, other
+values gained at most 1 cm above 30 km/h. A car with 270 or 170 also needs
+slower torque steps, in `kHyundaiSteer*` and in the panda firmware.
 
 At each step, first check that you can disengage, that the torque against the
 driver eases off when the driver steers against it, and that there are no CAN
@@ -541,6 +500,6 @@ errors and no MDPS faults.
 - [Lead flow](../docs/lead-flow.md): the lead track the vision cruise follows
 - [K7 Panda port](../docs/k7-panda-port.md): the K7's CAN signals, the brake
   pedal and the transmit gates
-- [Closed-loop replay](../docs/closed-loop-replay.md): the simulation behind
-  `lane_path_weight`
+- [Lateral control](../docs/lateral-control.md): how steering works and the
+  measurements behind its constants
 - [Recording](../docs/recording.md): the route that `recording.json` switches on

@@ -38,14 +38,14 @@ def number(section: str, unit: str, step: float, minimum: float, maximum: float,
                  control=control, tab=tab, learned=learned, caution=caution, unused=list(unused))
 
 
-def toggle(section: str, *, tab: str = "", learned: bool = False, card: str = "", labels: Tuple[str, str] = (),
+def toggle(section: str, *, tab: str = "", card: str = "", labels: Tuple[str, str] = (),
            unused: Tuple[Condition, ...] = ()) -> Dict[str, Any]:
-    """켜고 끄는 항목. increase/decrease 문구가 켜면·끄면의 설명이다. tab·learned·unused는 number와 같다. labels가
+    """켜고 끄는 항목. increase/decrease 문구가 켜면·끄면의 설명이다. tab·unused는 number와 같다. labels가
     있으면 스위치 대신 두 칸 버튼 묶음(켜면, 끄면 순, toggle.<이름> 문구)으로 고친다: 두 쪽이 다 이름이 있는 고르기
-    (자동 학습·수동, locationd·ESP12). card는 그 탭의 섹션 대신 전용 카드가 바꾸는 항목의 카드 이름이다(예:
-    tab="vehicle", card="calibration" = 차량 특성 탭의 카메라 보정 카드, POST /api/calibration/source). 파라미터
-    API로는 바꿀 수 없고(ParamStore.update), section은 파일 그룹의 섹션이다."""
-    return _with({"section": section}, tab=tab, learned=learned, card=card, labels=list(labels), unused=list(unused))
+    (자동 학습·수동). card는 그 탭의 섹션 대신 전용 카드가 바꾸는 항목의 카드 이름이다(예:
+    tab="vehicle", card="calibration" = 차량 특성 탭의 카메라 보정 카드, POST /api/calibration/source). section은 파일
+    그룹의 섹션이다."""
+    return _with({"section": section}, tab=tab, card=card, labels=list(labels), unused=list(unused))
 
 
 PARAM_GROUPS: Dict[str, Dict[str, Any]] = {
@@ -55,7 +55,7 @@ PARAM_GROUPS: Dict[str, Dict[str, Any]] = {
     },
     "adaptive_cruise": {
         "file": "adaptive_cruise.json", "reader": "controlsd",
-        "sections": ["cruise", "gap", "speed_response", "resume", "vision", "buttons"],
+        "sections": ["cruise", "gap"],
     },
     "recording": {"file": "recording.json", "reader": "", "sections": ["recording"]},
     "display": {"file": "display.json", "reader": "", "sections": ["backlight", "sound", "camera_mount", "obd"]},
@@ -76,13 +76,11 @@ VEHICLE_TAB: Dict[str, Any] = {
 # 다른 항목 때문에 쓰이지 않는 조건(unused).
 # - 조향을 끄면(enabled) 조향이 동작하지 않아(BlockReason::ControllerDisabled) 제어에만 쓰는 값은 쓰이지 않는다. 차량
 #   모델 값과 학습기 사전값은 실제 곡률(광류 보정의 직선 판정, 차선 필터)과 학습에 계속 쓰이므로 두지 않는다.
-# - 크루즈 값은 크루즈를 끄면 세션이 없어 쓰이지 않고(AdaptiveCruiseController::update_session), 조향을 끄면 조향이
-#   동작하지 않아 버튼을 보내지 않는다(controls_ready, pace_buttons).
+# - 크루즈 값은 크루즈를 끄면 세션이 없어 쓰이지 않고(AdaptiveCruiseController::begin_session_if_ready), 조향을 끄면
+#   조향이 동작하지 않아 버튼을 보내지 않는다(controls_ready, pace_buttons).
 STEERING_OFF = when("enabled", False, "steering_off")
 LANELESS = when("laneless_mode", True, "laneless")
 LANE_MODE = when("laneless_mode", False, "lane_mode")
-# 깜빡이 쪽 갈라짐 따르기는 끝 차로 붙이기(lane_split_anchor)의 일부라, 그것을 끄면 쓰이지 않는다.
-SPLIT_OFF = when("lane_split_anchor", False, "lane_split_off")
 LEARNING = ("auto", "manual")  # 학습기 스위치: 켜면 자동 학습(학습값), 끄면 수동(수동값)
 CRUISE_OFF = (when("enabled", False, "cruise_off"), when("enabled", False, "steering_off_cruise", group="steering"))
 
@@ -107,7 +105,6 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
         "tire_stiffness_factor": number("vehicle_model", "x", 0.05, 0.2, 2, tab="vehicle", learned=True),
         "steer_actuator_delay": number("steer_delay", "s", 0.01, 0.01, 1, tab="vehicle", learned=True),
         "avoid_lkas_fault_enabled": toggle("lkas_fault", unused=(STEERING_OFF,)),
-        "live_bank_compensation": toggle("vehicle_model", tab="vehicle", learned=True, unused=(STEERING_OFF,)),
         "use_live_vehicle_params": toggle("vehicle_model", tab="vehicle", labels=LEARNING),
         "use_live_torque_params": toggle("torque_model", tab="vehicle", labels=LEARNING),
         "use_live_delay": toggle("steer_delay", tab="vehicle", labels=LEARNING),
@@ -117,28 +114,18 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
         "lane_path_weight": number("lane_position", "", 0.1, 0.5, 10, unused=(STEERING_OFF,)),
         "lane_keeping_law": toggle("lane_position", unused=(STEERING_OFF, LANELESS)),
         "lane_split_anchor": toggle("lane_position", unused=(STEERING_OFF,)),
-        "lane_split_follow_blinker": toggle("lane_position", unused=(STEERING_OFF, SPLIT_OFF)),
-        "min_steer_speed_mps": number("basics", "m/s", 0.1, 0, 5, unused=(STEERING_OFF,)),
+        "min_steer_speed_mps": number("basics", "m/s", 0.1, 0.5, 20, unused=(STEERING_OFF,)),
         "path_read_lead_s": number("basics", "s", 0.01, 0, 0.5, unused=(STEERING_OFF,)),
         "laneless_mode": toggle("path_mode"),
-        "lane_change_min_speed_kph": number("driver", "km/h", 1, 0, 80, unused=(STEERING_OFF,)),
     },
     "adaptive_cruise": {
         "enabled": toggle("cruise", unused=CRUISE_OFF[1:]),
         "following_time_s": number("gap", "s", 0.1, 0.8, 4.0, unused=CRUISE_OFF),
         "standstill_gap_m": number("gap", "m", 0.5, 2.0, 20.0, unused=CRUISE_OFF),
-        "gap_correction_gain": number("speed_response", "", 0.05, 0.05, 1.0, unused=CRUISE_OFF),
-        "max_slowdown_correction_mps": number("speed_response", "m/s", 0.5, 0.5, 10.0, unused=CRUISE_OFF),
-        "max_speedup_correction_mps": number("speed_response", "m/s", 0.5, 0.0, 5.0, unused=CRUISE_OFF),
-        "deceleration_rate_kph_per_s": number("speed_response", "km/h/s", 0.1, 0.2, 5.0, unused=CRUISE_OFF),
-        "lead_restore_delay_s": number("resume", "s", 0.5, 1.0, 10.0, unused=CRUISE_OFF),
-        "command_interval_s": number("buttons", "s", 0.1, 0.5, 5.0, unused=CRUISE_OFF),
-        "lead_hold_s": number("vision", "s", 0.1, 0.1, 2.0, unused=CRUISE_OFF),
+        "deceleration_rate_kph_per_s": number("gap", "km/h/s", 0.1, 0.2, 5.0, unused=CRUISE_OFF),
     },
     "recording": {
         "enabled": toggle("recording"),
-        "bitrate_bps": number("recording", "bps", 500000, 1000000, 10000000,
-                              unused=(when("enabled", False, "recording_off"),)),
     },
     "display": {
         "enabled": toggle("backlight"),

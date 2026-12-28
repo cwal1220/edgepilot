@@ -12,7 +12,6 @@ import {
   segmented, setBadge, sgn, sparkline, staleBadge, stateCard,
 } from "./ui.js";
 
-const GRAVITY = 9.81;  // 편경사 롤 환산. learner_monitor.py와 같은 값과 식이다(check_web_console.py가 대조)
 const steering = () => params().params.steering;
 const restored = flag => (flag ? t("vehicle.restored") : t("vehicle.fresh"));
 const lagConfirmed = localization => Boolean(localization) && localization.state.lag_status === 1;
@@ -34,9 +33,8 @@ function torqueDetail(s, raw, prior, width, digits) {
 //   detail(live)             학습값 옆 작은 글씨(편차·범위), 또는 [글씨, 톤]
 //   digits, signed           학습값과 지금 쓰는 값의 자릿수·부호. 학습값을 수동값으로 저장할 때도 이 자릿수
 //   using(live, manual)      자동 학습 중 실제로 쓰는 값(없으면 학습값). both면 수동값도 함께 쓰인다
-//   learnedText, manualText  값 대신 보여 줄 글씨
+//   learnedText              값 대신 보여 줄 글씨
 //   adopt                    수동값으로 저장할 값(없으면 학습값), false면 버튼 없음. adoptLabel()은 그 값의 이름
-//   title()                  카드 제목(없으면 항목 이름)
 const LIVE = {
   steer_ratio: {
     digits: 2,
@@ -65,18 +63,6 @@ const LIVE = {
                                                           fast: num(deg(s.angle_offset_fast_std), 2)}),
     adopt: ({learner: s}) => s.angle_offset_average_deg,
     adoptLabel: () => t("vehicle.adopt_average"),
-  },
-  live_bank_compensation: {
-    title: () => t("vehicle.bank_title"),
-    digits: 2,
-    signed: true,
-    learned: ({learner: s}) => deg(s.roll_rad),
-    learnedText: value => t("vehicle.roll_value", {roll: sgn(value, 2)}),
-    valid: ({learner: s}) => s.flags.vehicle_valid,
-    detail: () => t("vehicle.roll_detail"),
-    manualText: ({learner: s}, on) => (on ? t("vehicle.bank_value", {bank: sgn(deg(-s.road_bank_lat_accel / GRAVITY), 2)})
-      : t("vehicle.bank_off")),
-    adopt: false,
   },
   torque_lat_accel_factor: {
     digits: 2,
@@ -197,12 +183,7 @@ function quantityCard(key, switchKey, learner) {
   const adoptValue = () => (typeof spec.adopt === "function" ? spec.adopt(live) : spec.learned(live));
   const adoptTarget = () => (live ? clampToMeta(adoptValue(), meta, spec.digits) : NaN);
   const showNow = (text, unit = "") => now.replaceChildren(text, unit ? el("small", {text: ` ${unit}`}) : "");
-  // 수동값을 쓰는 중일 때의 큰 글씨: manualText가 있으면 그것, 켜고 끄는 값이면 켜짐·꺼짐, 숫자면 단위와 함께
-  const showManual = manual => {
-    if (spec.manualText && live) showNow(spec.manualText(live, manual));
-    else if (typeof manual === "boolean") showNow(manual ? t("common.on") : t("common.off"));
-    else showNow(String(manual), meta.unit);
-  };
+  const showManual = manual => showNow(String(manual), meta.unit);  // 수동값을 쓰는 중일 때의 큰 글씨
 
   const updateAdopt = valid => {
     if (!adopt) return;
@@ -278,7 +259,7 @@ function quantityCard(key, switchKey, learner) {
   }
 
   card.append(...[
-    el("header.card-head", {}, el("h3.card-title", {text: spec.title ? spec.title() : meta.label}), source),
+    el("header.card-head", {}, el("h3.card-title", {text: meta.label}), source),
     helpText(meta.description),
     el("div.quantity-now-row", {}, now, el("span.quantity-caption", {text: t("vehicle.now")})),
     learnedRow,
@@ -436,7 +417,7 @@ function calibrationCard() {
 // 서버가 내는 추이 행의 열(learner_monitor.py LEARNER_TREND_COLUMNS와 같은 순서, check_web_console.py가 대조). 첫 열이
 // 시각(s)이다.
 const TREND_COLUMNS = ["time_s", "steer_ratio", "angle_offset_average_deg", "angle_offset_deg", "roll_deg",
-                       "bank_roll_deg", "lat_accel_factor_raw", "lat_accel_factor"];
+                       "lat_accel_factor_raw", "lat_accel_factor"];
 // title·dashed는 문구 키. series는 [추이 행의 열 이름, 선 이름(console.css .trend .<이름>)]이고, levels는 기준선: ref는
 // 점선(dashed가 무엇인지 말한다: 수동값 또는 학습의 사전값), low·high는 그 허용 폭이다. span은 y 범위의 최소 폭.
 const TREND_CHARTS = [
@@ -444,7 +425,7 @@ const TREND_CHARTS = [
    dashed: "vehicle.trend_dashed_manual", span: 0.2, digits: 2},
   {title: "vehicle.trend_offset", series: [["angle_offset_average_deg", "main"], ["angle_offset_deg", "thin"]],
    levels: m => ({ref: m.angle_offset_deg}), dashed: "vehicle.trend_dashed_manual", span: 0.2, digits: 2},
-  {title: "vehicle.trend_roll", series: [["roll_deg", "main"], ["bank_roll_deg", "dash"]], levels: () => ({}),
+  {title: "vehicle.trend_roll", series: [["roll_deg", "main"]], levels: () => ({}),
    span: 0.5, digits: 2},
   {title: "vehicle.trend_torque", series: [["lat_accel_factor", "main"], ["lat_accel_factor_raw", "raw"]],
    levels: (m, s) => ({ref: s.prior_lat_accel_factor, low: s.prior_lat_accel_factor * 0.7, high: s.prior_lat_accel_factor * 1.3}),

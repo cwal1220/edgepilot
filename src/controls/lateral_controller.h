@@ -19,7 +19,6 @@
 #include "controls/engagement.h"
 #include "controls/lateral_target.h"
 #include "controls/lateral_torque.h"
-#include "controls/road_bank.h"
 #include "controls/steering_pressed.h"
 
 // openpilot LatControl 포화 판정. steerLimitTimer는 opendbc hyundai 값, 속도 하한은
@@ -29,8 +28,6 @@ constexpr float kSatCheckMinSpeedMps = 10.0f;
 // openpilot controlsd steer_limited_by_safety: 보낸 토크가 컨트롤러 출력과 정규화 토크로 이만큼 넘게
 // 다르면(토크 레이트·운전자 토크 한계) 다음 틱의 적분과 포화 판정을 멈춘다.
 constexpr float kSteerLimitedBySafetyThreshold = 1e-2f;
-// openpilot controlsd: 이 속도 이하(최소 조향 속도가 더 크면 그 속도)는 정차로 보고 조향하지 않는다.
-constexpr float kStandstillSteerSpeedMps = 0.3f;
 // openpilot car_events: MDPS 일시 고장 때 운전자가 핸들을 놓은 지 이 시간이 안 됐으면(또는 정차면)
 // 해제 예고 대신 조용한 경고만 낸다.
 constexpr int kSilentSteerWarningFrames = 150;
@@ -58,8 +55,7 @@ struct LateralControlOutput {
     float control_speed_kph = 0.0f;
     float desired_curvature = 0.0f;
     float actual_curvature = 0.0f;
-    // 조향각 차량 모델 곡률과 ESP12 요레이트 곡률(주행 로그의 curveVm·curveYaw).
-    float actual_curvature_vm = 0.0f;
+    // ESP12 요레이트 곡률(차로 유지 법칙의 입력, 주행 로그의 curveYaw)
     float actual_curvature_yaw = 0.0f;
     float curvature_error = 0.0f;
     float normalized_output = 0.0f;
@@ -94,7 +90,6 @@ struct LateralControlOutput {
 
 class LateralController {
 public:
-    float road_bank_lat_accel() const { return road_bank_.lat_accel(); }
     explicit LateralController(LateralControllerConfig config = LateralControllerConfig{});
 
     // 제어 상태를 유지한 채 런타임 파라미터를 즉시 교체한다.
@@ -105,6 +100,8 @@ public:
     // 차량 값을 쓰는 중 vehicle_valid가 거짓이면 차단한다(상류 paramsdTemporaryError). 보정이 끝나지 않았으면
     // 보정 사유(set_calibration_status)가 먼저다.
     void set_live_params(const LiveLateralParams &live, bool vehicle_valid);
+    // 스위치를 적용한 학습값: *_learned가 지금 제어에 쓴다는 뜻이다
+    LiveLateralParams live_params() const;
 
     // modeld 온라인 보정 상태. 완료가 아니면 openpilot처럼 결합을 막고 결합 중이면 경고 후 해제한다.
     // 기본값은 완료라 단위 테스트와 재생 도구는 영향이 없다.
@@ -114,8 +111,6 @@ public:
     bool live_delay_in_use() const;
     // 목표 곡률을 읽는 경로 지연(읽기 앞섬 제외): lagd 사용 중이면 추정값(0.15~0.65 s), 아니면 steer_actuator_delay
     float plan_delay_s() const;
-    // 토크 컨트롤러가 측정과 비교하는 요청의 지연: torque_compare_delay가 0보다 크면 그 값, 아니면 경로 지연
-    float torque_compare_delay_s() const;
     // 토크 제어기가 유한하지 않은 입력으로 토크 0을 낸 틱 수(TorqueController::nonfinite_ticks)
     uint64_t torque_nonfinite_ticks() const { return torque_controller_.nonfinite_ticks(); }
 
@@ -201,9 +196,6 @@ private:
     // LKAS11 counter를 seed frame 기준으로 openpilot 방식에 맞춰 증가시킨다.
     int next_lkas11_counter(const VehicleCanState &vehicle_state);
 
-    // 스위치를 적용한 학습값
-    LiveLateralParams live_params() const;
-
     LateralControllerConfig config_{};
     Engagement engagement_;  // 결합 상태 기계(버튼, 해제·결합 거부, Panda 유예, 해제 예고)
     TorqueController torque_controller_;
@@ -251,7 +243,6 @@ private:
     // 지난 프레임에 steer 요청 비트를 실제로 보냈다(85도 위에서 새로 켜지 않기 위해)
     bool steer_req_sent_ = false;
     SteeringPressedFilter steering_pressed_;  // 운전자 조향 판정(openpilot 방식 카운터 필터)
-    RoadBankEstimator road_bank_;             // 라이브 편경사 추정(직선에서만 갱신, 2초 저역통과)
     bool lkas11_counter_valid_ = false;
     int lkas11_counter_ = 0;
 };

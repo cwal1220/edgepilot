@@ -2,7 +2,6 @@
 
 // 모델 입력 워프 행렬(모델 픽셀 → 소스 픽셀). 보정 rpy와 카메라 장착으로 medmodel·sbigmodel 3x3을 만든다.
 
-#include "common/app_config.h"
 #include "common/model_output.h"
 
 enum class ModelFrame {
@@ -13,7 +12,7 @@ enum class ModelFrame {
 // 모델 입력 워프 행렬(모델 픽셀 -> 소스 픽셀). 보정 rpy와 카메라 장착으로 GDC(maix_gdc_warp.h)가 쓸 3x3을 만든다.
 class ModelInputTransform {
 public:
-    explicit ModelInputTransform(const AppConfig &config, ModelFrame model_frame = ModelFrame::MedModel);
+    explicit ModelInputTransform(ModelFrame model_frame = ModelFrame::MedModel) : model_frame_(model_frame) {}
 
     void set_calibration(float roll_rad, float pitch_rad, float yaw_rad);
     // 카메라 좌우 장착 보정(sunnypilot camera offset과 같다). 모델이 offset_m만큼 오른쪽(+)에 있는
@@ -23,7 +22,6 @@ public:
     void projection_matrix(float *projection) const;
 
 private:
-    float fx_, fy_, cx_, cy_;
     float roll_rad_ = 0.0f;
     float pitch_rad_ = 0.0f;
     float yaw_rad_ = 0.0f;

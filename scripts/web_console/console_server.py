@@ -5,7 +5,7 @@
 
 API(받지 않는 요청은 상태 코드와 {"detail": {"code": 문구 키, 자리 값...}}, refusal.py)
   GET   /api/status              매니저의 프로세스 상태와 백라이트(?versions=1이면 실행 파일의 빌드 버전도)
-  GET   /api/params              파라미터 그룹·현재값·기본값·설명
+  GET   /api/params              파라미터 그룹·현재값·기본값과 항목 구성(글자는 페이지의 문구 파일에 있다)
   PATCH /api/params/{group}      값 바꾸기 {"values": {...}}
   GET   /api/learners            paramsd·torqued 학습값, 카메라 보정, locationd 조향 지연
   GET   /api/learners/trend      학습값 10분 추이
@@ -93,7 +93,7 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
     learners.start()
     localization = LocalizationReader()
     calibration = CalibrationControl(store)
-    lane_change = LaneChangeControl(store)
+    lane_change = LaneChangeControl()
     panda = PandaUpdate()
     assets = StaticAssets()
     driving_models = DrivingModels()

@@ -41,7 +41,7 @@ TEST(DeviceSettings, ReadsAndClampsLikeTheEditor) {
 
     EXPECT_TRUE(s.display_enabled);
     EXPECT_TRUE(s.lane_change_sound) << "키가 없으면 차선 변경 시작음은 켜져 있다";
-    EXPECT_TRUE(s.obd_enabled) << "키가 없으면 OBD 연결은 켜져 있다";
+    EXPECT_FALSE(s.obd_enabled) << "키가 없으면 OBD 연결은 꺼져 있다";
     EXPECT_TRUE(std::isnan(s.brightness_percent)) << "밝기가 없으면 overlayd는 시작 밝기를 둔다";
 
     f.write(R"({"brightness_percent": 40})");
@@ -52,11 +52,11 @@ TEST(DeviceSettings, ReadsAndClampsLikeTheEditor) {
     EXPECT_FLOAT_EQ(s.brightness_percent, 40.0f);
 
     // 백라이트는 overlayd만 쓴다: 끄기와 편집기와 같은 1..100% 범위
-    f.write(R"({"enabled": false, "brightness_percent": 0, "lane_change_sound": false, "obd_enabled": false})");
+    f.write(R"({"enabled": false, "brightness_percent": 0, "lane_change_sound": false, "obd_enabled": true})");
     ASSERT_TRUE(file.poll(5'000'000'000ULL, &s));
     EXPECT_FALSE(s.display_enabled);
     EXPECT_FALSE(s.lane_change_sound);
-    EXPECT_FALSE(s.obd_enabled);
+    EXPECT_TRUE(s.obd_enabled);
     EXPECT_FLOAT_EQ(s.brightness_percent, 1.0f);
 }
 

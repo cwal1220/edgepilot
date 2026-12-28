@@ -4,6 +4,7 @@
 #include "cli_args.h"
 #include "common/ipc_messages.h"
 #include "controls/control_params.h"
+#include "controls/drive_helpers.h"
 #include "recording/recording_format.h"
 #include "recording/recording_writer.h"
 
@@ -155,8 +156,7 @@ TEST(ReplayTools, RunOnASyntheticRoute) {
     EXPECT_EQ(run_tool("replay_planner " + root + "/planner.csv " + missing), 1);
     // ψ = 0.001·t²이면 모델 경로의 요청 곡률은 0.002·t/v다: t = 경로 지연 + plan 나이(60 + 40 ms) + 읽기 앞섬
     EXPECT_EQ(run_tool("replay_planner --laneless " + root + "/planner.csv " + events), 0);
-    const SteeringParams params;
-    const double read_s = params.steer_actuator_delay + 0.1 + params.path_read_lead_s;
+    const double read_s = SteeringParams().steer_actuator_delay + 0.1 + SteeringParams().path_read_lead_s;
     EXPECT_NEAR(read_csv(root + "/planner.csv")["des_replay"].back(), 0.002 * read_s / (60.0 / 3.6), 5e-6);
 
     const std::string closed = root + "/closed.csv";
@@ -181,20 +181,15 @@ TEST(ReplayTools, RunOnASyntheticRoute) {
     EXPECT_EQ(run_tool("replay_lateral_learners " + events, &out), 0) << out;
     EXPECT_EQ(run_tool("replay_lateral_learners " + missing), 1);
 
-    EXPECT_EQ(run_tool("extract_lateral_dataset " + root + "/dataset.csv " + events, &out), 0) << out;
-    EXPECT_GT(line_count(root + "/dataset.csv"), 250u) << "ControlState마다 한 줄";
-    EXPECT_EQ(run_tool("extract_lateral_dataset " + root + "/dataset.csv " + missing), 1);
-
     // 숫자가 아니거나 범위 밖인 값, 값이 없는 옵션은 기본값으로 돌지 않고 사용법 오류로 끝난다
-    for (const std::string &args :
-         {"replay_planner --lane-filter abc " + root + "/planner.csv " + events,
-          "replay_controls --lane-filter 1.5 " + events, "replay_controls " + events + " --steering",
-          "replay_closed_loop --wn 16x " + root + "/closed.csv " + events,
-          "replay_closed_loop --gain-pts 1,2,3 " + root + "/closed.csv " + events,
-          "replay_closed_loop --delay -1 " + root + "/closed.csv " + events,
-          "replay_lateral_learners --metric-from 1e3 " + events,
-          "replay_planner " + root + "/planner.csv " + events + " --steering",
-          "replay_localization --lag " + root + "/loc.csv " + events}) {
+    for (const std::string &args : {"replay_controls " + events + " --steering",
+                                    "replay_closed_loop --lane-filter 1.5 " + root + "/closed.csv " + events,
+                                    "replay_closed_loop --wn 16x " + root + "/closed.csv " + events,
+                                    "replay_closed_loop --gain-pts 1,2,3 " + root + "/closed.csv " + events,
+                                    "replay_closed_loop --delay -1 " + root + "/closed.csv " + events,
+                                    "replay_lateral_learners " + events + " --steering",
+                                    "replay_planner " + root + "/planner.csv " + events + " --steering",
+                                    "replay_localization --lag " + root + "/loc.csv " + events}) {
         EXPECT_EQ(run_tool(args, &out), 2) << args << "\n" << out;
     }
 
@@ -208,8 +203,7 @@ TEST(ReplayTools, RunOnASyntheticRoute) {
     const std::string inside = route + "/out.csv";
     for (const std::string &args :
          {"replay_planner " + events + " " + events, "replay_closed_loop " + events + " " + events,
-          "replay_localization " + events + " " + events, "extract_lateral_dataset " + events + " " + events,
-          "replay_controls --dump " + events + " " + events,
+          "replay_localization " + events + " " + events, "replay_controls --dump " + events + " " + events,
           "replay_lateral_learners --torque-cache " + events + " " + events, "replay_planner " + inside + " " + events,
           "replay_lateral_learners --outputs " + route + "/events/x.csv " + events}) {
         EXPECT_EQ(run_tool(args, &out), 2) << args << "\n" << out;

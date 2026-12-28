@@ -29,10 +29,10 @@ TEST(ModelOutputParser, Master) {
     raw[kLaneOffset + lane * kTrajectorySize * 2 + 5 * 2] = -1.75f;
     raw[kLaneProbOffset + lane * 2 + 1] = 2.0f;
     raw[kLaneOffset + kLaneLineSize + lane * kTrajectorySize * 2] = std::log(0.2f);
-    // 시간 오프셋 1(2 s)의 lead만 존재
-    raw[kLeadOffset + 1 * kLeadTrajLen * kLeadElementSize] = 42.0f;
-    raw[kLeadProbOffset + 0] = -3.0f;
-    raw[kLeadProbOffset + 1] = 3.0f;
+    raw[kLeadOffset + 0] = 42.0f;
+    raw[kLeadOffset + 2] = 12.0f;
+    raw[kLeadProbOffset + 0] = 3.0f;
+    raw[kLeadOffset + 1 * kLeadTrajLen * kLeadElementSize] = 7.0f;  // 2 s 뒤의 lead는 읽지 않는다
 
     raw[kDesireStateOffset + 3] = 5.0f;
     for (int i = 0; i < 3; ++i) {
@@ -43,18 +43,15 @@ TEST(ModelOutputParser, Master) {
     raw[kMetaOffset + kMetaGasPressIndex + 1 * kMetaPressStride] = 2.0f;
     raw[kMetaOffset + 33] = 4.0f;  // 같은 칸 줄의 왼쪽 깜빡이 예측: 페달로 읽히면 안 된다
     const ParsedModelOutput parsed = ModelOutputParser::parse(raw.data());
-    ParsedLeadPoint lead;
-    float lead_prob = 0.0f;
     ASSERT_TRUE(parsed.valid);
     ASSERT_NEAR(parsed.plan.points[7].x, 23.0f, 1e-6f);
     ASSERT_NEAR(parsed.plan.points[7].y, 0.75f, 1e-6f);
     ASSERT_NEAR(parsed.lanes[1].points[5].y, -1.75f, 1e-6f);
     ASSERT_NEAR(parsed.lanes[1].probability, 1.0f / (1.0f + std::exp(-2.0f)), 1e-6f);
     ASSERT_NEAR(parsed.lanes[1].std, 0.2f, 1e-6f);
-    ASSERT_FALSE(parsed.leads.primary(0, 0.5f, &lead)) << "0 s lead는 확률이 낮다";
-    ASSERT_TRUE(parsed.leads.primary(1, 0.5f, &lead, &lead_prob));
-    ASSERT_NEAR(lead.x, 42.0f, 1e-6f);
-    ASSERT_GT(lead_prob, 0.9f);
+    ASSERT_NEAR(parsed.lead.x, 42.0f, 1e-6f);
+    ASSERT_NEAR(parsed.lead.velocity, 12.0f, 1e-6f);
+    ASSERT_NEAR(parsed.lead.probability, 1.0f / (1.0f + std::exp(-3.0f)), 1e-6f);
     ASSERT_GT(parsed.meta.desire_state[3], parsed.meta.desire_state[0]);
     ASSERT_NEAR(parsed.meta.gas_press[1], 1.0f / (1.0f + std::exp(-2.0f)), 1e-6f);
     ASSERT_NEAR(parsed.meta.gas_press[0], 0.5f, 1e-6f) << "로짓 0은 확률 0.5";

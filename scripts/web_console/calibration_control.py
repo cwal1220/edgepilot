@@ -1,22 +1,19 @@
 """카메라 보정 카드: modeld가 ModelState에 싣는 보정 상태(워프에 쓴 값, 광류 추정, 포즈 보정기 자신의 추정, 출처)를
 보여 주고, 해제 상태에서만 초기화와 보정 출처 바꾸기를 받는다. 초기화 요청은 파일 하나이고 modeld의
 CalibrationService가 1초마다 보고 지운 뒤 포즈 보정과 광류 블록을 모두 버리고 처음부터 다시 모은다. 보정 출처는 기기
-설정(display.json)의 calibration_use_flow이고 modeld가 1초마다 다시 읽는다. 이 카드만 바꾸는 항목이라(메타데이터
-card="calibration") 파라미터 API로는 받지 않는다."""
+설정(display.json)의 calibration_use_flow이고 modeld가 1초마다 다시 읽는다."""
 from __future__ import annotations
 
 import math
 from pathlib import Path
 from typing import Any, Dict
 
-from .files import env_path
 from .param_store import ParamStore
 from .refusal import Refusal
 from .shm_channel import IpcReader, flag_names, struct_layout, topic_path, unpack_fields
 from .state_layout import (CONTROL_STATE_SIZE, CONTROL_STATE_TOPIC, MODEL_CALIBRATION_AT, MODEL_CALIBRATION_SOURCE_AT,
                            MODEL_FLOW_CALIBRATION_AT, MODEL_STATE_MAX_AGE_S, MODEL_STATE_TOPIC, engaged_now)
 
-# modeld(calibration_service.cc)와 같은 변수로 바꿀 수 있다
 CALIBRATION_RESET_PATH = "/dev/shm/edgepilot_calibration_reset"
 # ipc_messages.h CalibrationState, FlowCalibrationState, CalibrationSourceState
 CALIBRATION_FIELDS = (("status", "I"), ("valid_blocks", "i"), ("rpy", "3f"), ("spread", "3f"))
@@ -52,12 +49,11 @@ class CalibrationControl:
     CAN 요레이트로 배우므로 카메라 장착과 무관해 그대로 둔다."""
 
     def __init__(self, store: ParamStore, model_path: str = topic_path(MODEL_STATE_TOPIC),
-                 control_path: str = topic_path(CONTROL_STATE_TOPIC), request_path: str | None = None):
+                 control_path: str = topic_path(CONTROL_STATE_TOPIC), request_path: str = CALIBRATION_RESET_PATH):
         self.store = store
         self.model = IpcReader(model_path, MODEL_CALIBRATION_SOURCE_AT + CALIBRATION_SOURCE_STATE.size)
         self.control = IpcReader(control_path, CONTROL_STATE_SIZE)
-        self.request_path = Path(request_path) if request_path else env_path("EDGEPILOT_CALIBRATION_RESET_PATH",
-                                                                             CALIBRATION_RESET_PATH)
+        self.request_path = Path(request_path)
 
     def engaged(self) -> bool:
         """controlsd가 살아 있고 결합 중이면 True. controlsd가 없거나 멈췄으면 조향도 없다."""
@@ -78,16 +74,14 @@ class CalibrationControl:
                                MODEL_CALIBRATION_SOURCE_AT)
         result.update({
             "status": status_name(CALIBRATION_STATUS, pose["status"]),
-            "valid_blocks": pose["valid_blocks"],
             "rpy_deg": [degrees(v) for v in pose["rpy"]],
             "flow": {
                 "status": status_name(FLOW_STATUS, flow["status"]),
-                "windows": flow["windows"], "blocks": flow["blocks"], "estimate_blocks": flow["estimate_blocks"],
+                "windows": flow["windows"], "estimate_blocks": flow["estimate_blocks"],
                 "mount_changes": flow["mount_changes"], "rejected_windows": flow["rejected_windows"],
                 "pitch_deg": degrees(flow["pitch"]), "yaw_deg": degrees(flow["yaw"]),
                 "sd_deg": [degrees(flow["sd_pitch"]), degrees(flow["sd_yaw"])],
-                "window": {"pitch_deg": degrees(flow["window_pitch"]), "yaw_deg": degrees(flow["window_yaw"]),
-                           "rotation_deg": degrees(flow["window_rotation"]), "tracks": flow["window_tracks"],
+                "window": {"rotation_deg": degrees(flow["window_rotation"]), "tracks": flow["window_tracks"],
                            "inliers": flow["window_inliers"], "parallax_px": round(flow["window_parallax"], 2)},
             },
             "source": status_name(CALIBRATION_SOURCES, source["source"]),
@@ -109,5 +103,5 @@ class CalibrationControl:
         여기서도 받지 않는다."""
         if self.engaged():
             raise Refusal("error.calibration_source_engaged")
-        self.store.update(SOURCE_GROUP, {SOURCE_KEY: use_flow}, allow_managed=True)
+        self.store.update(SOURCE_GROUP, {SOURCE_KEY: use_flow})
         return self.status()

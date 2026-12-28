@@ -1,7 +1,7 @@
 // BEV의 상태 없는 지오메트리 쓰기(bev.js에서 뗐다): 폴리라인을 따르는 띠, 경로 띠, 연석, 화살표, 자차 차로를
 // Batch에 넣고, 폴리라인을 읽는다(x에서의 y와 방향, 길이, 법선). 원호의 점도 만든다. 높이 z는 Batch가 그 프레임에
 // 받은 노면(bev_road.js)에서 잰 것이다. 띠와 연석은 노면을 따라 휘도록 점 사이를 STEP m 안으로 촘촘히 한다.
-import {smoothstep} from "./bev_math.js";
+import {interpolate, smoothstep} from "./bev_math.js";
 
 const STEP = 2;
 
@@ -18,8 +18,7 @@ export function egoLane(b, left, right, color) {
   if (x1 - x0 < 2) return;
   let base = -1;
   for (let x = x0; ; x = Math.min(x + 2, x1)) {
-    const yl = lateralAt(left, x), yr = lateralAt(right, x);
-    if (yl === null || yr === null) break;
+    const yl = interpolate(left, x), yr = interpolate(right, x);
     const alpha = 0.06 * (1 - smoothstep(25, 90, x));
     const v = b.reserve(2, 6);
     b.put(x, yl - 0.1, 0.012, color.r, color.g, color.b, alpha);
@@ -72,15 +71,6 @@ export function curb(b, line, width, height, color, alpha) {
       for (const [p, q] of [[0, 1], [1, 2], [2, 3]]) { b.tri(a + p, a + q, c + p); b.tri(a + q, c + q, c + p); }
     }
   });
-}
-
-// 폴리라인의 x에서 y, 닿지 않는 곳에서는 null.
-function lateralAt(points, x) {
-  for (let i = 1; i < points.length; i++) {
-    const [x0, y0] = points[i - 1], [x1, y1] = points[i];
-    if ((x0 <= x && x <= x1) || (x1 <= x && x <= x0)) return x1 === x0 ? y0 : y0 + (y1 - y0) * (x - x0) / (x1 - x0);
-  }
-  return null;
 }
 
 // 폴리라인이 x를 지나는 곳의 방향(끝 너머는 마지막 조각), 판단하기에 너무 짧은 경로(정차 중)는 0.

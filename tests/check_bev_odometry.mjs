@@ -114,5 +114,16 @@ const at = (x, y, yaw = 0, z = 0) => ({at: [x, y, z], axes: yawed(yaw)});
   check(!m.track({camera: null, ahead: null, slope: NaN, speedKph: 36}) && m.time === 1.15, "no model");
 }
 
+// 후진: 바퀴 속도에는 부호가 없으므로 기어로 정한다. 온 만큼 물러나면 제자리 가까이이고, 물러나며 돈 각도 자이로로 센다
+{
+  const m = new Motion(), scene = (i, reverse) => ({camera: {t: i * 0.05, rollRate: 0, yawRate: reverse ? 0.2 : 0}, ahead: {xs: [], hs: []}, slope: 0, speedKph: 18, reverse});
+  for (let i = 0; i <= 80; i++) {
+    for (let k = 0; k < 5; k++) m.attitude.addGyro((i + k / 5) * 0.05, [0, i > 40 ? 0.2 : 0, 0]);
+    m.track(scene(i, i > 40));
+  }
+  const {at, axes} = m.odometry.now;
+  check(near(at[0], 0, 1) && near(Math.atan2(axes[0][1], axes[0][0]), 0.4, 0.05), "backing up");
+}
+
 if (failures) throw new Error(`${failures} failed`);
 say("all passed");

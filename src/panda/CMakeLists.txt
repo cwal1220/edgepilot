@@ -2,7 +2,7 @@
 # panda_flash(런타임을 멈추고 펌웨어를 쓰는 도구)는 보드에서만.
 add_edgepilot_library(panda panda_can_codec.cc panda_firmware.cc)
 
-if(EDGEPILOT_BUILD_RUNTIME AND EDGEPILOT_BUILD_PANDA)
+if(EDGEPILOT_BUILD_RUNTIME)
   add_executable(pandad
     pandad.cc
     panda_client.cc

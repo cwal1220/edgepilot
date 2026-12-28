@@ -22,7 +22,7 @@ struct DeviceSettings {
     float brightness_percent = NAN;
     float alert_volume_percent = NAN;  // 없으면 NAN(시작 크기 유지)
     bool lane_change_sound = true;     // 차선 변경이 시작될 때의 알림음(overlayd)
-    bool obd_enabled = true;           // OBD 포트의 블루투스 ELM327에 붙는다(obdd)
+    bool obd_enabled = false;          // OBD 포트의 블루투스 ELM327에 붙는다(obdd)
     float camera_offset_m = 0.0f;      // 가상 카메라를 오른쪽(+)으로: 차가 왼쪽으로 간다
     float camera_height_m = kModelHeight;
     // 워프 보정의 pitch·yaw를 광류 추정에서 가져온다(쓸 만할 때만, 아니면 모델 포즈 보정). 결합 중에 바뀌면
@@ -45,13 +45,6 @@ inline constexpr JsonBoolField<DeviceSettings> kDeviceSettingsBools[] = {
     {"lane_change_sound", &DeviceSettings::lane_change_sound},
     {"obd_enabled", &DeviceSettings::obd_enabled},
 };
-
-// 표의 허용 범위로 자른다(환경 변수로 받은 값 등).
-inline float clamp_device_setting(float DeviceSettings::*member, float value) {
-    for (const auto &field : kDeviceSettingsFloats)
-        if (field.member == member) return value < field.lo ? field.lo : value > field.hi ? field.hi : value;
-    return value;
-}
 
 // 다른 파라미터 파일과 같은 로더: 값이 잘못되면(숫자가 아님, NaN) 예외 대신 false와 error.
 inline bool load_device_settings(const std::string &path, DeviceSettings *out, std::string *error) {

@@ -7,6 +7,13 @@
 
 namespace {
 
+// 기본값은 끔이라 켠 설정으로 시험한다
+AdaptiveCruiseParams cruise_on() {
+    AdaptiveCruiseParams params;
+    params.enabled = true;
+    return params;
+}
+
 // 차량 모형: 버튼 펄스가 실제 설정 속도를 움직이고 클러스터 속도가 그 뒤를 따른다.
 // 설정 속도를 고정해 두면 설정 속도 동기화 결함을 잡지 못한다.
 struct Vehicle {
@@ -95,7 +102,7 @@ AdaptiveCruiseOutput activate(AdaptiveCruiseController *controller, Vehicle *veh
 }
 
 TEST(AdaptiveCruise, CloseLeadSetsAndRepeatsEveryInterval) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     AdaptiveCruiseOutput output = activate(&controller, &vehicle);
     // 첫 SET은 최대·명령 속도를 현재 속도로 잡는다
@@ -147,7 +154,7 @@ TEST(AdaptiveCruise, CloseLeadSetsAndRepeatsEveryInterval) {
 }
 
 TEST(AdaptiveCruise, ClosingLeadPredictionAndResumeDelay) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     activate(&controller, &vehicle);
 
@@ -186,7 +193,7 @@ TEST(AdaptiveCruise, ClosingLeadPredictionAndResumeDelay) {
 }
 
 TEST(AdaptiveCruise, LeadLossHoldsThenRestoresMaximum) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     activate(&controller, &vehicle);
     AdaptiveCruiseInput input = base_input(1.0);
@@ -225,7 +232,7 @@ TEST(AdaptiveCruise, LeadLossHoldsThenRestoresMaximum) {
 }
 
 TEST(AdaptiveCruise, DriverAndPedalGates) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     activate(&controller, &vehicle);
     AdaptiveCruiseInput input = base_input(1.0);
@@ -283,7 +290,7 @@ TEST(AdaptiveCruise, DriverAndPedalGates) {
 }
 
 TEST(AdaptiveCruise, SessionResetAndMinimumSpeed) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     vehicle.set_speed_kph = 20.0f;
     vehicle.cluster_speed_kph = 20.0f;
@@ -303,7 +310,7 @@ TEST(AdaptiveCruise, SessionResetAndMinimumSpeed) {
     ASSERT_FALSE(output.active);
     ASSERT_EQ(output.command_button, 0);
 
-    AdaptiveCruiseController imperial_controller;
+    AdaptiveCruiseController imperial_controller(cruise_on());
     Vehicle imperial_vehicle;
     imperial_vehicle.set_speed_kph = 25.0f;
     imperial_vehicle.cluster_speed_kph = 25.0f;
@@ -315,7 +322,9 @@ TEST(AdaptiveCruise, SessionResetAndMinimumSpeed) {
     ASSERT_TRUE(output.session_valid);
     ASSERT_NEAR(output.maximum_speed_kph, 20.0f * 1.609344f, 0.001f);
 
-    input.enabled = false;
+    AdaptiveCruiseParams off = cruise_on();
+    off.enabled = false;
+    imperial_controller.update_params(off);
     input.driver_button = 0;
     input.now_s = 0.1;
     output = tick(&imperial_controller, input, &imperial_vehicle);
@@ -325,8 +334,8 @@ TEST(AdaptiveCruise, SessionResetAndMinimumSpeed) {
 }
 
 TEST(AdaptiveCruise, RuntimeConfigUpdate) {
-    AdaptiveCruiseParams config;
-    config.command_interval_s = 5.0f;
+    AdaptiveCruiseParams config = cruise_on();
+    config.following_time_s = 0.8f;
     AdaptiveCruiseController controller(config);
     Vehicle vehicle;
     activate(&controller, &vehicle);
@@ -334,25 +343,19 @@ TEST(AdaptiveCruise, RuntimeConfigUpdate) {
     AdaptiveCruiseInput input = base_input(1.0);
     input.vision_lead_updated = true;
     input.vision_lead_valid = true;
-    input.vision_lead_distance_m = 8.0f;
-    input.vision_lead_relative_speed_mps = -6.0f;
+    input.vision_lead_distance_m = 30.0f;
+    input.vision_lead_relative_speed_mps = 0.0f;
     AdaptiveCruiseOutput output = tick(&controller, input, &vehicle);
-    // 가까운 앞차지만 세션 시작 뒤 명령 간격(5초)이 아직 지나지 않았다
+    // 0.8초 차간(약 22 m)보다 멀다
     ASSERT_TRUE(output.lead_valid);
     ASSERT_EQ(output.command_button, 0);
 
-    config.command_interval_s = 0.5f;
-    config.button_pulse_frames = 1;
+    config.following_time_s = 1.8f;
     controller.update_params(config);
     input.now_s = 1.01;
     output = tick(&controller, input, &vehicle);
-    // 런타임 설정 변경은 컨트롤러를 다시 만들지 않아도 적용된다
+    // 1.8초 차간(약 42 m)보다 가깝다: 런타임 설정 변경은 컨트롤러를 다시 만들지 않아도 적용된다
     ASSERT_EQ(output.command_button, 2);
-
-    input.vision_lead_updated = false;
-    input.now_s = 1.02;
-    output = tick(&controller, input, &vehicle);
-    ASSERT_EQ(output.command_button, 0) << "1프레임 펄스 설정은 다음 제어 틱에 끝난다";
 }
 
 // 이 차에는 SCC가 없어 설정 속도를 CAN으로 읽을 수 없다(2026-09-13 주행 실측:
@@ -364,7 +367,7 @@ TEST(AdaptiveCruise, RuntimeConfigUpdate) {
 // 상대속도(휠 기준)를 설정 속도(클러스터 기준)와 그대로 비교해, 실측 6.6%
 // 차이만으로 SET-이 끝없이 나가 30 km/h 바닥까지 내려갔다.
 TEST(AdaptiveCruise, SteadyFollowingIssuesNoCommands) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     activate(&controller, &vehicle);
     int commands = 0;
@@ -387,7 +390,7 @@ TEST(AdaptiveCruise, SteadyFollowingIssuesNoCommands) {
 // 해제 뒤 재설정: 이전 주행의 천장이 남으면 앞차가 없는데도 RES+로 속도를
 // 끌어올린다. 고속도로 100 -> 브레이크 -> 시내 60 재설정이 그 경로였다.
 TEST(AdaptiveCruise, ReengageDoesNotInheritTheOldCeiling) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     vehicle.set_speed_kph = 100.0f;
     vehicle.cluster_speed_kph = 100.0f;
@@ -425,7 +428,7 @@ TEST(AdaptiveCruise, ReengageDoesNotInheritTheOldCeiling) {
 // 버튼 누른 순간에 천장 재설정을 무장해 0.5초 뒤 중간값에 굳히고, 그 뒤 운전자가
 // 더 내린 분을 RES+로 되돌렸다.
 TEST(AdaptiveCruise, HeldDriverSetIsNotUndone) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     vehicle.set_speed_kph = 100.0f;
     vehicle.cluster_speed_kph = 100.0f;
@@ -458,7 +461,7 @@ TEST(AdaptiveCruise, HeldDriverSetIsNotUndone) {
 // 차량이 버튼을 무시하면(펄스 유실, 배선 문제) 예전에는 분당 45펄스를 영원히
 // 쐈다. 듣지 않는다고 판단하면 물러나야 한다.
 TEST(AdaptiveCruise, BacksOffWhenTheCarIgnoresCommands) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     activate(&controller, &vehicle);
     vehicle.drop_every = 1;  // 모든 버튼을 흘린다
@@ -481,7 +484,7 @@ TEST(AdaptiveCruise, BacksOffWhenTheCarIgnoresCommands) {
 // 클러스터/휠 비가 학습 범위를 벗어나면 두 척도를 비교할 근거가 없다.
 // 그 상태에서 판단하면 원래 버그가 그대로 재현된다.
 TEST(AdaptiveCruise, NoCommandsWithoutALearnedScale) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     vehicle.over_read = 1.60f;  // 범위 밖
     activate(&controller, &vehicle);
@@ -503,7 +506,7 @@ TEST(AdaptiveCruise, NoCommandsWithoutALearnedScale) {
 // 차량 스텝이 2 km/h가 아니면(롱프레스형 10 km/h) 예전에는 SET-/RES+가 번갈아
 // 나오며 설정 속도가 무한 왕복했다.
 TEST(AdaptiveCruise, NoLimitCycleWithACoarseVehicleStep) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     vehicle.step_kph = 10.0f;
     activate(&controller, &vehicle);
@@ -526,7 +529,7 @@ TEST(AdaptiveCruise, NoLimitCycleWithACoarseVehicleStep) {
 // 느린 앞차는 실제로 따라가야 한다 — 위 안전장치들이 기능 자체를 죽이지
 // 않았는지 확인한다.
 TEST(AdaptiveCruise, SlowerLeadIsActuallyFollowed) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     activate(&controller, &vehicle);
     float gap = 60.0f;
@@ -552,7 +555,7 @@ TEST(AdaptiveCruise, SlowerLeadIsActuallyFollowed) {
 // 5초 넘게 빠르면 "SET-이 안 먹었다"로 보고 30초 물러났고, 페달을 계속 밟는 동안 5초마다 다시 걸었다.
 // 그래서 페달을 뗀 뒤 앞차에 붙는 동안에도 SET-이 나가지 않았다(2026-10-10 주행).
 TEST(AdaptiveCruise, PedalOverrideIsNotAMissedCommand) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     activate(&controller, &vehicle);
     double t = 0.0;
@@ -580,13 +583,12 @@ TEST(AdaptiveCruise, PedalOverrideIsNotAMissedCommand) {
     ASSERT_NEAR(output.maximum_speed_kph, 80.0f, 0.01f) << "페달로 달린 속도를 상한으로 굳히지 않는다";
 }
 
-// 고정형 크루즈는 SET-에 가속만 끊어 천천히 준다(K7 실측 약 0.15 m/s²). 그래서 앞차에 다가가는 속도를
-// 그 감속으로 원하는 차간 전에 없앨 수 있는 만큼(√(2·a·남은 거리))만 허용한다.
+// 앞차에 다가가는 속도는 deceleration_rate_kph_per_s로 원하는 차간 전에 없앨 수 있는 만큼(√(2·a·남은 거리))이다.
 TEST(AdaptiveCruise, ApproachSpeedRespectsTheCoastingDeceleration) {
-    auto target_for = [](float deceleration_kph_per_s) {
-        AdaptiveCruiseParams config;
-        config.deceleration_rate_kph_per_s = deceleration_kph_per_s;
-        AdaptiveCruiseController controller(config);
+    const auto target_for = [](float deceleration_kph_per_s) {
+        AdaptiveCruiseParams params = cruise_on();
+        params.deceleration_rate_kph_per_s = deceleration_kph_per_s;
+        AdaptiveCruiseController controller(params);
         Vehicle vehicle;
         vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
         activate(&controller, &vehicle);
@@ -595,14 +597,11 @@ TEST(AdaptiveCruise, ApproachSpeedRespectsTheCoastingDeceleration) {
         input.vision_lead_updated = true;
         input.vision_lead_valid = true;
         input.vision_lead_distance_m = 5.0f + 1.8f * vehicle.wheel_kph() / 3.6f + 8.0f;  // 원하는 차간 + 8 m
-        input.vision_lead_relative_speed_mps = 0.0f;
         return tick(&controller, input, &vehicle).target_speed_kph;
     };
-    const float coasting = target_for(0.5f);  // 실측
-    const float braking = target_for(5.0f);   // 브레이크가 있는 차라면
-    // 비례 보정은 0.25·8 = 2.0 m/s, 감속 한계는 √(2·0.139·8) = 1.49 m/s다
-    const float expected = (2.0f - std::sqrt(2.0f * 0.5f / 3.6f * 8.0f)) * 3.6f * 1.066f;
-    ASSERT_NEAR(braking - coasting, expected, 0.3f) << "약한 감속이면 앞차에 더 천천히 다가간다";
+    const auto kph = [](float closing_mps) { return 70.0f + closing_mps * 3.6f * 1.066f; };
+    EXPECT_NEAR(target_for(0.5f), kph(std::sqrt(2.0f * 0.5f / 3.6f * 8.0f)), 0.1f) << "감속이 한계다(1.49 m/s)";
+    EXPECT_NEAR(target_for(5.0f), kph(0.25f * 8.0f), 0.1f) << "비례 보정이 한계다";
 }
 
 // 차가 이미 줄고 있으면 설정 속도를 실제 속도보다 한참 아래로 보내지 않는다. 더 낮춰도 고정형 크루즈는
@@ -610,7 +609,7 @@ TEST(AdaptiveCruise, ApproachSpeedRespectsTheCoastingDeceleration) {
 // 차가 줄지 않으면(내리막, 버튼 유실) 계속 누른다.
 TEST(AdaptiveCruise, SetStaysNearTheSpeedWhileTheCarSlows) {
     auto run = [](bool responds, float *worst_gap_kph, float *final_set_kph) {
-        AdaptiveCruiseController controller;
+        AdaptiveCruiseController controller(cruise_on());
         Vehicle vehicle;
         vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
         activate(&controller, &vehicle);
@@ -643,7 +642,7 @@ TEST(AdaptiveCruise, SetStaysNearTheSpeedWhileTheCarSlows) {
 // 앞차 측정 잡음(거리 ±7 m, 상대속도 ±1.5 m/s)으로 목표가 매초 흔들려도 SET-/RES+를 번갈아 내지 않는다.
 // 예전에는 2026-10-10 18:34 주행 펄스의 36%가 3초 안에 방향을 바꿨고, 그사이 차가 앞차 쪽으로 빨라졌다.
 TEST(AdaptiveCruise, NoisyLeadDoesNotAlternateButtons) {
-    AdaptiveCruiseController controller;
+    AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
     activate(&controller, &vehicle);
     int flips = 0, previous = 0, last_button = 0;
@@ -675,11 +674,9 @@ TEST(AdaptiveCruise, RepositoryConfigLoads) {
     std::string error;
     ASSERT_TRUE(load_adaptive_cruise_params("params/adaptive_cruise.json", &config, &error)) << error.c_str();
     // 저장소 params/adaptive_cruise.json 기본값이 런타임 스키마와 같다
-    ASSERT_TRUE(config.enabled);
+    ASSERT_FALSE(config.enabled);
     ASSERT_NEAR(config.following_time_s, 1.8f, 0.001f);
     ASSERT_NEAR(config.standstill_gap_m, 5.0f, 0.001f);
-    ASSERT_NEAR(config.deceleration_rate_kph_per_s, 0.5f, 0.001f);
-    ASSERT_NEAR(config.command_interval_s, 1.0f, 0.001f);
 }
 
 }  // namespace

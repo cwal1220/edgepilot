@@ -10,7 +10,7 @@ from collections import deque
 from pathlib import Path
 from typing import Callable
 
-from .files import env_path, write_text_atomic
+from .files import write_text_atomic
 from .shm_channel import IpcReader, age_s, boottime_ns, topic_path
 from .state_layout import CAMERA_JPEG_HEADER_SIZE, CAMERA_JPEG_TOPIC, IMU_BATCH_SIZE, IMU_TOPIC
 
@@ -20,7 +20,7 @@ CAMERA_CHUNK = struct.Struct("<II")
 CAMERA_CHUNK_MAGIC = 0x314D4143
 GYRO_CHUNK_MAGIC = 0x31525947
 CAMERA_IDLE_S = 1.0
-# streamd(camera/stream_request.h)와 같은 변수로 바꿀 수 있다. streamd는 3초 동안 새 시각이 없으면 멈춘다.
+# streamd(camera/stream_request.h)는 3초 동안 새 시각이 없으면 멈춘다.
 CAMERA_REQUEST_PATH = "/dev/shm/edgepilot_camera_stream_request"
 CAMERA_REQUEST_PERIOD_S = 1.0
 CAMERA_MAX_AGE_S = 1.0  # 이보다 묵은 영상은 전에 보던 것이라 보내지 않는다
@@ -46,12 +46,11 @@ async def _gather_gyro(path: str, batches: deque) -> None:
         await asyncio.sleep(max(due, CAMERA_RETRY_S))
 
 
-async def camera_frames(path: str = topic_path(CAMERA_JPEG_TOPIC), request_path: Path | None = None,
+async def camera_frames(path: str = topic_path(CAMERA_JPEG_TOPIC), request_path: Path = Path(CAMERA_REQUEST_PATH),
                         idle_s: float = CAMERA_IDLE_S, stopping: Callable[[], bool] = lambda: False,
                         imu_path: str = topic_path(IMU_TOPIC)):
     """카메라 스트림. 보내는 동안(Wi-Fi가 느리면 오래) 나온 영상은 건너뛰고 늘 가장 새것을 보내며, 자이로 묶음은 빠짐없이
     영상보다 먼저 보낸다."""
-    request = request_path or env_path("EDGEPILOT_CAMERA_STREAM_REQUEST_PATH", CAMERA_REQUEST_PATH)
     reader = IpcReader(path, CAMERA_JPEG_HEADER_SIZE, whole=True)
     sent_seq = None
     requested_at = float("-inf")
@@ -62,7 +61,7 @@ async def camera_frames(path: str = topic_path(CAMERA_JPEG_TOPIC), request_path:
         while not stopping():
             now = time.monotonic()
             if now - requested_at >= CAMERA_REQUEST_PERIOD_S:
-                write_text_atomic(request, f"{boottime_ns()}\n")
+                write_text_atomic(request_path, f"{boottime_ns()}\n")
                 requested_at = now
             while batches:
                 batch = batches.popleft()

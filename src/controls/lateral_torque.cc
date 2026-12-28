@@ -12,29 +12,28 @@
 namespace {
 
 constexpr float kFrictionThreshold = 0.2f;
-// 저크 선행 마찰: 0.19s 앞의 요청 저크를 1.2Hz LP로 걸러 미리 반영한다.
-constexpr int kJerkLookaheadFrames = 19;
+// 저크 선행 마찰: 비교하는 요청보다 0.19s 뒤에 낸 요청의 저크를 1.2Hz LP로 걸러 미리 반영한다.
+constexpr int kJerkLookaheadTicks = 19;
 constexpr float kJerkGain = 0.3f;
 constexpr float kJerkFilterAlpha = 1.0f / (1.0f + 1.0f / (2.0f * kPiF * 1.2f * kDtCtrlF));
-// openpilot INTERP_SPEEDS. 저속 이득은 이 곡선이 담당하고 LOW_SPEED_Y 곡률항은
-// 쓰지 않는다(상류 PR #36364). 마지막 점만 파라미터(torque_kp)다.
-constexpr float kKpSpeedsMps[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 7.5f, 10.0f, 15.0f, 30.0f};
-constexpr float kKpValues[] = {250.0f, 120.0f, 65.0f, 30.0f, 11.5f, 5.5f, 3.5f, 2.0f};
-// 저속 떨림 대책. 20~50 km/h 직선에서 핸들이 약 2 Hz로 떨렸다: 요청 곡률은 평평한데 P항과 마찰 보상이 조향각을
-// 되밀고, 그 요청이 토크 변화율 한계(3/7)에 걸려 늦게 나가 루프가 스스로 돈다. 핸들이 가벼운 저속일수록 루프 이득이
-// 크다. 마찰 보상 deadzone과 직선 이득 배율을 저속에만 건다(params/README.md의 Low-speed wheel shake).
-// 조향각 deadzone은 횡가속으로 v^2에 비례해 커진다. 그대로 두면 80 km/h 위에서 마찰 보상의 90%가 사라지므로
-// 40 km/h부터 줄여 60 km/h에서 끈다.
+// openpilot INTERP_SPEEDS와 KP_INTERP. 저속 이득은 이 곡선이 담당하고 LOW_SPEED_Y 곡률항은 쓰지 않는다(상류 PR #36364).
+float scheduled_kp(float speed_mps, float kp_top) {
+    constexpr float speeds_mps[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 7.5f, 10.0f, 15.0f, 30.0f};
+    const float gains[] = {250.0f, 120.0f, 65.0f, 30.0f, 11.5f, 5.5f, 3.5f, 2.0f, kp_top};
+    return interp(speed_mps, speeds_mps, gains, 9);
+}
+// 저속 떨림 대책. 저속 직선에서는 P항과 마찰 보상이 되미는 토크가 변화율 한계(3/7)에 걸려 늦게 나가 루프가 약 2 Hz로
+// 스스로 돈다. 마찰 보상 deadzone과 직선 이득 배율을 저속에만 건다(docs/lateral-control.md의 Low-speed wheel shake).
+// 조향각 deadzone은 횡가속으로 v^2에 비례해 커져 고속에서는 마찰 보상을 지우므로 40 km/h부터 줄여 60 km/h에서 끈다.
 constexpr float kDeadzoneFullSpeedMps = 40.0f / 3.6f;
 constexpr float kDeadzoneOffSpeedMps = 60.0f / 3.6f;
 // 직선 이득 배율은 10 m/s까지 다 쓰고 15 m/s에서 1로 돌린다.
 constexpr float kStraightKpFullSpeedMps = 10.0f;
 constexpr float kStraightKpOffSpeedMps = 15.0f;
-// 요청 곡률(지금 요청과 지연 비교 대상 중 큰 쪽)이 이보다 작으면 직선, kTurnCurvature 위면 회전이라 배율이 1이다.
-// 저속 회전은 P항이 토크 대부분을 낸다(10~30 km/h 회전에서 |P| 평균 312~646, FF 78~103).
+// 요청 곡률(지금 요청과 지연 비교 대상 중 큰 쪽)이 이보다 작으면 직선, kTurnCurvature 위면 회전이라 배율이 1이다: 저속
+// 회전은 P항이 토크 대부분을 낸다.
 constexpr float kStraightCurvature = 0.003f;
 constexpr float kTurnCurvature = 0.008f;
-constexpr float kGravity = 9.81f;
 
 // 차로 유지 법칙의 토크(inverse_torque)가 되돌리는 핸들 플랜트. 토크 384(raw)가 만드는 조향각의 횡가속(m/s²)은 속도에
 // 따라 다르고, 도로 기울기의 0.71배와 -0.11 m/s²가 더해지며, 마찰은 횡가속의 25 %와 토크 3이다(2026-12-24 녹화에서
@@ -77,21 +76,6 @@ InverseGains inverse_gains(float speed_mps) {
             mix(a.p_limit, b.p_limit)};
 }
 
-// openpilot KP_INTERP. 마지막 점만 파라미터라 interp를 펼쳐 쓴다.
-float scheduled_kp(float speed_mps, float kp_top) {
-    constexpr int n = static_cast<int>(sizeof(kKpSpeedsMps) / sizeof(kKpSpeedsMps[0]));
-    if (speed_mps <= kKpSpeedsMps[0]) return kKpValues[0];
-    if (speed_mps >= kKpSpeedsMps[n - 1]) return kp_top;
-    for (int i = 1; i < n; ++i) {
-        if (speed_mps <= kKpSpeedsMps[i]) {
-            const float hi_y = i == n - 1 ? kp_top : kKpValues[i];
-            const float p = (speed_mps - kKpSpeedsMps[i - 1]) / (kKpSpeedsMps[i] - kKpSpeedsMps[i - 1]);
-            return kKpValues[i - 1] + p * (hi_y - kKpValues[i - 1]);
-        }
-    }
-    return kp_top;
-}
-
 float apply_deadzone(float error, float deadzone) {
     if (error > deadzone) return error - deadzone;
     if (error < -deadzone) return error + deadzone;
@@ -120,13 +104,12 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     // 얼리면 다시 결합한 뒤 첫 delay 구간에 낡은 요청과 비교되어 토크가 튄다.
     request_head_ = (request_head_ + 1) % kRequestBufferLen;
     lat_accel_request_[request_head_] = std::isfinite(desired_lat_accel) ? desired_lat_accel : 0.0f;
-    // 상류: delay_frames = int(clip(lat_delay / dt + 1, 1, buffer_len))
-    const int delay_frames = clamp_int(static_cast<int>(in.lat_delay_s / kDtCtrlF) + 1, 1, kRequestBufferLen);
-    const float expected_lat_accel = request_before(delay_frames - 1);
-
-    const int lookahead_back = clamp_int(delay_frames - 1 - kJerkLookaheadFrames, 1, kRequestBufferLen - 2);
-    const float raw_jerk =
-        (request_before(lookahead_back - 1) - request_before(lookahead_back + 1)) / (2.0f * kDtCtrlF);
+    // 상류: delay_frames = int(clip(lat_delay / dt + 1, 1, buffer_len)), 비교하는 요청은 [-delay_frames]
+    const float compare_delay_s = params.torque_compare_delay > 0.0f ? params.torque_compare_delay : in.path_delay_s;
+    const int compare_ticks = std::min(static_cast<int>(compare_delay_s / kDtCtrlF), kRequestBufferLen - 1);
+    const float expected_lat_accel = request_before(compare_ticks);
+    const int jerk_ticks = std::max(compare_ticks - kJerkLookaheadTicks, 1);
+    const float raw_jerk = (request_before(jerk_ticks - 1) - request_before(jerk_ticks + 1)) / (2.0f * kDtCtrlF);
     jerk_filtered_ += kJerkFilterAlpha * (raw_jerk - jerk_filtered_);
 
     // 오차는 횡가속도만으로 낸다. 저속 보강은 LOW_SPEED_Y 곡률항이 아니라
@@ -140,7 +123,7 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     if (!in.active) {  // 비활성(컨트롤러를 끈 것 포함)
         // 상류(#24606)는 적분기를 지우지 않지만 여기서는 지운다. 남긴 적분이 정차 뒤 출발에서 차선 중심 오차를 키웠다
         // (docs/lateral-control.md의 Integrator).
-        p_ = i_ = f_ = 0.0f;
+        i_ = 0.0f;
         normalized_output_ = 0.0f;
         feedforward_ = 0.0f;
         active_ticks_ = 0;
@@ -148,33 +131,27 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
         inverse_i_ = 0.0f;
         return 0;
     }
-    // 조향을 다시 시작한 뒤 지연 틱 수 동안 비교 대상은 쉬는 동안 버퍼에 넣은 요청(측정 곡률, LateralController)이라
-    // 조향의 응답이 아니다. 그 오차는 쓰지 않고 피드포워드만 낸다(P·I·마찰 0). 85도 일시정지가 15도에서 풀릴 때 비교
-    // 대상은 조금 전 핸들이 약 45도였을 때의 곡률이라, 계획은 직진인데 P가 회전 쪽으로 밀었다(운전자는 반대로 잡고
-    // 있었다. params/README.md의 Steering angle and LKAS fault protection).
+    // 조향을 다시 시작한 뒤 비교 지연 동안 비교 대상은 쉬는 동안 버퍼에 넣은 요청(측정 곡률, LateralController)이라
+    // 조향의 응답이 아니다. 그 오차를 쓰면 회전에서 펴는 핸들을 다시 회전 쪽으로 밀므로 피드포워드만 낸다(P·I·마찰 0,
+    // docs/lateral-control.md의 Torque controller).
     if (active_ticks_ < kRequestBufferLen) ++active_ticks_;
-    ignores_error_ = active_ticks_ < delay_frames;
+    ignores_error_ = active_ticks_ <= compare_ticks;
     const float control_error = ignores_error_ ? 0.0f : error;
 
     // 상류처럼 deadzone 조향각을 차량 모델 곡률(학습 SR·강성)로 바꿔 횡가속으로 쓴다. 저속에만 건다(속도가 NaN이면
     // interp가 0을 준다). 상류 apply_center_deadzone은 안쪽만 0으로 하고 밖은 그대로 두지만, 여기는 밖에서 deadzone만큼
     // 줄여(apply_deadzone) 경계에서 마찰 보상이 끊기지 않는다.
-    const float deadzone_deg = params.steering_angle_deadzone_deg *
-                               interp(speed_mps, {kDeadzoneFullSpeedMps, kDeadzoneOffSpeedMps}, {1.0f, 0.0f});
+    const float deadzone_deg =
+        interp(speed_mps, {kDeadzoneFullSpeedMps, kDeadzoneOffSpeedMps}, {params.steering_angle_deadzone_deg, 0.0f});
     const float curvature_deadzone =
         deadzone_deg > 0.0f ? std::fabs(model.curvature(deg_to_rad(deadzone_deg), speed_mps)) : 0.0f;
     const float lat_accel_deadzone = curvature_deadzone * speed_sq;
 
     const TorqueTuning tuning = torque_tuning(params, live);
     float feedforward = desired_lat_accel;
-    // 상수 편향(offset)은 FF에서 뺀다. bank = -g*sin(도로기울기)이므로
-    // 중력의 횡가속 기여(-bank)를 빼려면 bank를 더한다 (2026-08-30 부호 수정)
+    // 상류처럼 상수 편향과 학습한 도로 롤의 몫(roll·g)을 FF에서 뺀다
     feedforward -= tuning.lat_accel_offset;
-    // 학습 롤을 쓰면 상류처럼 roll·g를 빼고, 같은 몫인 편향 추정은 쓰지 않는다
-    if (live.vehicle_learned)
-        feedforward -= live.roll_rad * kGravity;
-    else if (params.live_bank_compensation)
-        feedforward += in.road_bank_lat_accel;
+    if (live.vehicle_learned) feedforward -= live.roll_rad * kGravityF;
     // opendbc get_friction: 토크 공간 마찰 계수를 latAccelFactor로 횡가속 공간에 옮긴다
     const float friction = tuning.friction * tuning.lat_accel_factor;
     feedforward += interp(apply_deadzone(control_error + kJerkGain * jerk_filtered_, lat_accel_deadzone),
@@ -195,7 +172,7 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     if (!std::isfinite(error) || !std::isfinite(feedforward) || !std::isfinite(kp) ||
         !std::isfinite(tuning.lat_accel_factor) || tuning.lat_accel_factor <= 0.0f) {
         ++nonfinite_ticks_;
-        p_ = i_ = f_ = 0.0f;
+        i_ = 0.0f;
         normalized_output_ = 0.0f;
         feedforward_ = 0.0f;
         return 0;
@@ -213,7 +190,7 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     // 끈 뒤에도 돌려주는 동안(몫이 남아 있는 동안)은 섞는다
     const float share = in.lane_keeping_share;
     if (params.lane_keeping_law || share > 0.0f) {
-        const float inverse = inverse_torque(in, params, actual_lat_accel, freeze_integrator, output_limit, pid_torque);
+        const float inverse = inverse_torque(in, actual_lat_accel, freeze_integrator, output_limit, pid_torque);
         output_torque += share * (inverse - pid_torque);
         // PID는 자기 몫만큼만 스스로 적분한다. 법칙의 몫까지 적분하면 자신이 지우지 못하는 오차가 쌓인다
         if (share > 0.0f)
@@ -230,15 +207,13 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     return static_cast<int>(std::nearbyint(normalized_output_ * static_cast<float>(kHyundaiSteerMax)));
 }
 
-float TorqueController::inverse_torque(const Input &in, const SteeringParams &params, float actual_lat_accel,
-                                       bool freeze_integrator, float limit, float pid_torque) {
+float TorqueController::inverse_torque(const Input &in, float actual_lat_accel, bool freeze_integrator, float limit,
+                                       float pid_torque) {
     const InverseGains gains = inverse_gains(in.speed_mps);
     const float plant = plant_lat_accel(in.speed_mps);
     const float slope = (request_before(0) - request_before(2)) / (2.0f * kDtCtrlF);
     inverse_slope_ += kDtCtrlF / (kInverseSlopeFilterS + kDtCtrlF) * (slope - inverse_slope_);
-    const float road_lat_accel = in.live.vehicle_learned         ? in.live.roll_rad * kGravity
-                                 : params.live_bank_compensation ? -in.road_bank_lat_accel
-                                                                 : 0.0f;
+    const float road_lat_accel = in.live.vehicle_learned ? in.live.roll_rad * kGravityF : 0.0f;
     const float load = request_before(0) - kPlantRoll * road_lat_accel - kPlantOffset;
     const float friction = (kPlantFrictionShare * std::fabs(load) + kPlantFrictionTorque * plant) * gains.friction *
                            clamp_float(inverse_slope_ / kInverseFrictionSlope, -1.0f, 1.0f);
@@ -284,7 +259,7 @@ float VehicleModel::curvature(float steering_angle_rad, float speed_mps) const {
 }
 
 float VehicleModel::roll_compensation(float speed_mps) const {
-    return kGravity * roll_rad / ((1.0f / slip_factor) - speed_mps * speed_mps);
+    return kGravityF * roll_rad / ((1.0f / slip_factor) - speed_mps * speed_mps);
 }
 
 float VehicleModel::curvature_at_angle(float speed_mps, float steering_angle_deg) const {
@@ -295,24 +270,15 @@ float VehicleModel::curvature_at_angle(float speed_mps, float steering_angle_deg
 }
 
 // 현재 조향각·속도에서 차량 모델로 실제 곡률을 낸다(상류 controlsd self.curvature, 현대·기아와 같음). 상류처럼
-// 속도와 무관하게 계산하므로 정차 중에도 핸들 각도의 곡률이 나온다. ESP12 요레이트 곡률은 주행 로그(curveYaw)에
-// 남기려고 함께 계산한다.
+// 속도와 무관하게 계산하므로 정차 중에도 핸들 각도의 곡률이 나온다. ESP12 요레이트 곡률도 함께 낸다.
 float TorqueController::estimate_actual_curvature(float speed_mps, float steering_angle_deg, const VehicleModel &model,
                                                   float yaw_rate_rad_s, bool yaw_rate_valid) {
-    actual_curvature_vm_ = 0.0f;
     actual_curvature_yaw_ = 0.0f;
     if (!std::isfinite(speed_mps)) return 0.0f;  // 바퀴 속도가 끊겼다(조향각·요레이트는 정수 CAN 값이다)
-    const float actual_curvature_vm = model.curvature_at_angle(speed_mps, steering_angle_deg);
-    actual_curvature_vm_ = actual_curvature_vm;
-    float actual_curvature_yaw = actual_curvature_vm;
-    if (yaw_rate_valid) {
-        // K7 ESP12 YAW_RATE는 제어 관례와 부호가 반대라 반전한다. 2026-08-15
-        // 실차 수동 주행의 커브 53샘플에서 curveVm/curveYaw 부호가 96% 반대,
-        // 크기 비율 평균 1.15로 확인했다.
-        actual_curvature_yaw = -yaw_rate_rad_s / std::max(speed_mps, 1e-3f);
-    }
-    actual_curvature_yaw_ = actual_curvature_yaw;
-    return actual_curvature_vm;
+    const float curvature = model.curvature_at_angle(speed_mps, steering_angle_deg);
+    // K7 ESP12 YAW_RATE는 제어 관례와 부호가 반대다
+    actual_curvature_yaw_ = yaw_rate_valid ? -yaw_rate_rad_s / std::max(speed_mps, 1e-3f) : curvature;
+    return curvature;
 }
 
 TorqueController::TorqueTuning TorqueController::torque_tuning(const SteeringParams &params,
@@ -328,8 +294,7 @@ TorqueController::TorqueTuning TorqueController::torque_tuning(const SteeringPar
 // PID 한 스텝을 계산한다.
 float TorqueController::pid_update(float error, float feedforward, bool freeze_integrator, float kp, float ki,
                                    float limit) {
-    p_ = kp * error;
-    f_ = feedforward;
+    const float p = kp * error;
     // 한계가 줄었으면(steer_torque_max를 낮춤, 학습한 토크 배율이 줄어듦) 적분기도 그 안으로 넣는다. 아래 windup
     // 방지는 한계에 걸린 동안 적분기를 그대로 두므로, 넣지 않으면 옛 한계 근처의 적분기가 출력을 새 한계에 더 오래
     // 붙잡는다. 한계가 그대로면 적분기는 이미 그 안이라 바뀌지 않는다.
@@ -337,10 +302,10 @@ float TorqueController::pid_update(float error, float feedforward, bool freeze_i
     if (!freeze_integrator) {
         const float i = i_ + ki * kDtCtrlF * error;
         // 이미 한계에 걸려 있으면 그 방향으로는 더 감지 않는다(상류 "Don't allow windup if already clipping")
-        const float test_control = p_ + i + f_;
+        const float test_control = p + i + feedforward;
         const float i_upper = test_control > limit ? i_ : limit;
         const float i_lower = test_control < -limit ? i_ : -limit;
         i_ = std::min(std::max(i, i_lower), i_upper);  // np.clip
     }
-    return clamp_float(p_ + i_ + f_, -limit, limit);
+    return clamp_float(p + i_ + feedforward, -limit, limit);
 }

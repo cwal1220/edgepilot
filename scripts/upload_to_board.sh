@@ -35,11 +35,13 @@ runtime_files=(
   "${BIN_DIR}/locationd"
   "${BIN_DIR}/gpsd"
   "${BIN_DIR}/streamd"
+  "${BIN_DIR}/obdd"
+  "${BIN_DIR}/pandad"
+  "${BIN_DIR}/panda_flash"
+  "${BIN_DIR}/replayd"
   scripts/manager.py
   scripts/requirements-web-console.txt
 )
-[ -x "${BIN_DIR}/pandad" ] && runtime_files+=("${BIN_DIR}/pandad")
-[ -x "${BIN_DIR}/panda_flash" ] && runtime_files+=("${BIN_DIR}/panda_flash")
 param_files=(calibration.json adaptive_cruise.json steering.json recording.json display.json)
 
 for file in "${runtime_files[@]}" "$AXMODEL" scripts/web_console/__main__.py; do

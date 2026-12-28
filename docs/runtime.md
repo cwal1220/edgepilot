@@ -49,11 +49,11 @@ What `overlayd` draws is in [HUD](hud.md), and what `recordd` writes is in
 ### Start the runtime
 
 ```sh
-python3 /root/edgepilot/manager.py [supercombo.axmodel]
+python3 /root/edgepilot/manager.py
 ```
 
 The manager changes to its own directory, so it can be started from anywhere.
-With no argument it runs `EDGEPILOT_MODEL`, else the driving model chosen on
+It runs `EDGEPILOT_MODEL`, else the driving model chosen on
 the web console's Steering tab (`params/driving_model.json`, `{"model":
 "<name>"}` = `models/<name>.axmodel`; a new choice restarts only `modeld`,
 and a model `modeld` keeps exiting with falls back to the default; the model
@@ -63,8 +63,8 @@ model it ran), else
 `models/supercombo.axmodel`, with K7 control and the FastAPI web console on.
 `pandad` starts only with `EDGEPILOT_ENABLE_PANDA=1`, which the boot service
 sets, and then transmits by
-default (`EDGEPILOT_PANDA_TX=1`). Every setting can be overridden with its
-environment variable; see [Runtime options](runtime-options.md).
+default (`EDGEPILOT_PANDA_TX=1`). The other environment variables are in
+[Runtime options](runtime-options.md).
 
 Stop it with Ctrl-C or `SIGTERM`: children get `SIGTERM`, then `SIGKILL` after
 3 s; `recordd` gets 8 s to move the rest of the recording to the SD card.
@@ -125,10 +125,8 @@ flowchart TB
 ```
 
 `imud`, `locationd`, `gpsd`, `pandad` and `obdd` are never started in rehearsal
-mode. Otherwise `pandad` starts only with `EDGEPILOT_ENABLE_PANDA=1`,
-`controlsd` and the web console only when they are enabled, `obdd` with
-`controlsd`, and `streamd` with the web console. Binaries that are not installed
-are skipped.
+mode, and `pandad` only with `EDGEPILOT_ENABLE_PANDA=1`. Binaries that are not
+installed are skipped.
 
 ### Restarts
 
@@ -166,18 +164,12 @@ The processes are described in the order data passes through them.
 ### `manager.py`
 
 - stops the stock UI (`systemctl stop launcher.service`) and any app under
-  `/maixapp/apps/`, which cost about 30% CPU and hold the camera and NPU, unless
-  `EDGEPILOT_STOP_LAUNCHER=0`
+  `/maixapp/apps/`, which cost about 30% CPU and hold the camera and NPU
 - with `EDGEPILOT_ENABLE_PANDA=1`, switches the USB-C port to host mode
   (`/sys/class/usb_role/8000000.dwc3-role-switch/role`) and restores the
   previous role on exit; `EDGEPILOT_USB_ROLE=host|device` instead fixes the
   role at start and leaves it (the boot service sets `host`)
-- starts, in this order: `camerad`, `modeld`, `imud`, `locationd` and `gpsd`
-  (not in rehearsal mode), then `pandad` (not in rehearsal mode), `controlsd`,
-  `obdd` (with `controlsd`, not in rehearsal mode), and the web console and
-  `streamd` when enabled; `overlayd` and `recordd` start once `camerad` has run
-  for 1.5 s (opening VI resets the AX pools); binaries that are not installed
-  are skipped ([Start order](#start-order))
+- starts the processes in a fixed order ([Start order](#start-order))
 - restarts a process 1 s after it exits ([Restarts](#restarts)); each C++
   daemon's first log line names its build, as in
   `modeld: edgepilot v0.0.4-6-g1a2b3c4`
@@ -255,16 +247,15 @@ The processes are described in the order data passes through them.
   IMU input it publishes nothing and waits
 - saves the lagd estimate to `params/live_delay.json` every 60 s and on exit,
   and resumes it at start, as openpilot's lagd does, unless the file is from
-  another cache version, its status is invalid, or its estimate or block count
-  is out of range; such a file is deleted. A changed `steer_actuator_delay`
-  does not discard it
+  another cache version or its status is invalid; such a file is deleted. A
+  changed `steer_actuator_delay` does not discard it
 - is not started in rehearsal mode
 
 ### `gpsd`
 
-- reads the GPS module's NMEA on UART2 (`/dev/ttyS2`, 115200 8N1;
-  `EDGEPILOT_GPS_PORT`): GGA, RMC and GST as saved in the module's flash
-  (it also sends GSA, GSV and its antenna state, which `gpsd` skips)
+- reads the GPS module's NMEA on UART2 (`/dev/ttyS2`, 115200 8N1): GGA, RMC and
+  GST as saved in the module's flash (it also sends GSA, GSV and its antenna
+  state, which `gpsd` skips)
 - publishes one fix a second to `/dev/shm/edgepilot_gps_location`, a burst
   without a fix too (`kGpsNoFix`), the only process that writes it; `recordd`
   records each as a `GpsLocation` record and `overlayd` shows it. No control
@@ -285,8 +276,8 @@ The processes are described in the order data passes through them.
   (`controlState.hud_flags` bits 18 left and 19 right: for a web-console lane
   change, while it waits and until it ends) through the car's gateway with UDS
   ([Turn signal](lateral-control.md#turn-signal))
-- reads the ELM327 on `/dev/rfcomm0` (`EDGEPILOT_ELM327_PORT`), which
-  `edgepilot-elm327.service` keeps connected
+- reads the ELM327 on `/dev/rfcomm0`, which `edgepilot-elm327.service` keeps
+  connected
   ([The ELM327 link](board-setup.md#the-elm327-link)); when it is missing or
   does not answer it tries again 2 s after each attempt, and a link that drops
   (seen even while idle) or stops answering is closed and reopened (the gateway
@@ -306,7 +297,6 @@ The processes are described in the order data passes through them.
 
 ### `controlsd` (K7 controller)
 
-- enabled by default (`EDGEPILOT_ENABLE_CONTROL=1`)
 - runs the openpilot-compatible lane planner and lateral MPC in the tick that
   receives the model, with the KIA K7 YG HEV torque controller and
   `LKAS11`/`CLU11`/`MDPS12` packer at 100 Hz; the planner smooths the ego lane
@@ -336,8 +326,7 @@ The processes are described in the order data passes through them.
 
 ### `pandad` (optional)
 
-- started only with `EDGEPILOT_ENABLE_PANDA=1`, when built with
-  `-DEDGEPILOT_BUILD_PANDA=ON` (the default)
+- started only with `EDGEPILOT_ENABLE_PANDA=1`
 - connects to the Panda over `libusb`, publishes compact Panda health and
   ordered CAN receive batches, and can relay ordered `sendcan` batches
 - runs like upstream `pandad`: the main loop reads every CAN frame the Panda
@@ -355,9 +344,8 @@ The processes are described in the order data passes through them.
   `/dev/shm/edgepilot_panda_status.json` for the web console
 - flashes the Panda when the web console asks:
   `/dev/shm/edgepilot_panda_flash` holds the version to write, and `pandad`
-  writes the installed image (`EDGEPILOT_PANDA_FIRMWARE`) only if it is that
-  version and the car is parked. See
-  [Panda firmware](../firmware/panda/README.md)
+  writes the installed image only if it is that version and the car is parked.
+  See [Panda firmware](../firmware/panda/README.md)
 
 ### `overlayd`
 
@@ -392,10 +380,10 @@ The processes are described in the order data passes through them.
 
 ### `web_console`
 
-- started when `EDGEPILOT_ENABLE_WEB_CONSOLE` is on (by default, whenever
-  control is enabled) as `python3 -m web_console`
+- runs as `python3 -m web_console`
 - reads the model, control, learner, localization and manager states, and
-  writes the Panda flash and calibration reset requests to `/dev/shm`
+  writes the requests for a lane change, a calibration reset, a Panda flash and
+  the camera view to `/dev/shm`
 - see [Web console](runtime-options.md#web-console)
 
 ### `streamd`
@@ -521,7 +509,7 @@ behind a seqlock; a queue holds up to 64 CAN batches in order. In rehearsal,
 | `edgepilot_record_frame` | `RoadAiFrame` | latest | `modeld` | `recordd`, `streamd` |
 | `edgepilot_camera_jpeg` | `CameraJpegHeader` and a JPEG | latest | `streamd` | web console |
 | `edgepilot_model_state` | `ModelState` | latest | `modeld` | `controlsd`, `locationd`, `overlayd`, `recordd`, web console |
-| `edgepilot_control_state` | `ControlState` | latest | `controlsd` | `modeld`, `locationd`, `overlayd`, `recordd`, `pandad` (flashing check), web console |
+| `edgepilot_control_state` | `ControlState` | latest | `controlsd` | `modeld`, `locationd`, `overlayd`, `recordd`, `pandad` (flashing check), `obdd`, web console |
 | `edgepilot_learner_state` | `LearnerState` | latest | `controlsd` | `overlayd`, `recordd`, web console |
 | `edgepilot_can` | `CanBatch` | queue | `pandad` | `controlsd` |
 | `edgepilot_sendcan` | `CanBatch` | queue | `controlsd` | `pandad` |

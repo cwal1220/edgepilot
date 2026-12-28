@@ -8,7 +8,6 @@
 // --steering route/params/steering.json: 녹화 당시 파라미터(사전값·지연·토크 튜닝).
 //   없으면 코드 기본값이라 보드와 다를 수 있다.
 // --vehicle-json route/params/live_parameters.json: paramsd 저장값으로 시작한다(보드와 같게).
-// --metric-from N: 곡률 대조를 0부터 센 N번 이벤트 파일부터 센다(앞 파일로 학습을 수렴시킬 때).
 // 끝에 결합 직진 구간의 조향각 기반 곡률(학습값 차량 모델) − 요레이트 곡률 평균을 출처별로 출력한다.
 #include "car/speed_filter.h"
 #include "car/vehicle_can.h"
@@ -37,14 +36,11 @@
 int main(int argc, char **argv) {
     std::string outputs_path, torque_outputs_path, torque_cache_path;
     std::string steering_path, vehicle_json_path;
-    long metric_from_file = 0;  // 곡률 대조를 이 번호 파일부터만 센다(앞 파일은 학습 수렴용)
     VehicleParamsOptions options;
     std::vector<std::string> events;
     ArgReader args(argc, argv);
     while (args.next()) {
-        if (args.is("--metric-from"))
-            args.read(&metric_from_file, 0);
-        else if (args.is("--upstream-schedule"))
+        if (args.is("--upstream-schedule"))
             options.car_state_every_tick = false;
         else if (args.is("--outputs"))
             outputs_path = args.value();
@@ -66,7 +62,7 @@ int main(int argc, char **argv) {
                      "usage: %s [--upstream-schedule] [--outputs out.csv] [--torque-outputs tout.csv] "
                      "[--torque-cache c.bin] "
                      "[--steering steering.json] [--vehicle-json live_parameters.json] "
-                     "[--metric-from N] <events.bin...>\n",
+                     "<events.bin...>\n",
                      argv[0]);
         return 2;
     }
@@ -116,11 +112,10 @@ int main(int argc, char **argv) {
     double latest_can_s = 0.0;
     long publishes = 0, active_ticks = 0, ticks = 0;
     double first_t = -1.0, last_t = 0.0;
-    // 레코드는 기록 시각 순으로 읽는다(RouteEvents). 곡률 대조는 레코드가 든 파일 번호로 고른다.
+    // 레코드는 기록 시각 순으로 읽는다(RouteEvents).
     RouteEvents route_events(events);
     TimeOrderedEvents::Record record;
     while (route_events.next(&record)) {
-        const bool count_metric = record.file >= static_cast<size_t>(metric_from_file);
         const EventRecordHeader &rh = record.header;
         const RecordType type = record_type(rh);
         const std::vector<char> &buf = record.payload;
@@ -152,16 +147,16 @@ int main(int argc, char **argv) {
             learners.set_localizer(use, sample);
         }
         // controlsd처럼 컨트롤러가 거른 vEgo를 준다(상류 carState.vEgo)
-        const double v_ego = speed_filter.update(vehicle_speed_kph(vehicle, now_s, kVehicleStateTimeoutS) / 3.6);
+        const double v_ego = speed_filter.update(vehicle_speed_kph(vehicle, now_s) / 3.6);
         const bool lat_active = recorded_lat_active(cs);
         // 신선도도 컨트롤러와 같은 판정이다(LateralControlOutput::vehicle_fresh·esp12_fresh)
-        learners.update(vehicle, now_s, vehicle_state_fresh(vehicle, now_s, kVehicleStateTimeoutS),
+        learners.update(vehicle, now_s, vehicle_state_fresh(vehicle, now_s),
                         signal_time_fresh(vehicle.esp12_time_s, now_s, kVehicleStateTimeoutS), v_ego, lat_active,
                         cs.apply_torque);
 
         const VehicleParamsInput &in = learners.last_vehicle_input();
         const LiveLateralParams live = learners.live();
-        if (count_metric && cs.active && in.inputs_fresh && in.yaw_rate_valid && in.speed_mps > 12.0 &&
+        if (cs.active && in.inputs_fresh && in.yaw_rate_valid && in.speed_mps > 12.0 &&
             std::fabs(cs.desired_curvature) < 3e-4f && live.vehicle_learned) {
             const double angle_curv = VehicleModel::make(sp, live).curvature_at_angle(
                 static_cast<float>(in.speed_mps), static_cast<float>(in.steering_angle_deg));

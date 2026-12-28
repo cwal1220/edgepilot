@@ -90,7 +90,6 @@ private:
 
 // locationd의 deviceMotion(livePose)에 해당하는 출력. 모두 기기 좌표계, 표준편차 포함.
 struct LivePoseEstimate {
-    double t = 0.0;
     std::array<double, 3> orientation_ned{}, orientation_ned_std{};
     std::array<double, 3> velocity_device{}, velocity_device_std{};
     std::array<double, 3> angular_velocity_device{}, angular_velocity_device_std{};

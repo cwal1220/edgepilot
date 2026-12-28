@@ -3,11 +3,11 @@
 // LateralController의 틱 입력 둘: LateralPlanner(횡방향 MPC와 차로 유지 법칙)가 만드는 횡방향 계획(LateralTarget,
 // 생산자는 controlsd의 플래너 하나뿐이다)과 모델 plan의 조향 가용성(PathAvailability).
 
+#include "common/model_output.h"  // kTrajectorySize, Desire
+
 #include <cstdint>
 
 constexpr int kLateralControlN = 17;
-// 모델 plan 시각 격자 전체(model_t_idx(0..32), 10 s까지). kTrajectorySize와 같다(drive_helpers.h가 확인한다).
-constexpr int kLateralModelPsiN = 33;
 
 // 차선 변경 단계(상류 LaneChangeState, planning/desire_helper가 정한다). 정수 값은 ControlState·HUD 플래그에 그대로
 // 쓰인다.
@@ -16,15 +16,6 @@ enum class LaneChangeState : int {
     PreLaneChange = 1,  // 깜빡이를 켰고 운전자가 핸들을 밀기를 기다린다
     Starting = 2,       // 변경 중: 차선선을 빼며 모델 desire를 준다
     Finishing = 3,      // 끝나 가는 중: 차선선을 되돌린다
-};
-
-// 모델 desire 입력(0.9.4·master DESIRES).
-enum class Desire : int {
-    None = 0,
-    TurnLeft = 1,
-    TurnRight = 2,
-    LaneChangeLeft = 3,
-    LaneChangeRight = 4,
 };
 
 // 모델 plan을 조향 가용성 gate로만 환산한 것(control_holds.h path_from_model_state). 목표 곡률은 MPC(LateralTarget)가
@@ -46,7 +37,7 @@ struct LateralTarget {
     bool mpc_solution_valid = false;
     // 이 계획이 모델 경로(plan 방향각)에서 왔다: Laneless 모드이거나, Lane 모드에서 차선이 흐려 모델 경로로 간
     // 구간이다. 설정(SteeringParams::laneless_mode)과 다르다. Laneless 모드가 왼쪽 포켓에서 차선 경로를 섞는 동안에도
-    // 참이다(LaneSplitConfig::laneless, 섞은 몫은 lane_d_prob).
+    // 참이다(섞은 몫은 lane_d_prob).
     bool uses_model_path = false;
     float target_y_m = 0.0f;
     Desire desire = Desire::None;
@@ -66,8 +57,8 @@ struct LateralTarget {
     // 전체로 담는다. psis는 2.5 s까지라 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m)가 이것을 읽는다.
     // 앞 kLateralControlN개는 psis와 같다.
     bool has_model_psis = false;
-    float model_psis[kLateralModelPsiN] = {};
-    // 차선 관측값(lane_d_prob 말고는 로그 전용). 모델 좌표계(+y=오른쪽), 오프셋 미적용.
+    float model_psis[kTrajectorySize] = {};
+    // 차선 관측값(lane_d_prob 말고는 로그 전용). 모델 좌표계(+y=오른쪽).
     float lane_left_y_m = 0.0f;
     float lane_right_y_m = 0.0f;
     float lane_width_m = 0.0f;
@@ -78,7 +69,7 @@ struct LateralTarget {
     // 경로에서 차선의 몫(0~1). 모델 경로(uses_model_path)면 0이고, Laneless 모드가 왼쪽 포켓에서 차선 경로를 섞는
     // 동안만 0보다 크다. 읽기 앞섬(drive_helpers.h의 path_read_lead)도 이것을 쓴다.
     float lane_d_prob = 0.0f;
-    // 차로 갈라짐 붙이기(LaneSplitConfig)의 가중(0~1)과 붙인 쪽(+1 오른쪽 선, -1 왼쪽 선, 0 없음). 제어에는 쓰지 않는다
+    // 차로 갈라짐 붙이기의 가중(0~1)과 붙인 쪽(+1 오른쪽 선, -1 왼쪽 선, 0 없음). 제어에는 쓰지 않는다
     // (replay_closed_loop CSV의 spw, sps, sref).
     float lane_split_weight = 0.0f;
     int lane_split_side = 0;

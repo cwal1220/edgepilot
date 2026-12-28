@@ -22,8 +22,8 @@ Environment=PYTHONUNBUFFERED=1
 Environment=EDGEPILOT_LOG_DIR=/run/edgepilot
 # 차에서 판다를 USB-C(호스트)로 붙인다. 맥에 USB로 연결해 디버깅하려면 device로 바꾼다.
 Environment=EDGEPILOT_USB_ROLE=host
-# 판다(pandad)를 띄운다. 송신·활성 heartbeat는 매니저 기본값(EDGEPILOT_PANDA_TX=1,
-# EDGEPILOT_PANDA_ENGAGED=1)을 따른다. 송신 없이 보려면 EDGEPILOT_PANDA_TX=0을 더한다.
+# 판다(pandad)를 띄운다. 송신은 매니저 기본값(EDGEPILOT_PANDA_TX=1)을 따른다. 송신 없이 보려면 EDGEPILOT_PANDA_TX=0을
+# 더한다.
 Environment=EDGEPILOT_ENABLE_PANDA=1
 ExecStart=/usr/local/bin/python3 @DEST@/manager.py
 # SIGTERM은 매니저에만 보내고(자식을 순서대로 끈다), 남은 프로세스는 제한 시간 뒤 SIGKILL.

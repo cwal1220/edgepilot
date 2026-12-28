@@ -44,7 +44,7 @@ export class Odometry {
 
   // pose에서 시각 t까지 간 자리. yawRate는 자이로가 없을 때의 요 레이트다.
   after(pose, t, yawRate = pose.yawRate) {
-    const dt = t - pose.t, turn = this.turn(pose.t, t) ?? yawed(pose.speed < STILL ? 0 : yawRate * dt);
+    const dt = t - pose.t, turn = this.turn(pose.t, t) ?? yawed(Math.abs(pose.speed) < STILL ? 0 : yawRate * dt);
     const axes = turn.map((axis) => turned(pose.axes, axis)), go = add(pose.axes[0], axes[0]).map((v) => v / 2);
     return {at: add(add(pose.at, go, pose.speed * dt), add(axes[0], pose.axes[0], -1), LEVER_M), axes};
   }
@@ -80,10 +80,10 @@ export class Motion {
   }
 
   // 장면 하나. 차속이나 모델의 포즈가 없어 움직인 거리를 모르면 false다.
-  track({camera, ahead, slope, speedKph}) {
+  track({camera, ahead, slope, speedKph, reverse}) {
     if (!camera) return false;
     this.time = camera.t;
-    const speed = speedKph / 3.6;
+    const speed = this.speed = (reverse ? -1 : 1) * speedKph / 3.6;      // 바퀴 속도에는 부호가 없다
     if (!Number.isFinite(speed) || !Number.isFinite(camera.yawRate)) return false;
     this.attitude.addModel(camera.t, camera.rollRate, camera.yawRate, ahead, slope, speed);
     this.odometry.add(camera.t, speed, camera.yawRate);

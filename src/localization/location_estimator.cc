@@ -7,8 +7,6 @@
 
 namespace {
 
-constexpr double kEarthG = 9.81;
-
 // locationd.py
 constexpr double kAccelSanityCheck = 100.0;    // m/s²
 constexpr double kRotationSanityCheck = 10.0;  // rad/s
@@ -176,7 +174,7 @@ PoseKalman::Vec3 PoseKalman::h(Kind kind, const Vec &x) {
         case Kind::Accel: {
             const Mat3 device_from_ned =
                 transpose(euler_rotate(x[kOrientation], x[kOrientation + 1], x[kOrientation + 2]));
-            const Vec3 g = mul(device_from_ned, Vec3{0.0, 0.0, -kEarthG});
+            const Vec3 g = mul(device_from_ned, Vec3{0.0, 0.0, -kGravity});
             const Vec3 v = {x[kVelocity], x[kVelocity + 1], x[kVelocity + 2]};
             const Vec3 cross = {w[1] * v[2] - w[2] * v[1], w[2] * v[0] - w[0] * v[2], w[0] * v[1] - w[1] * v[0]};
             Vec3 out{};
@@ -520,7 +518,6 @@ LivePoseEstimate LocationEstimator::estimate(double now) const {
     LivePoseEstimate out;
     const auto &x = kf_.x();
     const auto &p = kf_.p();
-    out.t = kf_.t();
     for (int i = 0; i < 3; ++i) {
         out.orientation_ned[i] = x[PoseKalman::kOrientation + i];
         out.velocity_device[i] = x[PoseKalman::kVelocity + i];

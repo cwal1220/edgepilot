@@ -12,11 +12,9 @@ from .state_layout import (CONTROL_STATE_AT, CONTROL_STATE_SIZE, CONTROL_STATE_T
                            MODEL_STATE_AT, MODEL_STATE_SIZE, MODEL_STATE_TOPIC)
 
 # 스트림 한 프레임: 머리(매직 "BEV1", ModelState·ControlState 바이트 수, 보드 CLOCK_BOOTTIME ns)와 두 페이로드.
-# 새 모델 프레임마다(최대 BEV_MAX_HZ) 보내고, 모델이 멈추면 1초마다 모델 없이 보내 페이지가 끊김과 멈춤을
-# 구분한다.
+# 새 모델 프레임마다 보내고, 모델이 멈추면 1초마다 모델 없이 보내 페이지가 끊김과 멈춤을 구분한다.
 BEV_FRAME = struct.Struct("<IHHQ")
 BEV_FRAME_MAGIC = 0x31564542
-BEV_MAX_HZ = 20.0
 BEV_IDLE_S = 1.0
 # 스트림은 다음 모델 프레임이 나올 때(이번 발행 + 카메라 한 주기)까지 잔다. 늦으면 BEV_RETRY_S마다 다시
 # 보고, BEV_STALL_S 넘게 안 나오면 모델이 멈춘 것으로 보고 BEV_STALLED_POLL_S마다만 본다.
@@ -48,21 +46,18 @@ async def bev_frames(model_path: str = topic_path(MODEL_STATE_TOPIC),
     model = IpcReader(model_path, MODEL_STATE_SIZE)
     control = IpcReader(control_path, CONTROL_STATE_SIZE)
     sent_seq = None
-    next_frame = sent_at = 0.0
+    sent_at = 0.0
     while not stopping():
         now = time.monotonic()
         latest = model.read_payload()
-        pending = latest is not None and latest[0] != sent_seq
-        send = pending and now >= next_frame
-        if send or now - sent_at >= idle_s:
+        fresh = latest is not None and latest[0] != sent_seq
+        if fresh or now - sent_at >= idle_s:
             current = control.read_payload()
-            yield bev_frame(latest[2] if send else b"", current[2] if current is not None else b"", boottime_ns())
+            yield bev_frame(latest[2] if fresh else b"", current[2] if current is not None else b"", boottime_ns())
             sent_at = now
-            if send:
-                sent_seq, next_frame, pending = latest[0], now + 1.0 / BEV_MAX_HZ - BEV_RETRY_S, False
-        if pending:
-            wait = next_frame - now  # 보낼 프레임이 있다: 보낼 차례까지
-        elif latest is None:
+            if fresh:
+                sent_seq = latest[0]
+        if latest is None:
             wait = BEV_STALLED_POLL_S
         else:
             due = (latest[1] - boottime_ns()) * 1e-9 + BEV_MODEL_PERIOD_S  # 다음 모델 프레임까지

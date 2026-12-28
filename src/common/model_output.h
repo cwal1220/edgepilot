@@ -21,6 +21,8 @@ constexpr int kTrajectorySize = 33;
 constexpr int kLeadMhpSelection = 3;
 constexpr int kLeadTrajLen = 6;
 constexpr int kDesireLen = 8;
+// 모델 desire의 칸 번호(상류 0.9.4·master DESIRES): 입력 펄스(ControlState.desire → modeld)와 출력 desire_state
+enum class Desire : int { None = 0, TurnLeft = 1, TurnRight = 2, LaneChangeLeft = 3, LaneChangeRight = 4 };
 constexpr float kModelHeight = 1.22f;
 
 // 런타임 안의 원시 출력 버퍼 배치. axmodel은 헤드를 이름 붙인 출력으로 따로 내고(model_output_assembly.h),
@@ -134,15 +136,13 @@ struct ParsedMeta {
     std::array<float, kMetaPressHorizons> gas_press{};
 };
 
-struct ParsedLeadPoint {
+// 지금(시간 오프셋 0)의 앞차. 모델은 0/2/4 s마다 점 6개짜리 궤적과 존재 확률을 내지만 첫 점만 읽는다.
+struct ParsedLead {
+    float probability = 0.0f;
     float x = 0.0f;
     float y = 0.0f;
     float velocity = 0.0f;
     float acceleration = 0.0f;
-};
-
-struct ParsedLeadPrediction {
-    std::array<ParsedLeadPoint, kLeadTrajLen> points{};
 };
 
 // 모델 앞차를 앞차로 보는 최소 존재 확률. openpilot radard처럼 한 값으로 고정해 비전 크루즈, 출발 알림,
@@ -155,22 +155,13 @@ constexpr float kLeadProbabilityThreshold = 0.5f;
 // check_web_console.py가 대조)가 같은 값을 쓴다.
 constexpr float kRadarToCameraDistanceM = 1.52f;
 
-// 시간 오프셋(0/2/4 s)마다 궤적 하나와 존재 확률 하나. primary는 time_idx 번째의 첫 점을 존재 확률이
-// min_probability 이상일 때만 준다.
-struct ParsedLeads {
-    std::array<ParsedLeadPrediction, kLeadMhpSelection> predictions{};
-    std::array<float, kLeadMhpSelection> global_probabilities{};
-
-    bool primary(int time_idx, float min_probability, ParsedLeadPoint *lead, float *probability = nullptr) const;
-};
-
 // valid가 거짓이면(모델 출력이 아직 없음) 나머지는 0이다.
 struct ParsedModelOutput {
     bool valid = false;
     ParsedPlan plan;
     std::array<ParsedLaneLine, 4> lanes{};
     std::array<ParsedRoadEdge, 2> road_edges{};
-    ParsedLeads leads;
+    ParsedLead lead;
     ParsedMeta meta;
     PoseObservation pose{};
 };

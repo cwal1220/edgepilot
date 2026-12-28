@@ -1,12 +1,10 @@
 // project_point_subpixel: 화면 크기가 달라도(800x480, MaixCAM2 640x480) 같은 도로 점이 화면의
 // 같은 비율 위치에 놓여야 한다. 폭을 하드코딩하면 오버레이가 영상과 어긋난다.
-#include "common/app_config.h"
 #include "common/ipc_messages.h"
 #include "common/projection.h"
 #include "hud/hud_state.h"
 
 #include <cmath>
-#include <cstdlib>
 
 #include <gtest/gtest.h>
 
@@ -37,21 +35,8 @@ TEST(Projection, SameRelativePositionAcrossLandscapeWidths) {
     }
 }
 
-TEST(Projection, FollowsConfiguredIntrinsics) {
-    // 초점거리가 긴 카메라면 같은 옆 지점이 화면 가운데에서 더 멀리 찍힌다.
-    const ProjectionState p = make_projection_state(0.0f, 0.0f, 0.0f);
-    const Point maix = project(p, 20.0f, 2.0f, 0.0f, 640, 480);
-    projection_set_camera_intrinsics(1583.3981f, 1583.7622f, 954.9441f, 545.1774f);
-    const Point longer = project(p, 20.0f, 2.0f, 0.0f, 640, 480);
-    projection_set_camera_intrinsics(kCameraFx, kCameraFy, kCameraCx, kCameraCy);
-    const Point back = project(p, 20.0f, 2.0f, 0.0f, 640, 480);
-    EXPECT_GT(std::abs(longer.x - 320), std::abs(maix.x - 320));
-    EXPECT_EQ(back.x, maix.x);
-    EXPECT_EQ(back.y, maix.y);
-}
-
 // 카메라 장착 오프셋(set_camera_mount): 가상 카메라가 실제보다 오프셋만큼 오른쪽이라 모델은 실제 점
-// y를 y − 오프셋으로 본다(gtest_calibration CameraMountShiftsGroundPlane). HUD는 모델 점을
+// y를 y − 오프셋으로 본다(gtest_model_input_transform CameraMountShiftsGroundPlane). HUD는 모델 점을
 // 실제 위치에 그려야 한다.
 TEST(Projection, CameraOffsetDrawsModelPointsAtRealPosition) {
     const ProjectionState plain = make_projection_state(0.0f, 0.02f, -0.01f);
@@ -64,11 +49,9 @@ TEST(Projection, CameraOffsetDrawsModelPointsAtRealPosition) {
         EXPECT_EQ(drawn.x, real.x) << fwd;
         EXPECT_EQ(drawn.y, real.y) << fwd;
     }
-    // 오른쪽 점은 화면 오른쪽에 찍힌다(모델 y는 오른쪽 양수). 투영 좌표는 180° 돌아간
-    // 버퍼라 표시할 때 뒤집는다(hud_renderer project_display_point).
-    auto shown_x = [&](float y) { return 640 - 1 - project(plain, 15.0f, y, 1.2f, 640, 480).x; };
-    EXPECT_GT(shown_x(1.8f), 320);
-    EXPECT_LT(shown_x(-1.8f), 320);
+    // 오른쪽 점은 화면 오른쪽에 찍힌다(모델 y는 오른쪽 양수)
+    EXPECT_GT(project(plain, 15.0f, 1.8f, 1.2f, 640, 480).x, 320);
+    EXPECT_LT(project(plain, 15.0f, -1.8f, 1.2f, 640, 480).x, 320);
 }
 
 // HUD는 modeld가 그 프레임 워프에 쓴 오프셋(ModelState)으로 그린다

@@ -18,10 +18,7 @@ public:
     // timeout·실패면 false. age_us가 있으면 복사를 마친 시점에 이 프레임의 하드웨어
     // PTS(VI가 찍음)로부터 지난 시간을 적는다(AX_SYS_GetCurPTS와 같은 µs 시계).
     // pop_age_us는 VI에서 꺼낸 직후의 나이다.
-    bool read_to(unsigned long long dst_phys, int timeout_ms = 1000, uint64_t *age_us = nullptr,
-                 uint64_t *pop_age_us = nullptr);
-    int width() const { return width_; }
-    int height() const { return height_; }
+    bool read_to(unsigned long long dst_phys, int timeout_ms, uint64_t *age_us, uint64_t *pop_age_us);
 
 private:
     struct Impl;

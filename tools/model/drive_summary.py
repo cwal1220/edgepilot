@@ -11,7 +11,9 @@ route마다 낸다:
   - 모델: 프레임률, 빠진 프레임, 실행 시간, 촬영 → 발행 지연
   - 보정: 광류를 쓴 비율, 워프 yaw·pitch(처음 → 끝), 광류 장착 변경
   - 끝의 학습값(조향비, 횡가속 배율, 마찰, 각도 오프셋, lagd 지연)
-  - Panda: 차단된 송신, 하트비트 손실, 수신 오류(주행 중 늘어난 수), 결함, 전압
+  - Panda: 차단된 송신(그중 MDPS로 가는 LKAS11), 하트비트 손실, 수신 오류(주행 중 늘어난 수), 결함, 전압. 운전자가
+    반대로 돌려 토크를 내리는 동안 Panda는 같은 틱의 두 번째 LKAS11(버스 0)을 막는다. MDPS가 받는 버스 1 사본은 먼저
+    나가 통과하므로 조향에는 빠진 것이 없다(docs/k7-panda-port.md의 Bus split)
 
 사용:
     python tools/model/drive_summary.py <route_dir> [<route_dir> ...] [--json out.json]
@@ -37,6 +39,9 @@ HUD_LANE_CHANGING = 1 << 5
 HUD_STEER_PAUSED = 1 << 7
 HUD_STEER_PAUSED_BY_DRIVER = 1 << 8
 HUD_STEERING_PRESSED = 1 << 13
+CAN_REJECTED = 1 << 1  # CanRx 프레임 flags의 kCanFrameRejected: Panda가 막은 우리 송신
+LKAS11 = 832
+MDPS_BUS = 1
 
 MOVING_KPH = 10.0
 STEERING_KPH = 20.0
@@ -70,9 +75,9 @@ def read_route(route: Path) -> dict[str, dict[str, np.ndarray]]:
     learner_keys = ("timestamp_ns", "steer_ratio", "lat_accel_factor", "friction", "angle_offset_average_deg")
     panda_keys = ("timestamp_ns", "blocked_msg_cnt", "heartbeat_lost", "can_rx_errs", "faults", "voltage")
     parts: dict[str, list[dict[str, np.ndarray]]] = {"control": [], "model": [], "learner": [], "loc": [],
-                                                     "panda": []}
+                                                     "panda": [], "refused": []}
     for chunk in rr.iter_states(route, rr.RECORD_CONTROL_STATE, rr.RECORD_MODEL_STATE, rr.RECORD_LEARNER_STATE,
-                                rr.RECORD_LOCALIZATION, rr.RECORD_PANDA_STATE):
+                                rr.RECORD_LOCALIZATION, rr.RECORD_PANDA_STATE, rr.RECORD_CAN_RX):
         _, c = chunk[rr.RECORD_CONTROL_STATE]
         parts["control"].append({k: c[k].copy() for k in control_keys})
         log_t, m = chunk[rr.RECORD_MODEL_STATE]
@@ -88,6 +93,9 @@ def read_route(route: Path) -> dict[str, dict[str, np.ndarray]]:
         parts["loc"].append({"lateral_delay_s": loc["lateral_delay_s"].copy()})
         _, panda = chunk[rr.RECORD_PANDA_STATE]
         parts["panda"].append({k: panda[k].copy() for k in panda_keys})
+        rx_t, rx = chunk[rr.RECORD_CAN_RX]
+        lost = ((rx["flags"] & CAN_REJECTED) != 0) & (rx["address"] == LKAS11) & (rx["src"] == MDPS_BUS)
+        parts["refused"].append({"log_t": rx_t[lost]})
     return {name: rr.concat_chunks(p) for name, p in parts.items() if p}
 
 
@@ -195,7 +203,8 @@ def summarize(route: Path) -> dict:
     panda = data.get("panda")
     if panda is not None and len(panda["timestamp_ns"]):
         grown = lambda k: int(panda[k][-1].astype(np.int64) - panda[k][0].astype(np.int64))  # noqa: E731
-        out["panda"] = {"blocked_msgs": grown("blocked_msg_cnt"), "heartbeat_lost": grown("heartbeat_lost"),
+        out["panda"] = {"blocked_msgs": grown("blocked_msg_cnt"), "blocked_to_mdps": len(data["refused"]["log_t"]),
+                        "heartbeat_lost": grown("heartbeat_lost"),
                         "can_rx_errors": grown("can_rx_errs"), "faults_max": int(panda["faults"].max()),
                         "voltage_v": [float(panda["voltage"].min() / 1000.0), float(panda["voltage"].max() / 1000.0)]}
     return out
@@ -232,8 +241,9 @@ def print_summary(s: dict) -> None:
         print("  learners at the end: " + ", ".join(f"{k} {v:.4g}" for k, v in le.items()))
     if "panda" in s:
         pd = s["panda"]
-        print(f"  panda blocked {pd['blocked_msgs']}, heartbeat lost {pd['heartbeat_lost']}, rx errors "
-              f"{pd['can_rx_errors']}, faults {pd['faults_max']}, {pd['voltage_v'][0]:.1f}–{pd['voltage_v'][1]:.1f} V")
+        print(f"  panda blocked {pd['blocked_msgs']} (steering messages the MDPS reads: {pd['blocked_to_mdps']}), "
+              f"heartbeat lost {pd['heartbeat_lost']}, rx errors {pd['can_rx_errors']}, "
+              f"faults {pd['faults_max']}, {pd['voltage_v'][0]:.1f}–{pd['voltage_v'][1]:.1f} V")
 
 
 def main() -> None:

@@ -44,8 +44,7 @@ EngagementOutput Engagement::update(BlockKind kind, bool soft_condition, double 
     }
     const bool soft_disabling = soft_disable_start_s_ >= 0.0 && !soft_disable_expired;
     // 입력 끊김(Interrupt)과 결합 중 Panda 허가 철회(핸드셰이크가 아닌 Transient): 조향은 바로 쉬고 같은 해제
-    // 예고를 띄운 채 센다. 그 안에 돌아오면 다시 조향하고, 넘으면 해제한다. 예전에는 해제도 경고도 없이 쉬다가
-    // 입력이 돌아오면 운전자 확인 없이 다시 조향했다.
+    // 예고를 띄운 채 센다. 그 안에 돌아오면 다시 조향하고, 넘으면 해제한다.
     const bool interrupted = logical_engaged && !engage_requested &&
                              (kind == BlockKind::Interrupt || (kind == BlockKind::Transient && !panda_engage_pending_));
     bool interrupt_expired = false;
@@ -75,8 +74,7 @@ EngagementOutput Engagement::update(BlockKind kind, bool soft_condition, double 
 
     // 차량/컨트롤러의 정적 gate와 SoftDisable 사유는 결합 요청 실패로 처리한다(상류 NO_ENTRY, 그 요청의 Panda
     // 유예는 위에서 내렸다). SoftDisable 사유는 정차·경로 무효(Availability)나 Panda 대기(Transient)가 앞선 사유일
-    // 때도 본다: 예전에는 보정이 덜 된 채 신호 대기 중에 결합하면 받아들인 뒤 3초 해제 예고로 풀었고, Panda를
-    // 기다리는 동안은 결합으로 보였다가 허가가 오면 거부했다.
+    // 때도 본다: 받아들인 뒤 곧바로 풀거나 거부하지 않게 한다.
     const bool waits = kind == BlockKind::None || kind == BlockKind::Transient || kind == BlockKind::Availability;
     bool rejected = engage_requested && (soft_condition || !waits);
     if (panda_engage_pending_) {

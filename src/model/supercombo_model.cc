@@ -29,9 +29,9 @@ std::string shape_string(const std::vector<int> &shape) {
 SupercomboModel::SupercomboModel(const char *model_file, const AppConfig &config)
     : session_(model_file),
       profile_(config.profile),
-      input_transform_(config, ModelFrame::MedModel),
-      big_input_transform_(config, ModelFrame::SmallBigModel),
-      gdc_(static_cast<int>(kDefaultAiWidth), static_cast<int>(kDefaultAiHeight)) {
+      input_transform_(ModelFrame::MedModel),
+      big_input_transform_(ModelFrame::SmallBigModel),
+      gdc_(static_cast<int>(kAiWidth), static_cast<int>(kAiHeight)) {
     // master 코어 계약을 강제한다. 다른 axmodel은 조용히 오해석되지 않도록
     // 이름·모양·자료형이 하나라도 다르면 거부한다.
     const struct {

@@ -33,8 +33,8 @@ function describe(group, key, meta) {
     unit: unitText(meta.unit),
     label: t(`${base}.label`),
     description: t(`${base}.description`),
-    increase: t(`${base}.increase`),
-    decrease: t(`${base}.decrease`),
+    increase: optional(`${base}.increase`),  // 카드가 없는 항목(학습기 스위치, 보정 출처)에는 없다
+    decrease: optional(`${base}.decrease`),
     choices: meta.labels ? meta.labels.map((name, index) => ({value: index === 0, label: t(`toggle.${name}`)})) : undefined,
     learned_role: meta.learned ? t(`${base}.learned_role`) : "",
     caution: meta.caution ? t(`caution.${meta.caution}`) : "",
@@ -137,7 +137,7 @@ export function clampToMeta(value, meta, minDigits = 0) {
   return Number(Math.min(meta.max, Math.max(meta.min, value)).toFixed(Math.max(decimals(meta.step), minDigits)));
 }
 
-// 값 하나를 저장하고 스냅샷의 그 값을 갱신한다. {applied, readerRunning}을 돌려주고, 실패하면 예외를 던진다. 읽는
+// 값 하나를 저장하고 스냅샷의 그 값을 갱신한다. 읽는 프로세스가 도는지를 돌려주고, 실패하면 예외를 던진다. 읽는
 // 프로세스는 파일을 스스로 다시 읽는다(controlsd는 1초 안). 응답의 다른 값은 쓰지 않는다: 다른 카드의 저장 응답이 순서가
 // 바뀌어 오면 그 카드의 새 값을 옛 값으로 덮는다.
 export async function saveParam(group, key, value) {
@@ -152,5 +152,5 @@ export async function saveParam(group, key, value) {
   }
   snapshot.params[group][key] = update.params[key];
   notifyChanged(group, key);
-  return {applied: update.params[key], readerRunning: update.reader_running};
+  return update.reader_running;
 }

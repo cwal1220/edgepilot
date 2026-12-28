@@ -15,17 +15,16 @@
 
 import * as THREE from "three";
 import {turned, within} from "./bev_attitude.js";
-import {concat, LANE_SURE, silenceLimited} from "./bev_data.js";
+import {LANE_SURE, Stream} from "./bev_data.js";
 import {STANDING, SHARED, WALL_FOOT, noWall} from "./bev_gl.js";
 import {CROP, LeadShape} from "./bev_lead.js";
 import {cameraMatrix, mountAxes, placeOf, RADAR_TO_CAMERA, SETTLE_S} from "./bev_odometry.js";
-import {clamp} from "./bev_math.js";
+import {clamp, smoothstep, times} from "./bev_math.js";
 import {t} from "./i18n.js";
 
 const IMAGE_MAGIC = 0x314D4143, GYRO_MAGIC = 0x31525947;   // bev_camera.py CAMERA_CHUNK_MAGIC, GYRO_CHUNK_MAGIC
 const CHUNK = 8, HEADER = 48;             // CAMERA_CHUNK, CameraJpegHeader
 const GYRO = {count: 8, first: 16, stride: 40, rate: 20};   // ImuBatch와 ImuSample의 자리(state_layout.py가 대조한다)
-const RETRY_MS = [500, 5000];
 const NO_IMAGE_S = 1.5;                   // 영상이 이만큼 오지 않으면 없다고 알린다
 // 영상 LAYERS장을 KEYFRAME_M마다 하나씩 남긴다(가장 새것은 늘 있다): 시점이 범퍼 뒤 13 m까지 내려가도 그 자리의 영상이
 // 있다. 1280x720이면 GPU 메모리 약 74 MB다.
@@ -52,7 +51,7 @@ const BOWL = [[0, 0], [1.2, 0], [2.2, 0.5], [3.4, 1.6], [5, 3.6], [8, 8], [14, 1
 const FLAT = {eyeHeight: 6, far: [32, 58], side: [0.5, 8]};
 // 도로 경계는 카메라 앞 이 거리의 것을 지나온 길에 남긴다. 그보다 앞은 지금 모델의 경계다.
 const EDGE = {ahead: 8, min: 2.2, max: 13, smooth: 0.12, every: 1, keep: 60, widen: 0.3};
-const STATIONS = [...range(-24, 0, 2), ...range(0, 30, 1.5), ...range(30, 102, 6)];
+const STATIONS = [...times(12, (i) => -24 + 2 * i), ...times(20, (i) => 1.5 * i), ...times(12, (i) => 30 + 6 * i)];
 // 사진이 서는 곳, 범퍼 앞 m. 가까울수록 차와 건물이 찍힌 그대로고, 멀수록 노면이 길게 펴진다: 보통 far, 더 가까운 앞차가
 // 있으면 그 자리(near까지). 옮길 때는 ease초에 걸쳐 옮긴다
 const WALL = {near: 2.5, far: 15, ease: 0.4};
@@ -69,10 +68,6 @@ const TALL = {from: 1.4, max: 0.25};
 // 노면에서 이 높이(from m)를 지나며 길가의 면이 아니라 사진의 카메라 앞 away m쯤에 있는 것(표지, 가로등, 건물)으로 본다
 const HIGH = {from: [5, 20], away: 70};
 export const BONNET_ROW = [0.744, 0.762];        // 이 아래(영상 높이의 비율)는 보닛이다
-
-function range(from, to, step) {
-  return Array.from({length: Math.round((to - from) / step)}, (_, i) => from + i * step);
-}
 
 // 노면·길가와 세운 사진. aAcross는 자차 경로에서 옆으로(m), aRise는 노면에서의 높이(m)다. uBackdrop이 1이면 정점은 방향만 주고
 // 벽의 점을 본다. 점마다 영상 하나하나에서 볼 자리와 값(cost, 작을수록 낫다)을 구해 가장 나은 것들을 섞는다.
@@ -366,7 +361,8 @@ export class CameraLayer {
       this.edges.push({pose: now, left: this.edge[0], right: this.edge[1]});
       if (this.edges.length > EDGE.keep) this.edges.shift();
     }
-    // 지나온 길 track(카메라의 자리 [x, y], 앞 거리가 커지는 순서)과, 그 자리마다 EDGE.ahead 앞에서 본 경계 past.
+    // 지나온 길 track(카메라의 자리 [x, y], 오래된 것부터. 곧은 길에서는 앞 거리도 커진다)과, 그 자리마다 EDGE.ahead
+    // 앞에서 본 경계 past.
     const track = this.edges.map((e) => placeOf(e.pose, now)).map(([x, y]) => [x - RADAR_TO_CAMERA, y]);
     const past = this.edges.map((e, i) => {
       const [fx, fy] = within(now.axes, e.pose.axes[0]), x = track[i][0] + fx * EDGE.ahead, y = track[i][1] + fy * EDGE.ahead;
@@ -433,7 +429,7 @@ export class CameraLayer {
     if (treated && !flat) this.placeLead(newest, places.map((p, i) => p && (i === main ? place : p[0])), places[this.latest][0]);
     u.uMain.value = main;
     u.uLatest.value = this.latest;
-    u.uOwn.value = 1 - THREE.MathUtils.smoothstep(moved, ...MOVED_M);
+    u.uOwn.value = 1 - smoothstep(...MOVED_M, moved);
     u.uFlat.value = flat ? 1 : 0;
     this.source = {age: Math.max(0, time - kept[main].t)};
     this.leadPainted = !flat;     // 앞차가 영상에 있다: 로우폴리 앞차를 그리지 않는다
@@ -494,7 +490,9 @@ function surfaceGeometry() {
   return geometry;
 }
 
-// 점 [[x, y, ...], ...](x가 커지는 순서)을 이은 꺾은선의 x에서의 y, 범위 밖이면 가까운 끝의 값, 점이 없으면 NaN.
+// 점 [[x, y, ...], ...]을 이은 꺾은선의 x에서의 y, 범위 밖이면 가까운 끝의 값, 점이 없으면 NaN. 앞 거리 x는 커지는
+// 순서지만 지나온 길은 회전하면 접히므로 앞에서부터 처음 걸리는 조각을 쓴다(bev_math.js의 interpolate는 접힌 선을 읽지
+// 못한다).
 function lineAt(points, x) {
   if (!points.length) return NaN;
   if (x <= points[0][0]) return points[0][1];
@@ -505,14 +503,13 @@ function lineAt(points, x) {
   return points[points.length - 1][1];
 }
 
-// 카메라 스트림(/api/bev/camera). 켜져 있는 동안 스스로 다시 연결하고, 영상마다 onImage(머리, ImageBitmap), 자이로 표본마다
-// onGyro(시각 s, 칩 축의 각속도 [x, y, z] rad/s), 알릴 것이 바뀌면 onStatus(문구, 없으면 빈 문자열)를 부른다. 푸는 동안 온
-// 영상은 버린다: 늘 가장 새것을 그린다.
-export class CameraStream {
+// 카메라 스트림(/api/bev/camera). 영상마다 onImage(머리, ImageBitmap), 자이로 표본마다 onGyro(시각 s, 칩 축의 각속도
+// [x, y, z] rad/s), 알릴 것이 바뀌면 onStatus(문구, 없으면 빈 문자열)를 부른다. 푸는 동안 온 영상은 버린다: 늘 가장
+// 새것을 그린다.
+export class CameraStream extends Stream {
   constructor({onImage, onGyro, onStatus}) {
+    super();
     Object.assign(this, {onImage, onGyro, onStatus});
-    this.run = 0;
-    this.abort = null;
     this.decoding = false;
     this.imageAt = 0;
     this.said = "";
@@ -525,55 +522,32 @@ export class CameraStream {
   }
 
   start() {
-    if (this.abort) return;
-    this.imageAt = performance.now();
-    this.loop(++this.run);
+    if (!this.abort) this.imageAt = performance.now();
+    super.start();
   }
 
   stop() {
-    this.run++;
-    if (this.abort) this.abort.abort();
-    this.abort = null;
+    super.stop();
     this.status("");
   }
 
-  async loop(run) {
-    let wait = RETRY_MS[0];
-    while (run === this.run) {
-      const abort = this.abort = new AbortController();
-      try {
-        const response = await fetch("/api/bev/camera", {cache: "no-store", signal: abort.signal});
-        if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-        wait = RETRY_MS[0];
-        await this.read(response.body.getReader(), run);
-      } catch (error) {
-        if (run !== this.run) return;
-        this.status(t("bev.camera_disconnected", {error: error.message || error}));
-      } finally {
-        abort.abort();
-      }
-      if (run !== this.run) return;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-      wait = Math.min(2 * wait, RETRY_MS[1]);
-    }
+  open(signal) { return fetch("/api/bev/camera", {cache: "no-store", signal}); }
+
+  closed(error) {
+    if (error) this.status(t("bev.camera_disconnected", {error: error.message || error}));
   }
 
-  async read(reader, run) {
-    let pending = new Uint8Array(0);
-    for (;;) {
-      const {value, done} = await silenceLimited(reader.read());
-      if (done || run !== this.run) return;
-      pending = pending.length ? concat(pending, value) : value;
-      while (pending.length >= CHUNK) {
-        const head = new DataView(pending.buffer, pending.byteOffset, CHUNK), magic = head.getUint32(0, true), size = head.getUint32(4, true);
-        if (magic !== IMAGE_MAGIC && magic !== GYRO_MAGIC) throw new Error(t("bev.bad_frame"));
-        if (pending.length < CHUNK + size) break;
-        if (magic === GYRO_MAGIC) this.gyro(pending.subarray(CHUNK, CHUNK + size));
-        else if (size) this.image(pending.slice(CHUNK, CHUNK + size), run);
-        pending = pending.subarray(CHUNK + size);
-      }
-      if (performance.now() - this.imageAt > NO_IMAGE_S * 1000) this.status(t("bev.camera_none"));
+  parse(pending) {
+    while (pending.length >= CHUNK) {
+      const head = new DataView(pending.buffer, pending.byteOffset, CHUNK), magic = head.getUint32(0, true), size = head.getUint32(4, true);
+      if (magic !== IMAGE_MAGIC && magic !== GYRO_MAGIC) throw new Error(t("bev.bad_frame"));
+      if (pending.length < CHUNK + size) break;
+      if (magic === GYRO_MAGIC) this.gyro(pending.subarray(CHUNK, CHUNK + size));
+      else if (size) this.image(pending.slice(CHUNK, CHUNK + size));
+      pending = pending.subarray(CHUNK + size);
     }
+    if (performance.now() - this.imageAt > NO_IMAGE_S * 1000) this.status(t("bev.camera_none"));
+    return pending;
   }
 
   // 자이로 묶음 하나(ImuBatch 원본 바이트).
@@ -584,8 +558,9 @@ export class CameraStream {
     }
   }
 
-  async image(bytes, run) {
+  async image(bytes) {
     if (this.decoding) return;
+    const run = this.run;
     this.decoding = true;
     try {
       const view = new DataView(bytes.buffer), f32 = (at) => view.getFloat32(at, true), u32 = (at) => view.getUint32(at, true);
