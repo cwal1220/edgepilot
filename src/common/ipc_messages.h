@@ -248,8 +248,7 @@ struct LeadTrackState {
 };
 static_assert(sizeof(LeadTrackState) == 24, "LeadTrackState is recorded as-is");
 
-// 모델 시각 격자(model_t_idx)와 차선 점의 거리(model_x_idx)는 고정이고, 차선 점에 plan이 닿는 시각(lane_t)은
-// plan에서 나온다(compute_lane_t). 그래서 싣지 않는다.
+// 모델 시각 격자(model_t_idx)와 차선 점의 거리(model_x_idx)는 고정이라 싣지 않는다.
 struct ModelState {
     uint64_t frame_id = 0;
     uint64_t capture_timestamp_ns = 0;

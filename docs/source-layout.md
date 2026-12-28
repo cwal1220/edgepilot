@@ -519,10 +519,8 @@ Library `model`, process `modeld`.
 - `model_state_fill.*`: `fill_model_state`, which modeld calls to pack a
   frame's outputs into `ModelState`. It needs the online calibrator's
   snapshot, so it lives in the `model` library and message consumers do not
-  pull in the calibrator. `ModelState` leaves out the fixed grids and the lane
-  times; the planner gets those from `common/model_output.h` (`model_t_idx`,
-  `model_x_idx`, and `compute_lane_t`, the openpilot plan→lane time
-  mapping).
+  pull in the calibrator. `ModelState` leaves out the fixed grids, which are in
+  `common/model_output.h` (`model_t_idx`, `model_x_idx`).
 
 ### `src/camera`
 

@@ -1026,20 +1026,17 @@ TEST(LateralController, NewPlanIsBlendedInOverFiveTicks) {
 
 // 읽기 앞섬: 모델 경로에는 어느 속도에서나 다 더하고, 차선 경로에는 50 km/h에서 더하기 시작해 80 km/h에서 다 더한다.
 // 컨트롤러는 계획마다 제 경로의 앞섬으로 읽는다: 차선 경로가 모델 경로로 바뀌면 목표 곡률은 두 값 사이를 5틱에 옮긴다.
-// 모델 경로에 차선 경로를 섞은 계획(Laneless 모드의 왼쪽 포켓)에는 앞섬도 그 몫대로 섞는다.
+// 두 경로를 섞은 계획(그 사이를 오가는 동안, Laneless 모드의 왼쪽 포켓)에는 앞섬도 그 몫대로 섞는다.
 TEST(LateralController, PathReadLeadGrowsWithSpeedOnTheLanePath) {
-    LateralTarget model_path, lane_path, pocket;
-    model_path.uses_model_path = pocket.uses_model_path = true;
-    lane_path.lane_d_prob = 0.9f;  // Lane 모드에서는 몫과 상관없이 차선 경로의 앞섬이다
-    EXPECT_EQ(path_read_lead(model_path, 30.0f / 3.6f, 0.2f), 0.2f);
+    LateralTarget model_path, lane_path, mixed;
+    model_path.model_path_share = 1.0f;
+    EXPECT_NEAR(path_read_lead(model_path, 30.0f / 3.6f, 0.2f), 0.2f, 1e-6f);
     EXPECT_NEAR(path_read_lead(lane_path, 50.0f / 3.6f, 0.2f), 0.0f, 1e-6f);
     EXPECT_NEAR(path_read_lead(lane_path, 65.0f / 3.6f, 0.2f), 0.1f, 1e-6f);
     EXPECT_NEAR(path_read_lead(lane_path, 80.0f / 3.6f, 0.2f), 0.2f, 1e-6f);
-    pocket.lane_d_prob = 0.25f;
-    EXPECT_NEAR(path_read_lead(pocket, 50.0f / 3.6f, 0.2f), 0.15f, 1e-6f);
-    pocket.lane_d_prob = 1.0f;
-    EXPECT_NEAR(path_read_lead(pocket, 50.0f / 3.6f, 0.2f), 0.0f, 1e-6f);
-    EXPECT_NEAR(path_read_lead(pocket, 65.0f / 3.6f, 0.2f), 0.1f, 1e-6f);
+    mixed.model_path_share = 0.75f;
+    EXPECT_NEAR(path_read_lead(mixed, 50.0f / 3.6f, 0.2f), 0.15f, 1e-6f);
+    EXPECT_NEAR(path_read_lead(mixed, 65.0f / 3.6f, 0.2f), 0.175f, 1e-6f);
 
     LateralTarget lane = replay_target();
     for (int i = 0; i < kLateralControlN; ++i) {  // 곡률이 커지는 plan: ψ = 0.002·t²
@@ -1048,6 +1045,7 @@ TEST(LateralController, PathReadLeadGrowsWithSpeedOnTheLanePath) {
     }
     LateralTarget model = lane;
     model.uses_model_path = true;
+    model.model_path_share = 1.0f;
     model.capture_timestamp_ns += 1;  // 새 계획
     LateralControllerConfig config;
     config.force_engaged = true;
@@ -1064,90 +1062,6 @@ TEST(LateralController, PathReadLeadGrowsWithSpeedOnTheLanePath) {
         const float weight = std::min(1.0f, static_cast<float>(frame - 99) / 5.0f);
         EXPECT_NEAR(desired, from + weight * (to - from), 1e-6f) << "frame " << frame;
     }
-}
-
-// Laneless 모드 계획: 모델 plan 방향각 psi(t)를 격자 전체로 담고 지금 곡률은 0이다(직진에서 방향을 고치는 plan).
-LateralTarget laneless_heading_target(float heading_rad, float time_constant_s) {
-    LateralTarget target = replay_target();
-    target.uses_model_path = true;
-    target.has_model_psis = true;
-    for (int i = 0; i < kTrajectorySize; ++i)
-        target.model_psis[i] = heading_rad * (1.0f - std::exp(-model_t_idx(i) / time_constant_s));
-    for (int i = 0; i < kLateralControlN; ++i) {
-        target.psis[i] = target.model_psis[i];
-        target.curvatures[i] = 0.0f;
-    }
-    return target;
-}
-
-// 같은 계획으로 kph에서 3초 조향한 목표 곡률(틱마다)과 마지막 틱의 속도
-struct LookaheadRun {
-    std::vector<float> desired;
-    float speed_mps = 0.0f;
-    bool lat_active = false;
-};
-LookaheadRun run_lookahead(const LateralTarget &target, float kph, float lookahead_m, float keep_accel = 0.05f) {
-    LateralControllerConfig config;
-    config.force_engaged = true;
-    config.steering_params.laneless_min_lookahead_m = lookahead_m;
-    config.steering_params.laneless_lookahead_keep_accel = keep_accel;
-    LateralController controller(config);
-    LookaheadRun run;
-    double now = 1.0;
-    for (int frame = 0; frame < 300; ++frame, now += 0.01) {
-        VehicleCanState vehicle = ready_vehicle(now);
-        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = kph;
-        vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = kph;
-        const LateralControlOutput out = controller.update(replay_path(), target, vehicle, now, frame);
-        run.desired.push_back(out.desired_curvature);
-        run.speed_mps = out.control_speed_kph / 3.6f;
-        run.lat_active = out.lat_active;
-    }
-    return run;
-}
-
-// 저속 최소 앞보기(laneless_min_lookahead_m)는 꺼져 있거나(0), Lane 모드 계획이거나, 그 거리를 가는 시간이
-// 읽는 지연보다 짧은 속도에서는 목표 곡률을 비트 단위로 바꾸지 않는다.
-TEST(LateralController, LanelessLookaheadLeavesOtherCommandsAlone) {
-    const LateralTarget laneless = laneless_heading_target(0.002f, 1.0f);
-    LateralTarget lane = laneless;
-    lane.has_model_psis = false;
-    lane.uses_model_path = false;
-    EXPECT_EQ(run_lookahead(laneless, 60.0f, 6.0f).desired, run_lookahead(laneless, 60.0f, 0.0f).desired)
-        << "60 km/h: 6 m는 0.36 s라 읽는 지연(0.62 s)보다 짧다";
-    EXPECT_EQ(run_lookahead(lane, 10.0f, 6.0f).desired, run_lookahead(lane, 10.0f, 0.0f).desired) << "Lane 모드";
-    const LookaheadRun slow = run_lookahead(laneless, 10.0f, 6.0f);
-    ASSERT_TRUE(slow.lat_active);
-    EXPECT_NE(slow.desired, run_lookahead(laneless, 10.0f, 0.0f).desired) << "10 km/h Laneless에서는 바뀐다";
-}
-
-// 10 km/h 직진에서 방향을 조금 고치는 작은 명령(횡가속 약 0.01 m/s²)은 6 m 앞에서 읽은 곡률이 되어 작아지고,
-// 회전처럼 큰 명령(0.5초 평균 횡가속이 keep_accel의 두 배 위)은 원래 명령 그대로다. 그 사이는 횡가속 비율로 섞는다.
-TEST(LateralController, LanelessLookaheadSoftensOnlySmallLowSpeedCommands) {
-    const float delay = LateralController(LateralControllerConfig{}).plan_delay_s() + 0.2f;  // 경로 지연 + 앞섬
-    // 작은 명령: 6 m 앞 곡률을 그대로 쓴다
-    const LateralTarget small = laneless_heading_target(0.002f, 1.0f);
-    const LookaheadRun plain = run_lookahead(small, 10.0f, 0.0f), soft = run_lookahead(small, 10.0f, 6.0f);
-    const float v = soft.speed_mps;
-    ASSERT_TRUE(soft.lat_active);
-    ASSERT_LT(std::fabs(plain.desired.back()) * v * v, 0.02f) << "작은 명령";
-    EXPECT_NEAR(soft.desired.back(), min_lookahead_curvature(small, v, 0.0f, delay, 6.0f), 1e-7f);
-    EXPECT_LT(std::fabs(soft.desired.back()), 0.7f * std::fabs(plain.desired.back())) << "작아진다";
-    EXPECT_GT(soft.desired.back() * plain.desired.back(), 0.0f) << "방향은 같다";
-    // 큰 명령(횡가속 약 0.12 m/s²): 처음 조향하는 틱부터 원래 명령
-    const LateralTarget turn = laneless_heading_target(0.03f, 1.0f);
-    const LookaheadRun turn_plain = run_lookahead(turn, 10.0f, 0.0f);
-    ASSERT_GT(std::fabs(turn_plain.desired.back()) * v * v, 0.1f);
-    ASSERT_GT(std::fabs(min_lookahead_curvature(turn, v, 0.0f, delay, 6.0f) - turn_plain.desired.back()), 1e-3f)
-        << "앞보기 곡률은 다르다";
-    EXPECT_EQ(run_lookahead(turn, 10.0f, 6.0f).desired, turn_plain.desired) << "회전은 그대로";
-    // 사이: keep_accel을 평균 횡가속의 2/3로 두면 반씩 섞는다
-    const LateralTarget mid = laneless_heading_target(0.01f, 1.0f);
-    const float mid_plain = run_lookahead(mid, 10.0f, 0.0f).desired.back();
-    const float keep_accel = std::fabs(mid_plain) * v * v / 1.5f;
-    const float mid_look = min_lookahead_curvature(mid, v, 0.0f, delay, 6.0f);
-    EXPECT_NEAR(run_lookahead(mid, 10.0f, 6.0f, keep_accel).desired.back(), mid_plain + 0.5f * (mid_look - mid_plain),
-                1e-6f);
 }
 
 // 저속 평활 시험: kph에서 계획 a로 3초 조향한 뒤(평활이 가라앉는다) b(새 계획)로 바꾼 0.6초의 목표 곡률(틱마다)과,
@@ -1186,6 +1100,7 @@ PlanSwitchRun run_plan_switch(float kph, const LateralTarget &a, const LateralTa
 LateralTarget model_path_target(float curvature, float speed_kph, uint64_t capture_ns) {
     LateralTarget target = replay_target();
     target.uses_model_path = true;
+    target.model_path_share = 1.0f;
     target.capture_timestamp_ns = capture_ns;
     for (int i = 0; i < kLateralControlN; ++i) {
         target.psis[i] = curvature * (speed_kph / 3.6f) * model_t_idx(i);

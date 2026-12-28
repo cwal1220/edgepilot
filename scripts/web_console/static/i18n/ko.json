@@ -367,7 +367,6 @@
   "section.basics": "기본 동작",
   "section.torque_controller": "토크 컨트롤러",
   "section.path_mode": "경로 모드",
-  "section.model_path": "모델 경로",
   "section.lane_position": "차로 내 위치",
   "section.driver": "운전자 개입·차선 변경",
   "section.lkas_fault": "LKAS fault 보호",
@@ -390,8 +389,6 @@
   "unused.backlight_off": "디스플레이 전원이 꺼져 있어 지금은 쓰이지 않습니다. 다시 켜면 이 밝기로 켜집니다.",
   "unused.steering_off": "자동 조향이 꺼져 있어 지금은 쓰이지 않습니다.",
   "unused.laneless": "Laneless 모드라 지금은 쓰이지 않습니다. Lane 모드에서만 씁니다.",
-  "unused.lane_mode": "Lane 모드라 지금은 쓰이지 않습니다. Laneless 모드에서만 씁니다.",
-  "unused.lookahead_off": "저속 최소 앞보기가 꺼져 있어(0) 지금은 쓰이지 않습니다.",
   "param.steering.enabled.label": "자동 조향",
   "param.steering.enabled.description": "조향 컨트롤러 전체를 켜거나 끕니다. 비전 크루즈도 조향이 동작 중일 때만 버튼을 누르므로 함께 멈춥니다.",
   "param.steering.enabled.increase": "켜면 크루즈 SET으로 결합했을 때 주행 경로(차선 중심 또는 모델 경로)를 따라 조향 토크를 냅니다.",
@@ -544,13 +541,5 @@
   "param.display.calibration_use_flow.label": "광류 보정",
   "param.display.calibration_use_flow.description": "워프 보정의 pitch·yaw를 광류 추정(영상에서 직접 잰 카메라 이동 방향)으로 바꿉니다. 광류 추정이 쓸 만할 때(시속 40 km 이상 직진 약 25초로 3블록 이상, 블록 표준편차 0.5° 이하)만 쓰고, 그 전에는 모델 포즈 보정을 씁니다. roll은 광류로 잴 수 없어 포즈 보정 값을 그대로 씁니다. 광류는 이 스위치와 상관없이 늘 재고 저장합니다. 결합 중에는 바꿀 수 없고, 바꾸면 차이에 따라 워프를 6~15초쯤에 걸쳐 옮깁니다. 상태와 두 추정의 차이는 차량 특성 탭의 카메라 보정 카드에 있습니다.",
   "toggle.auto": "자동 학습",
-  "toggle.manual": "수동",
-  "param.steering.laneless_min_lookahead_m.label": "저속 최소 앞보기",
-  "param.steering.laneless_min_lookahead_m.description": "Laneless 모드 저속에서 목표 곡률을 이 거리를 가는 시간보다 가까이에서 읽지 않습니다. 직진에서 방향을 조금씩 고치는 작은 명령(핸들 떨림)만 누그러뜨리고, 최근 0.5초 명령이 크면(출구 뒤 차선 중앙 복귀, 회전) 원래 명령으로 둡니다. 0이면 끕니다. 4 m면 약 20 km/h, 6 m면 약 30 km/h 아래에서만 달라집니다. 시뮬레이션에서 저속 직진 조향 흔들림이 7~8 % 줄었고 출구 복귀와 저속 회전은 그대로였습니다.",
-  "param.steering.laneless_min_lookahead_m.increase": "더 먼 곳을 보고 작은 명령을 더 누그러뜨립니다. 너무 길면 출구 뒤 중앙 복귀가 늦어질 수 있습니다.",
-  "param.steering.laneless_min_lookahead_m.decrease": "원래 명령에 가까워집니다. 0이면 끕니다.",
-  "param.steering.laneless_lookahead_keep_accel.label": "앞보기 유지 문턱",
-  "param.steering.laneless_lookahead_keep_accel.description": "최근 0.5초 목표 곡률의 횡가속이 이 값을 넘으면 원래 명령으로 옮기기 시작해 두 배에서 다 옮깁니다. 저속 최소 앞보기가 켜져 있을 때만 쓰입니다.",
-  "param.steering.laneless_lookahead_keep_accel.increase": "더 큰 명령까지 누그러뜨립니다. 떨림은 더 줄지만 출구 뒤 중앙 복귀와 저속 회전이 무뎌질 수 있습니다.",
-  "param.steering.laneless_lookahead_keep_accel.decrease": "더 작은 명령부터 원래대로 둡니다. 출구와 회전은 그대로지만 떨림이 덜 줄어듭니다."
+  "toggle.manual": "수동"
 }

@@ -37,8 +37,11 @@ struct LateralTarget {
     bool mpc_solution_valid = false;
     // 이 계획이 모델 경로(plan 방향각)에서 왔다: Laneless 모드이거나, Lane 모드에서 차선이 흐려 모델 경로로 간
     // 구간이다. 설정(SteeringParams::laneless_mode)과 다르다. Laneless 모드가 왼쪽 포켓에서 차선 경로를 섞는 동안에도
-    // 참이다(섞은 몫은 lane_d_prob).
+    // 참이다.
     bool uses_model_path = false;
+    // psis와 curvatures에서 모델 경로의 몫(0~1). 나머지는 차선 경로다. 두 경로를 오가는 동안과 왼쪽 포켓에서만 0과 1
+    // 사이다. 읽기 앞섬(drive_helpers.h의 path_read_lead)이 쓴다.
+    float model_path_share = 0.0f;
     float target_y_m = 0.0f;
     Desire desire = Desire::None;
     // 차선 변경 단계와 방향(-1 왼쪽, 1 오른쪽). HUD 표시용.
@@ -53,12 +56,7 @@ struct LateralTarget {
     // 플랜트의 역으로 낸다(TorqueController::inverse_torque).
     float lane_keeping_share = 0.0f;
     float lane_keeping_curvature = 0.0f;
-    // Laneless 모드 계획(모델 plan의 방향각을 그대로 쓴 것)이면 참이고, model_psis에 모델 plan 방향각(rad)을 격자
-    // 전체로 담는다. psis는 2.5 s까지라 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m)가 이것을 읽는다.
-    // 앞 kLateralControlN개는 psis와 같다.
-    bool has_model_psis = false;
-    float model_psis[kTrajectorySize] = {};
-    // 차선 관측값(lane_d_prob 말고는 로그 전용). 모델 좌표계(+y=오른쪽).
+    // 차선 관측값(로그 전용). 모델 좌표계(+y=오른쪽).
     float lane_left_y_m = 0.0f;
     float lane_right_y_m = 0.0f;
     float lane_width_m = 0.0f;
@@ -67,7 +65,7 @@ struct LateralTarget {
     float lane_left_std = 0.0f;
     float lane_right_std = 0.0f;
     // 경로에서 차선의 몫(0~1). 모델 경로(uses_model_path)면 0이고, Laneless 모드가 왼쪽 포켓에서 차선 경로를 섞는
-    // 동안만 0보다 크다. 읽기 앞섬(drive_helpers.h의 path_read_lead)도 이것을 쓴다.
+    // 동안만 0보다 크다.
     float lane_d_prob = 0.0f;
     // 차로 갈라짐 붙이기의 가중(0~1)과 붙인 쪽(+1 오른쪽 선, -1 왼쪽 선, 0 없음). 제어에는 쓰지 않는다
     // (replay_closed_loop CSV의 spw, sps, sref).

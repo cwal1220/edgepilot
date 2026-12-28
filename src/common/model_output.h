@@ -99,10 +99,6 @@ inline double model_x_idx_double(int i) {
 inline float model_t_idx(int i) { return static_cast<float>(model_t_idx_double(i)); }
 inline float model_x_idx(int i) { return static_cast<float>(model_x_idx_double(i)); }
 
-// plan(점의 앞 거리 plan_x)이 차선 점 거리(X_IDXS)에 닿는 시각(openpilot plan→lane_t). 끝을 넘는 점은 NaN이고(플래너가
-// 보간에서 뺀다), 정차 부근의 뒤로 뛰는 knot은 두 knot 시각 사이로 묶여 lane_t는 단조다.
-void compute_lane_t(const float plan_x[kTrajectorySize], float lane_t[kTrajectorySize]);
-
 struct ModelPoint {
     float x = 0.0f;
     float y = 0.0f;

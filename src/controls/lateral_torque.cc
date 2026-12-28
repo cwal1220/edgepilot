@@ -58,7 +58,7 @@ struct InverseGains {
 };
 constexpr InverseGains kInverseLowSpeed = {1.74f, 0.07f, 0.177f, 0.58f, 0.42f};
 constexpr InverseGains kInverseHighSpeed = {3.8f, 0.22f, 0.15f, 0.22f, 0.75f};
-constexpr float kInverseSlopeFilterS = 0.015f;      // 요청 기울기의 저역통과(s)
+constexpr float kInverseSlopeFilterS = 0.05f;       // 요청 기울기의 저역통과(s)
 constexpr float kInverseFrictionSlope = 0.2f;       // 마찰을 다 더하는 요청 기울기(m/s³)
 constexpr int kInverseCompareTicks = 8;             // 지금 핸들과 비교하는 요청의 나이(틱)
 constexpr float kInverseIntegralErrorLimit = 0.3f;  // 적분기가 보는 오차의 한계(m/s²)

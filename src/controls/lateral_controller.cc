@@ -249,11 +249,6 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
             blend.previous, speed_mps, plan_age_s + blend.previous_extra_age_s, read_delay(blend.previous));
         if (std::isfinite(previous)) requested_curvature = previous + blend.weight * (requested_curvature - previous);
     }
-    if (steering && control_params.laneless_min_lookahead_m > 0.0f && target.has_model_psis)
-        requested_curvature = laneless_min_lookahead(target, speed_mps, plan_age_s, read_delay(target),
-                                                     read_delay(blend.previous), requested_curvature);
-    else
-        lookahead_history_ = LookaheadHistory();
     // 조향을 다시 시작한 뒤 토크 제어기가 오차를 쓰지 않는 동안의 요청은 거르지 않는다. 곧 비교 대상이 되는데, 거르면
     // 쉬던 핸들의 곡률에 머물러 P가 핸들을 그쪽으로 민다.
     const bool smooth = steering && target.uses_model_path && !torque_controller_.ignores_error();
@@ -269,40 +264,6 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
     }
     *plan_curvature = requested_curvature;
     return requested_curvature;
-}
-
-// 저속 직진의 떨림은 차 지연과 작은 명령의 되돌림이 만든다(2026-11-30 진단). 그 명령만 더 앞(최소 거리 m)에서 읽어
-// 누그러뜨리고, 최근 0.5초 원래 목표 곡률의 평균이 크면 원래 명령으로 옮겨 간다: 곡률 0.03 /m 또는 횡가속
-// laneless_lookahead_keep_accel에서 옮기기 시작해 그 두 배에서 다 옮긴다(둘 중 많이 옮기는 쪽). 출구 뒤 재중앙(약
-// 0.15 m/s²)과 회전은 원래 명령이고, 직진 떨림(0.01~0.02 m/s²)은 앞보기 명령이다. 2026-12-06 서버 시뮬레이션
-// (outputs/lowspeed_cmd.py의 A<m>a<A0>, 0.5초 평균은 이번 틱 포함 50틱)과 같다. 앞보기가 원래와 같은 속도(m / v가
-// 읽는 지연보다 짧다) 위에서는 원래 값 그대로다.
-float LateralController::laneless_min_lookahead(const LateralTarget &target, float speed_mps, float plan_age_s,
-                                                float delay, float previous_delay, float plain) {
-    // 시뮬레이션의 곡률 문턱(1/m). 0.5초 평균 곡률이 이 값에서 두 배 사이면 원래 명령으로 옮겨 간다.
-    constexpr float kKeepCurvature = 0.03f;
-    const SteeringParams &control_params = config_.steering_params;
-    const float lookahead_m = control_params.laneless_min_lookahead_m;
-    float lookahead = min_lookahead_curvature(target, speed_mps, plan_age_s, delay, lookahead_m);
-    const TargetBlend &blend = target_blend_;
-    if (blend.weight < 1.0f) {
-        const float previous = min_lookahead_curvature(
-            blend.previous, speed_mps, plan_age_s + blend.previous_extra_age_s, previous_delay, lookahead_m);
-        if (std::isfinite(previous)) lookahead = previous + blend.weight * (lookahead - previous);
-    }
-    LookaheadHistory &history = lookahead_history_;
-    history.values[history.next] = plain;
-    history.next = (history.next + 1) % kLookaheadAverageTicks;
-    history.count = std::min(history.count + 1, kLookaheadAverageTicks);
-    float sum = 0.0f;
-    for (int i = 0; i < history.count; ++i) sum += history.values[i];
-    const float mean = std::fabs(sum / static_cast<float>(history.count));
-    const float speed = std::max(speed_mps, kMinCurvatureSpeedMps);
-    const float keep_accel = control_params.laneless_lookahead_keep_accel;
-    const float keep = std::max(clamp_float((mean - kKeepCurvature) / kKeepCurvature, 0.0f, 1.0f),
-                                clamp_float((mean * speed * speed - keep_accel) / keep_accel, 0.0f, 1.0f));
-    // 앞보기가 원래와 같으면 원래 값 그대로다(lookahead - plain이 0)
-    return plain + (1.0f - keep) * (lookahead - plain);
 }
 
 // 모델 경로로 가는 저속 직진에서는 프레임마다 흔들리는 작은 명령에 저속의 큰 비례 이득이 곱해져 핸들이 약 2 Hz로

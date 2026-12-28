@@ -208,21 +208,19 @@ Manual.
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
 | `laneless_mode` | false | bool | | `false` is Lane mode: the lane centre while the lines are clear, the model path where they are not ([Model path](../docs/lateral-control.md#model-path)). `true` is Laneless mode, openpilot master's method (`get_curvature_from_plan`): the desired curvature is `2·ψ(t_d)/(v·t_d) − ψ̇(0)/v` from the model plan, with t_d the steering delay plus the plan's age plus the read lead. The HUD shows the path in use as `LANE` or `LANELESS`. Lane changes work through the model's desire input in both. |
-| `laneless_min_lookahead_m` | 4 | m | 0 to 10 | Laneless mode at low speed: reads the desired curvature no closer than the time it takes to drive this distance, `t = max(t_d, m / v)` in `2·ψ(t)/(v·t) − ψ̇(0)/v`, with ψ from the whole model plan (10 s). It is mixed with the plain command by the size of the plain command over the last 0.5 s (50 ticks): fully the look-ahead below a mean curvature of 0.03 /m and a mean lateral acceleration of `laneless_lookahead_keep_accel`, fully the plain command at twice either, linear between (whichever hands back more wins). 0 turns it off; on at 4 m by default since 2026-12-06 (the smaller of the two simulated distances: in replay of the 2026-12-05/06 drives 6 m turned in harder at low-speed turn starts for 12 s in 2 hours, 4 m for 2.6 s). It changes the command only where `m / v` is longer than the read delay (path delay + plan age + `path_read_lead_s`, about 0.7 s on the road), so below about 20 km/h for 4 m and about 30 km/h for 6 m (replay of the 2026-12-05/06 drives: none above 27 and 35 km/h); above that and in Lane mode the command is bit-identical. Why: the low-speed straight wobble of the 2026-11 models is the car's delay times the return gain on small commands, and model training kept trading it against the re-centring after crossing exits (13 rounds up to 2026-12-06), because both are the same offset response. In the server's K7 simulation on 2026-12-06 (`lowspeed_cmd.py` A4a0.05 / A6a0.05 on 66_w3cw10cdthah), 4 m cut the straight steering p-p at 3–13 km/h by 7.4 % (13–20 km/h: 8.6 %) and 6 m by 8.1 % (15.5 %), with the exit re-centring and slow turns unchanged; a plain 4 m look-ahead without the mixing (G4, 2026-11-30) failed on slow turns in the residual car (+82 cm). The simulated wobble period is 5–6 s against 3–4 s on the road. |
-| `laneless_lookahead_keep_accel` | 0.05 | m/s² | 0.01 to 0.5 | The lateral acceleration of the plain command (mean over the last 0.5 s) at which `laneless_min_lookahead_m` starts handing back to the plain command, fully at twice the value. 0.05 keeps the re-centring after exits (about 0.15 m/s²) and turns on the plain command and softens the straight wobble (0.01–0.02 m/s²). In the 2026-12-06 simulation 0.10 softened the wobble more but lost the exit re-centring and slow turns in the residual car. |
 
 ### Lane change
 
 Lane changes work as in openpilot's desire_helper, from 30 km/h up
-(`kLaneChangeMinSpeedKph`; upstream 20 mph). Turning on the blinker and
-pushing the wheel that way (driver torque over 150, 1.17 Nm at the column)
-starts one: the model gets a lane-change desire pulse, the lane-line weight is
-taken away over 0.5 s, and the board plays a short two-note sound ([Alert
-sounds](../docs/hud.md#alert-sounds)). It ends when the model says the lane
-change is done (`desire_state` lane-change probability below 0.02), when 10 s
-have passed, or when the steering is inactive (openpilot `latActive`: also at a
-standstill and in the large-angle pause). At the end the lane lines come back
-over 0.5 s (openpilot takes 1 s).
+(`kLaneChangeMinSpeedKph`; upstream 20 mph). Turning on the blinker and pushing
+the wheel that way (driver torque over 150, 1.17 Nm at the column) starts one:
+the model gets a lane-change desire pulse, the lane-line weight is taken away
+over 0.2 s (openpilot takes 0.5 s), and the board plays a short two-note sound
+([Alert sounds](../docs/hud.md#alert-sounds)). It ends when the model says the
+lane change is done (`desire_state` lane-change probability below 0.02, not in
+its first 0.5 s), when 10 s have passed, or when the steering is inactive
+(openpilot `latActive`: also at a standstill and in the large-angle pause). At
+the end the lane lines come back over 0.5 s (openpilot takes 1 s).
 
 On top of openpilot:
 
@@ -264,11 +262,10 @@ On top of openpilot:
   such a drive does not start that lane change.
 - **Pushing back cancels.** Steering against the lane change for 0.2 s
   (filtered like the controller's steering-pressed) cancels it. The lane
-  lines then come back with the 0.5 s fade alone, without a drop to the model
-  path: the fade scales the lane probabilities after their 2/s rate limit.
-  Before 2026-10-22 it scaled them before the limit, so after a cancel the
-  limited probability climbed back from the faded value, and 11 of 13 cancels
-  briefly fell back to the model path.
+  lines then come back at once, without a drop to the model path: the fade
+  scales the lane probabilities after their 2/s rate limit. Before 2026-10-22
+  it scaled them before the limit, and 11 of 13 cancels briefly fell back to
+  the model path.
 - **A blinker turn is a turn, not a lane change.** Below 55 km/h a lane change
   does not start while the car slows by more than 0.75 m/s² (the driver is
   braking for a turn). Turning the wheel 45° or more with the blinker on ends

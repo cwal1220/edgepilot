@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <random>
@@ -173,6 +174,28 @@ TEST(LaneLineFilter, GoldenSharedWithTheBev) {
         }
     }
     EXPECT_EQ(next, std::size(golden));
+}
+
+// 굽은 선을 점 사이에서 읽어도 커브 안쪽으로 치우치지 않는다(읽는 것은 필터의 예측과 플래너의 MPC 기준이다): 곡률
+// 0.005의 원에서 5~60 m의 오차가 1 mm 밑이고, 같은 점을 직선으로 이으면 2 cm까지 안쪽이다. 양 끝 너머는 끝 값이다.
+TEST(LaneLineFilter, ReadLineFollowsTheCurveNotItsChord) {
+    constexpr double kappa = 0.005;
+    std::array<double, kTrajectorySize> px{}, py{};
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        px[i] = x_idx(i);
+        py[i] = lane_y_on_circle(kappa, std::min(px[i], 150.0));
+    }
+    double worst = 0.0, worst_chord = 0.0;
+    for (double x = 5.0; x < 60.0; x += 0.1) {
+        const int j = static_cast<int>(std::upper_bound(px.begin(), px.end(), x) - px.begin()) - 1;
+        const double chord = py[j] + (x - px[j]) / (px[j + 1] - px[j]) * (py[j + 1] - py[j]);
+        worst = std::max(worst, std::fabs(read_line(px, py, x) - lane_y_on_circle(kappa, x)));
+        worst_chord = std::max(worst_chord, chord - lane_y_on_circle(kappa, x));
+    }
+    EXPECT_LT(worst, 1e-3);
+    EXPECT_GT(worst_chord, 1e-2);
+    EXPECT_EQ(read_line(px, py, -1.0), py.front());
+    EXPECT_EQ(read_line(px, py, 500.0), py.back());
 }
 
 }  // namespace

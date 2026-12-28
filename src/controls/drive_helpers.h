@@ -27,35 +27,23 @@ constexpr float kMinStableDelayS = 0.3f;
 // 별도로 차단한다.
 constexpr float kMaxPlanAgeCompS = 0.25f;
 
-// 모델 시간 격자(model_t_idx(0..n-1)) 위의 값을 시각 x(s)에서 선형 보간한다. 0 이하는 첫 값, 끝 너머는 마지막
-// 값이다. n은 LateralTarget 격자면 kLateralControlN, 모델 plan 전체(10 s)면 kTrajectorySize다.
-inline float interp_lateral(float x, const float *values, int n) {
-    float times[kTrajectorySize];
-    for (int i = 0; i < n; ++i) times[i] = model_t_idx(i);
-    return interp(x, times, values, n);
-}
-
-// 시각 read(s)의 방향각으로 낸 곡률(상류 get_lag_adjusted_curvature의 식). read가 kMinStableDelayS보다 짧으면 그
-// 시각의 방향각을 비례로 줄여 읽는다. psis는 interp_lateral 격자(n개)다.
-inline float psi_curvature(float current_curvature, const float *psis, int n, float speed_mps, float read_s) {
-    const float psi = read_s < kMinStableDelayS ? read_s / kMinStableDelayS * interp_lateral(kMinStableDelayS, psis, n)
-                                                : interp_lateral(read_s, psis, n);
-    // openpilot drive_helpers.MIN_SPEED. 하한이 낮으면 psi/(v*delay)가 정지
-    // 부근에서 발산해 작은 plan 오차가 곡률 상한까지 증폭된다.
-    const float speed = std::max(speed_mps, kMinCurvatureSpeedMps);
-    return current_curvature + 2.0f * (psi / (speed * read_s) - current_curvature);
+// 계획의 시간 격자(model_t_idx의 앞 kLateralControlN개) 위의 값을 시각 x(s)에서 선형 보간한다. 0 이하는 첫 값, 끝
+// 너머는 마지막 값이다.
+inline float interp_lateral(float x, const float *values) {
+    float times[kLateralControlN];
+    for (int i = 0; i < kLateralControlN; ++i) times[i] = model_t_idx(i);
+    return interp(x, times, values, kLateralControlN);
 }
 
 // 계획을 읽는 시각에 더하는 앞섬(초). lead_s(SteeringParams::path_read_lead_s)가 짧으면 주기 2~3초의 옆 교란을 더
 // 키우고 길면 커브 안쪽으로 더 들어간다. 차선 경로에는 kLaneLeadStartKph부터 더하기 시작해 kLaneLeadFullKph부터 다
-// 더한다: 저속 급커브에서는 일찍 꺾은 만큼 안쪽 선에 붙는다(docs/lateral-control.md의 Read lead). 모델 경로에 차선
-// 경로를 섞은 계획(Laneless 모드의 왼쪽 포켓, lane_d_prob가 0보다 크다)에는 두 앞섬을 그 몫대로 섞는다.
+// 더한다: 저속 급커브에서는 일찍 꺾은 만큼 안쪽 선에 붙는다(docs/lateral-control.md의 Read lead). 두 경로를 섞은
+// 계획(그 사이를 오가는 동안, Laneless 모드의 왼쪽 포켓)에는 두 앞섬도 그 몫대로 섞는다.
 constexpr float kLaneLeadStartKph = 50.0f;
 constexpr float kLaneLeadFullKph = 80.0f;
 inline float path_read_lead(const LateralTarget &target, float speed_mps, float lead_s) {
     const float lane_lead_s = lead_s * interp(speed_mps * 3.6f, {kLaneLeadStartKph, kLaneLeadFullKph}, {0.0f, 1.0f});
-    if (!target.uses_model_path) return lane_lead_s;
-    return lead_s + target.lane_d_prob * (lane_lead_s - lead_s);
+    return lane_lead_s + target.model_path_share * (lead_s - lane_lead_s);
 }
 
 // 차로 유지 법칙(planning/lane_keeping_law)의 가중치와 그 토크(TorqueController::inverse_torque)의 이득은 저속과
@@ -64,28 +52,21 @@ inline float lane_keeping_high_speed_share(float speed_mps) {
     return interp(speed_mps * 3.6f, {52.0f, 60.0f}, {0.0f, 1.0f});
 }
 
-// 계획을 steer_actuator_delay_s + plan 나이만큼 앞에서 읽은 곡률. 목표 곡률을 낼 때는 경로 지연에 path_read_lead를 더해
-// 넘긴다. 상류에선 modeld의 action.desiredCurvature 자리다.
+// 계획을 steer_actuator_delay_s + plan 나이만큼 앞에서 읽은 곡률(상류 get_lag_adjusted_curvature의 식). 목표 곡률을 낼
+// 때는 경로 지연에 path_read_lead를 더해 넘긴다. 상류에선 modeld의 action.desiredCurvature 자리다.
 inline float lag_adjusted_curvature(const LateralTarget &target, float speed_mps, float plan_age_s,
                                     float steer_actuator_delay_s) {
     // plan은 카메라 캡처 시점 기준이므로 소비 시점까지의 나이를 더해 읽는다. 그래서 목표 곡률이 틱마다 plan 위를 따라
     // 나아간다.
     const float delay = std::max(0.01f, steer_actuator_delay_s) + clamp_float(plan_age_s, 0.0f, kMaxPlanAgeCompS);
-    return psi_curvature(target.curvatures[0], target.psis, kLateralControlN, speed_mps, delay);
-}
-
-// Laneless 모드 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m): lag_adjusted_curvature와 같은 식을
-// 읽는 시각만 min_lookahead_m / v보다 짧지 않게 해서 계산한다. 그 시간이 지연 + plan 나이보다 짧거나, 계획에 모델
-// plan 방향각이 없거나(Lane 모드), 0이면 lag_adjusted_curvature 그대로다. 2026-12-06 서버 시뮬레이션
-// (outputs/lowspeed_cmd.py의 L<m>)과 같은 식이다.
-inline float min_lookahead_curvature(const LateralTarget &target, float speed_mps, float plan_age_s,
-                                     float steer_actuator_delay_s, float min_lookahead_m) {
-    const float delay = std::max(0.01f, steer_actuator_delay_s) + clamp_float(plan_age_s, 0.0f, kMaxPlanAgeCompS);
+    // kMinStableDelayS보다 짧으면 그 시각의 방향각을 비례로 줄여 읽는다
+    const float psi = delay < kMinStableDelayS
+                          ? delay / kMinStableDelayS * interp_lateral(kMinStableDelayS, target.psis)
+                          : interp_lateral(delay, target.psis);
+    // openpilot drive_helpers.MIN_SPEED. 하한이 낮으면 psi/(v*delay)가 정지 부근에서 발산해 작은 plan 오차가 곡률
+    // 상한까지 증폭된다.
     const float speed = std::max(speed_mps, kMinCurvatureSpeedMps);
-    const float read = min_lookahead_m / speed;
-    if (!target.has_model_psis || !(read > delay))
-        return lag_adjusted_curvature(target, speed_mps, plan_age_s, steer_actuator_delay_s);
-    return psi_curvature(target.curvatures[0], target.model_psis, kTrajectorySize, speed_mps, read);
+    return target.curvatures[0] + 2.0f * (psi / (speed * delay) - target.curvatures[0]);
 }
 
 // openpilot drive_helpers.clip_curvature: 직전 출력 기준 횡저크, 횡가속(롤만큼 이동), 최대 곡률.

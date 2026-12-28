@@ -51,7 +51,7 @@ def toggle(section: str, *, tab: str = "", card: str = "", labels: Tuple[str, st
 PARAM_GROUPS: Dict[str, Dict[str, Any]] = {
     "steering": {
         "file": "steering.json", "reader": "controlsd",
-        "sections": ["path_mode", "basics", "torque_controller", "model_path", "lane_position", "driver", "lkas_fault"],
+        "sections": ["path_mode", "basics", "torque_controller", "lane_position", "driver", "lkas_fault"],
     },
     "adaptive_cruise": {
         "file": "adaptive_cruise.json", "reader": "controlsd",
@@ -80,7 +80,6 @@ VEHICLE_TAB: Dict[str, Any] = {
 #   조향이 동작하지 않아 버튼을 보내지 않는다(controls_ready, pace_buttons).
 STEERING_OFF = when("enabled", False, "steering_off")
 LANELESS = when("laneless_mode", True, "laneless")
-LANE_MODE = when("laneless_mode", False, "lane_mode")
 LEARNING = ("auto", "manual")  # 학습기 스위치: 켜면 자동 학습(학습값), 끄면 수동(수동값)
 CRUISE_OFF = (when("enabled", False, "cruise_off"), when("enabled", False, "steering_off_cruise", group="steering"))
 
@@ -96,9 +95,6 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
         "torque_straight_kp_scale": number("torque_controller", "x", 0.05, 0.3, 1, unused=(STEERING_OFF,)),
         "torque_compare_delay": number("torque_controller", "s", 0.01, 0, 1, unused=(STEERING_OFF,)),
         "steer_torque_max": number("torque_controller", "MDPS raw", 2, 100, 384, unused=(STEERING_OFF,)),
-        "laneless_min_lookahead_m": number("model_path", "m", 0.5, 0, 10, unused=(STEERING_OFF, LANE_MODE)),
-        "laneless_lookahead_keep_accel": number("model_path", "m/s²", 0.01, 0.01, 0.5, unused=(
-            STEERING_OFF, LANE_MODE, when("laneless_min_lookahead_m", 0, "lookahead_off"))),
         "torque_friction": number("torque_model", "torque", 0.005, 0, 0.3, tab="vehicle", learned=True,
                                   caution="torqued_restart"),
         "steer_ratio": number("vehicle_model", "", 0.01, 8, 25, tab="vehicle", learned=True),

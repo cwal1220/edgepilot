@@ -11,23 +11,24 @@ constexpr double kRestartM = 0.5;        // 그 점들이 예측에서 평균 �
 
 using Line = std::array<double, kTrajectorySize>;
 
-// px[j] <= x <= px[j + 1]인 x에서 선을 읽는다. x에 더 가까운 쪽 이웃을 더한 세 점의 2차(라그랑주) 보간이다.
-// 직선 보간은 굽은 선의 현을 읽어 프레임마다 선을 커브 안쪽으로 당기고(점 간격 6 m, 곡률 0.002에서 수 mm),
-// 필터가 그것을 쌓는다. 점이 겹치면 직선 보간이다.
-double interpolate(const Line &px, const Line &py, int j, double x) {
+}  // namespace
+
+double read_line(const Line &px, const Line &py, double x) {
+    if (x <= px[0]) return py[0];
+    if (x >= px[kTrajectorySize - 1]) return py[kTrajectorySize - 1];
+    int j = 0;
+    while (j + 2 < kTrajectorySize && px[j + 1] < x) ++j;
     const double span = px[j + 1] - px[j];
     if (!(span > 1e-6)) return py[j + 1];
     const bool left = j > 0 && (x - px[j] < px[j + 1] - x || j + 2 >= kTrajectorySize);
     const int a = left ? j - 1 : j;
-    if (a + 2 >= kTrajectorySize || !(px[a + 1] - px[a] > 1e-6) || !(px[a + 2] - px[a + 1] > 1e-6))
+    if (!(px[a + 1] - px[a] > 1e-6) || !(px[a + 2] - px[a + 1] > 1e-6))
         return py[j] + (x - px[j]) / span * (py[j + 1] - py[j]);
     const double x0 = px[a], x1 = px[a + 1], x2 = px[a + 2];
     return py[a] * (x - x1) * (x - x2) / ((x0 - x1) * (x0 - x2)) +
            py[a + 1] * (x - x0) * (x - x2) / ((x1 - x0) * (x1 - x2)) +
            py[a + 2] * (x - x0) * (x - x1) / ((x2 - x0) * (x2 - x1));
 }
-
-}  // namespace
 
 void LaneLineFilter::update(double t_s, const float *x, const float *y, double speed_mps, double curvature,
                             float *out) {
@@ -50,18 +51,10 @@ void LaneLineFilter::update(double t_s, const float *x, const float *y, double s
             if (j > 0) px[j] = std::max(px[j], px[j - 1]);
         }
         // 측정 점의 거리에서 예측을 읽는다. 예측이 닿지 않는 먼 끝은 측정 그대로다.
-        int j = 0;
         double error = 0.0;
         int near = 0;
         for (int i = 0; i < kTrajectorySize; ++i) {
-            if (x[i] > px[kTrajectorySize - 1]) {
-                predicted[i] = y[i];
-            } else if (x[i] <= px[0]) {
-                predicted[i] = py[0];
-            } else {
-                while (j + 1 < kTrajectorySize - 1 && px[j + 1] < x[i]) ++j;
-                predicted[i] = interpolate(px, py, j, x[i]);
-            }
+            predicted[i] = x[i] > px[kTrajectorySize - 1] ? y[i] : read_line(px, py, x[i]);
             if (x[i] <= kRestartReachM) {
                 error += std::fabs(y[i] - predicted[i]);
                 ++near;

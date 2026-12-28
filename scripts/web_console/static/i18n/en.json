@@ -388,7 +388,6 @@
   "section.basics": "Basics",
   "section.torque_controller": "Torque controller",
   "section.path_mode": "Path mode",
-  "section.model_path": "Model path",
   "section.lane_position": "Position in the lane",
   "section.driver": "Driver input and lane change",
   "section.lkas_fault": "LKAS fault protection",
@@ -411,8 +410,6 @@
   "unused.backlight_off": "Not used now: display power is off. The screen comes back on at this brightness.",
   "unused.steering_off": "Not used now: steering control is off.",
   "unused.laneless": "Not used now: Laneless mode is on. Used only in Lane mode.",
-  "unused.lane_mode": "Not used now: Lane mode is on. Used only in Laneless mode.",
-  "unused.lookahead_off": "Not used now: the low-speed minimum look-ahead is off (0).",
   "param.steering.enabled.label": "Steering control",
   "param.steering.enabled.description": "Turns the whole steering controller on or off. Vision cruise presses buttons only while steering is active, so it stops too.",
   "param.steering.enabled.increase": "Once engaged with SET, steers along the path (the lane centre or the model path).",
@@ -565,13 +562,5 @@
   "param.display.calibration_use_flow.label": "Flow calibration",
   "param.display.calibration_use_flow.description": "Takes the warp's pitch and yaw from the optical-flow estimate (the camera's direction of travel measured in the video). The estimate is used only once usable (3 or more blocks, about 25 s straight above 40 km/h, block standard deviation up to 0.5°); until then the model pose calibration is used. Flow cannot measure roll, so roll stays the pose calibration's. Flow is measured and saved whether this is on or off. It cannot change while engaged, and a change moves the warp over about 6–15 s, depending on the difference. The state and the gap between the two estimates are on the Vehicle tab's camera calibration card.",
   "toggle.auto": "Auto-learn",
-  "toggle.manual": "Manual",
-  "param.steering.laneless_min_lookahead_m.label": "Low-speed minimum look-ahead",
-  "param.steering.laneless_min_lookahead_m.description": "In Laneless mode at low speed, reads the desired curvature no closer than the time it takes to drive this distance. It softens only small commands, the small heading corrections that make the wheel shake on straights, and keeps the original command once the last 0.5 s of commands is large (re-centring after an exit, turns). 0 turns it off. 4 m changes it only below about 20 km/h, 6 m below about 30 km/h. In simulation it cut the low-speed straight steering wobble by 7-8 % with exits and slow turns unchanged.",
-  "param.steering.laneless_min_lookahead_m.increase": "Looks further ahead and softens small commands more; too far may delay the re-centring after an exit.",
-  "param.steering.laneless_min_lookahead_m.decrease": "Closer to the original command; 0 turns it off.",
-  "param.steering.laneless_lookahead_keep_accel.label": "Look-ahead keep threshold",
-  "param.steering.laneless_lookahead_keep_accel.description": "Once the lateral acceleration of the desired curvature over the last 0.5 s passes this value, the command moves back toward the original, fully at twice the value. Used only while the low-speed minimum look-ahead is on.",
-  "param.steering.laneless_lookahead_keep_accel.increase": "Softens larger commands too: less wobble, but the re-centring after exits and slow turns may get duller.",
-  "param.steering.laneless_lookahead_keep_accel.decrease": "Keeps smaller commands as they are: exits and turns stay as before, but less of the wobble goes."
+  "toggle.manual": "Manual"
 }

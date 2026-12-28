@@ -19,7 +19,7 @@
 
 namespace {
 
-// plan 끝점이 이보다 가까우면 plan이 붕괴한 것(정지: 실측 5.6 m, 주행: 60 m+).
+// 계획의 끝이 이보다 가까우면 계획이 붕괴한 것이다(정지: 실측 5.6 m, 주행: 60 m 이상).
 constexpr double kMinPlanReachM = 10.0;
 // 경로 인계 램프(1/s). 차선을 버릴 때 0.5초, 되찾을 때 0.25초.
 constexpr double kPlanMixOutRatePerS = 2.0;
@@ -84,17 +84,11 @@ public:
     // v_ego와 곡률은 직전 프레임 뒤 자차 움직임이다.
     void parse(const ModelState &model, double v_ego, double curvature) {
         const double t_s = static_cast<double>(model.capture_timestamp_ns) * 1e-9;
-        // 차선 점의 앞 거리는 X_IDXS 격자이고, 그 점에 plan이 닿는 시각(lane_t)은 plan에서 나온다
-        std::array<float, kTrajectorySize> plan_x{}, lane_t{}, lane_x{}, left{}, right{};
+        std::array<float, kTrajectorySize> lane_x{}, left{}, right{};
         for (int i = 0; i < kTrajectorySize; ++i) {
-            plan_x[i] = model.plan[i].x;
             lane_x[i] = model_x_idx(i);
             left[i] = model.lanes[1][i].y;
             right[i] = model.lanes[2][i].y;
-        }
-        compute_lane_t(plan_x.data(), lane_t.data());
-        for (int i = 0; i < kTrajectorySize; ++i) {
-            lane_t_[i] = lane_t[i];
             seen_left_y_[i] = left[i];
             seen_right_y_[i] = right[i];
         }
@@ -161,7 +155,7 @@ public:
             std::clamp(left_switch, left_switch_limited_ - prob_step, left_switch_limited_ + prob_step);
         right_switch_limited_ =
             std::clamp(right_switch, right_switch_limited_ - prob_step, right_switch_limited_ + prob_step);
-        // 차선 변경 페이드는 변화율 제한 뒤에 곱한다(페이드는 desire_helper가 이미 2/s로 바꾼다). 앞에서 곱하면 변경이
+        // 차선 변경 페이드는 변화율 제한 뒤에 곱한다(페이드는 desire_helper가 이미 천천히 바꾼다). 앞에서 곱하면 변경이
         // 취소돼 페이드가 1로 돌아와도 판정 확률이 2/s로만 올라와 잠깐 모델 경로로 빠진다.
         left_prob_eff_ = left_prob_limited_ * lane_change_scale_;
         right_prob_eff_ = right_prob_limited_ * lane_change_scale_;
@@ -207,16 +201,16 @@ public:
     // 법칙은 지난 프레임을 스스로 보므로 거른 선은 늦기만 하다.
     enum class Lines { Filtered, Seen };
 
-    std::array<std::array<double, 3>, kTrajectorySize> lane_path(
-        const std::array<double, kTrajectorySize> &path_t, std::array<std::array<double, 3>, kTrajectorySize> path,
-        Lines lines = Lines::Filtered) const {
+    // 차선 점의 앞 거리(lane_x_grid)마다 차선 경로의 옆 위치. 선이 흐린 만큼(1 - d_prob) 모델 계획을 섞는 것은 읽는
+    // 쪽이 한다(mpc_references, lane_middle).
+    std::array<double, kTrajectorySize> lane_path(Lines lines) const {
         const auto &left_y = lines == Lines::Filtered ? left_y_ : seen_left_y_;
         const auto &right_y = lines == Lines::Filtered ? right_y_ : seen_right_y_;
         const double half_width = std::min(kMaxLaneWidthM, lane_width_) * 0.5;
         const double denominator = left_prob_eff_ + right_prob_eff_ + 0.0001;
         const double split_half_width = 0.5 * split_reference_width();
 
-        std::array<double, kTrajectorySize> lane_path_y{};
+        std::array<double, kTrajectorySize> path{};
         for (int i = 0; i < kTrajectorySize; ++i) {
             const double from_left = left_y[i] + half_width;
             const double from_right = right_y[i] - half_width;
@@ -226,24 +220,7 @@ public:
                 const double anchor = split_.side() > 0 ? right_y[i] - split_half_width : left_y[i] + split_half_width;
                 y += split_.weight() * (anchor - y);
             }
-            lane_path_y[i] = y;
-        }
-
-        std::array<double, kTrajectorySize> valid_t{};
-        std::array<double, kTrajectorySize> valid_y{};
-        size_t valid_count = 0;
-        for (int i = 0; i < kTrajectorySize; ++i) {
-            if (std::isfinite(lane_t_[i])) {
-                valid_t[valid_count] = lane_t_[i];
-                valid_y[valid_count] = lane_path_y[i];
-                ++valid_count;
-            }
-        }
-        if (valid_count > 0) {
-            for (int i = 0; i < kTrajectorySize; ++i) {
-                const double lane_y = interp(path_t[i], valid_t.data(), valid_y.data(), valid_count);
-                path[i][1] = d_prob_ * lane_y + (1.0 - d_prob_) * path[i][1];
-            }
+            path[i] = y;
         }
         return path;
     }
@@ -288,7 +265,6 @@ private:
         history.fill(std::numeric_limits<double>::infinity());
         return history;
     }
-    std::array<double, kTrajectorySize> lane_t_{};
     std::array<double, kTrajectorySize> left_y_{};
     std::array<double, kTrajectorySize> right_y_{};
     // 시간 필터를 거치기 전의 선
@@ -328,47 +304,63 @@ struct MpcReferences {
     std::array<double, kLatMpcNodes> heading{};
 };
 
-// 경로(차선 융합 뒤)에서 MPC 노드 시각의 목표를 차속 x 시간 거리로 보간한다. knot을 직접 인덱싱하면 모델 knot의
-// 프레임 간 노이즈가 그대로 들어가 요청이 2~3배 떨린다.
-MpcReferences mpc_references(const std::array<std::array<double, 3>, kTrajectorySize> &path,
-                             const std::array<double, kTrajectorySize> &path_t, float v_ego) {
-    std::array<double, kTrajectorySize> distance{};
-    std::array<double, kTrajectorySize> path_y{};
-    std::array<double, kTrajectorySize> path_heading{};
-    const bool plan_collapsed = path[kTrajectorySize - 1][0] < kMinPlanReachM;
-    for (int i = 0; i < kTrajectorySize; ++i) {
-        distance[i] = std::sqrt(path[i][0] * path[i][0] + path[i][1] * path[i][1] + path[i][2] * path[i][2]);
-        path_y[i] = path[i][1];
-        // 방향각은 최종 경로에서 낸다: 차선과 섞은 경로에 모델 원본의 방향각을 쓰면 한쪽 커브에서 안쪽으로 자를 수
-        // 있다. 정지 부근에서는 plan이 몇 m로 붕괴하고 먼 점이 뒤로도 뛰어 이 방향각이 ±180도까지 벌어진다. 그 구간과
-        // 뒤로 가는 점은 지금 방위(0)로 둔다.
-        const int prev = std::max(0, i - 1), next = std::min(kTrajectorySize - 1, i + 1);
-        const double dx = path[next][0] - path[prev][0], dy = path[next][1] - path[prev][1];
-        path_heading[i] = plan_collapsed || dx <= 0.0 ? 0.0 : std::atan2(dy, std::max(dx, 1e-3));
+// 모델 계획을 차에서의 거리로 읽는 표. 앞 거리 x로 읽으면 교차로에서 꺾이는 계획이 한곳에서 옆으로 뛴다. 방향각은
+// 점들의 기울기다. 정지 부근에서는 계획이 몇 m로 붕괴하고 먼 점이 뒤로도 뛰어 기울기가 ±180도까지 벌어지므로, 그 구간과
+// 뒤로 가는 점은 지금 방위(0)로 둔다.
+struct PlanByDistance {
+    explicit PlanByDistance(const ModelState &model) {
+        const auto &plan = model.plan;
+        const auto &end = plan[kTrajectorySize - 1];
+        const bool collapsed = std::hypot(end.x, end.y) < kMinPlanReachM;
+        for (int i = 0; i < kTrajectorySize; ++i) {
+            const auto &previous = plan[std::max(0, i - 1)], &next = plan[std::min(kTrajectorySize - 1, i + 1)];
+            const double dx = next.x - previous.x, dy = next.y - previous.y;
+            distance[i] = std::hypot(plan[i].x, plan[i].y);
+            y[i] = plan[i].y;
+            heading[i] = collapsed || dx <= 0.0 ? 0.0 : std::atan2(dy, dx);
+        }
+        make_monotonic(distance.data(), distance.size());
     }
-    make_monotonic(distance.data(), distance.size());
+    double read(const std::array<double, kTrajectorySize> &values, double at) const {
+        return interp(at, distance.data(), values.data(), values.size());
+    }
+    std::array<double, kTrajectorySize> distance{}, y{}, heading{};
+};
 
+// 차선 경로(LanePlanner::lane_path)와 모델 계획에서 MPC 노드 시각의 목표를 차속 x 시간의 거리로 읽어 d_prob로 섞는다.
+// 차선의 옆 위치는 세 점으로 읽는다(read_line): 직선으로 읽으면 현만큼 커브 안쪽이다. 계획이 멈추려 해서 짧아도 차선은
+// 끝까지 읽는다.
+MpcReferences mpc_references(const std::array<double, kTrajectorySize> &lanes, const PlanByDistance &plan,
+                             double d_prob, float v_ego) {
+    const std::array<double, kTrajectorySize> &x = lane_x_grid();
+    std::array<double, kTrajectorySize> distance{}, heading{};
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        const int previous = std::max(0, i - 1), next = std::min(kTrajectorySize - 1, i + 1);
+        distance[i] = std::hypot(x[i], lanes[i]);
+        heading[i] = std::atan2(lanes[next] - lanes[previous], x[next] - x[previous]);
+    }
+    make_monotonic(distance.data(), distance.size());  // 옆으로 많이 벗어나 돌아올 때 첫 점들의 거리는 줄 수 있다
+
+    const auto mix = [d_prob](double lane, double model) { return d_prob * lane + (1.0 - d_prob) * model; };
     MpcReferences references;
     for (int i = 0; i < kLatMpcNodes; ++i) {
-        const double query = std::max(0.0f, v_ego) * path_t[i];
-        references.y[i] = interp(query, distance.data(), path_y.data(), distance.size());
-        references.heading[i] = interp(query, distance.data(), path_heading.data(), distance.size());
+        const double at = std::max(0.0f, v_ego) * model_t_idx_double(i);
+        references.y[i] = mix(read_line(distance, lanes, at), plan.read(plan.y, at));
+        references.heading[i] =
+            mix(interp(at, distance.data(), heading.data(), distance.size()), plan.read(plan.heading, at));
     }
     return references;
 }
 
-// 차로 유지 법칙이 보는 차로 가운데: 차선 경로를 차속 x 앞 시각의 거리에서 읽는다.
-std::array<double, kLaneKeepingTimesS.size()> lane_middle(
-    const std::array<std::array<double, 3>, kTrajectorySize> &path, double v_ego) {
-    std::array<double, kTrajectorySize> x{}, y{};
-    for (int i = 0; i < kTrajectorySize; ++i) {
-        x[i] = path[i][0];
-        y[i] = path[i][1];
-    }
-    make_monotonic(x.data(), x.size());
+// 차로 유지 법칙이 보는 차로 가운데: 같은 경로를 차속 x 앞 시각의 거리에서 읽는다(법칙을 맞춘 때처럼 직선 보간이다).
+std::array<double, kLaneKeepingTimesS.size()> lane_middle(const std::array<double, kTrajectorySize> &lanes,
+                                                          const PlanByDistance &plan, double d_prob, double v_ego) {
     std::array<double, kLaneKeepingTimesS.size()> middle{};
-    for (size_t i = 0; i < middle.size(); ++i)
-        middle[i] = interp(v_ego * kLaneKeepingTimesS[i], x.data(), y.data(), x.size());
+    for (size_t i = 0; i < middle.size(); ++i) {
+        const double at = v_ego * kLaneKeepingTimesS[i];
+        middle[i] = d_prob * interp(at, lane_x_grid().data(), lanes.data(), lanes.size()) +
+                    (1.0 - d_prob) * plan.read(plan.y, at);
+    }
     return middle;
 }
 
@@ -389,23 +381,14 @@ struct LateralPlanner::Impl {
         const bool lat_active = in.lat_active, steering_pressed = in.steering_pressed;
         lane_planner.parse(model, v_ego, measured_curvature);
         update_desire(model, vehicle, v_ego, lat_active, steering_pressed, in.lane_change_request);
-        std::array<std::array<double, 3>, kTrajectorySize> path{};
-        std::array<double, kTrajectorySize> path_t{};
-        for (int i = 0; i < kTrajectorySize; ++i) {
-            path[i] = {model.plan[i].x, model.plan[i].y, model.plan[i].z};
-            path_t[i] = model_t_idx(i);
-        }
-
         lane_planner.update_probabilities(v_ego, desire_helper.fresh_blinker());
-        LateralTarget target = plan_target(model, path_t, path, v_ego, measured_curvature);
-        share_with_lane_keeping(path_t, path, in, &target);
+        LateralTarget target = plan_target(model, v_ego, measured_curvature);
+        share_with_lane_keeping(model, in, &target);
         return target;
     }
 
     // MPC와 모델 경로가 내는 목표. 차로 유지 법칙의 몫은 update가 붙인다.
-    LateralTarget plan_target(const ModelState &model, const std::array<double, kTrajectorySize> &path_t,
-                              const std::array<std::array<double, 3>, kTrajectorySize> &path, float v_ego,
-                              float measured_curvature) {
+    LateralTarget plan_target(const ModelState &model, float v_ego, float measured_curvature) {
         // Laneless 모드는 upstream_target으로 끝난다. 왼쪽 포켓이 갈라지는 동안만 아래 Lane 모드 계산으로 차선 경로를
         // 그 몫만큼 섞는다.
         bool use_model_path = true;
@@ -417,8 +400,9 @@ struct LateralPlanner::Impl {
         } else {
             use_model_path = update_path_source();
         }
-        const MpcReferences references = mpc_references(lane_planner.lane_path(path_t, path), path_t, v_ego);
-        solve_lane_mpc(references, v_ego, measured_curvature, path_t);
+        const MpcReferences references = mpc_references(lane_planner.lane_path(LanePlanner::Lines::Filtered),
+                                                        PlanByDistance(model), lane_planner.d_prob(), v_ego);
+        solve_lane_mpc(references, v_ego, measured_curvature);
         // 풀이가 실패하면 Laneless 모드는 모델 경로로 간다
         if (laneless_mode && invalid_count > 0) return upstream_target(model, v_ego, measured_curvature);
 
@@ -455,15 +439,14 @@ struct LateralPlanner::Impl {
             }
             target.target_y_m = mix(target.target_y_m, model_target.target_y_m);
         }
+        target.model_path_share = static_cast<float>(model_weight);
         return target;
     }
 
     // 차로 유지 법칙(planning/lane_keeping_law, 설정 lane_keeping_law)의 요청과 그것이 조향할 몫을 정한다. 법칙은
     // 차로를 조용히 따라갈 때만 맡고, 나머지(저속, 차선 변경, 운전자의 손, 모델 경로, 가운데에서 멀 때, 급커브)는
     // 늘 옆에서 도는 MPC가 맡는다.
-    void share_with_lane_keeping(const std::array<double, kTrajectorySize> &path_t,
-                                 const std::array<std::array<double, 3>, kTrajectorySize> &path,
-                                 const LateralPlannerInput &in, LateralTarget *target) {
+    void share_with_lane_keeping(const ModelState &model, const LateralPlannerInput &in, LateralTarget *target) {
         // 조향하는 도중에 설정을 끄거나 Laneless 모드로 바꿔도 다른 때처럼 0.5초에 걸쳐 돌려준 뒤에 쉰다
         const bool wanted = lane_keeping_on && !laneless_mode;
         if (!wanted && lane_keeping.share <= 0.0) {
@@ -472,7 +455,8 @@ struct LateralPlanner::Impl {
         }
         const float speed_sq = in.v_ego * in.v_ego;
         LaneKeepingInput law;
-        law.middle = lane_middle(lane_planner.lane_path(path_t, path, LanePlanner::Lines::Seen), in.v_ego);
+        law.middle = lane_middle(lane_planner.lane_path(LanePlanner::Lines::Seen), PlanByDistance(model),
+                                 lane_planner.d_prob(), in.v_ego);
         law.v_ego = in.v_ego;
         law.wheel_lat_accel = in.measured_curvature * speed_sq;
         law.yaw_lat_accel = in.yaw_curvature * speed_sq;
@@ -555,8 +539,7 @@ struct LateralPlanner::Impl {
 
     // 차선 MPC를 references로 풀고 다음 사이클의 초기 곡률과 연속 실패 수(invalid_count)를 갱신한다.
     // 풀이가 실패하면(그때 MPC는 스스로 비운다) 실제 곡률에서 다시 시작한다.
-    void solve_lane_mpc(const MpcReferences &references, float v_ego, float measured_curvature,
-                        const std::array<double, kTrajectorySize> &path_t) {
+    void solve_lane_mpc(const MpcReferences &references, float v_ego, float measured_curvature) {
         // 회전 반경: 곡선에서 카메라 점(차선 기준점)이 곡률에 비례해 옆으로 움직이는 몫. 잰 카메라 레버(car_specs)다
         // (docs/closed-loop-replay.md의 Pose correction).
         const double rotation_radius = lane_mpc_rotation_radius_m(v_ego);
@@ -574,9 +557,12 @@ struct LateralPlanner::Impl {
         if (solver_failed) {
             initial_curvature = measured_curvature;
         } else {
-            std::array<double, kLatMpcNodes> curvatures{};
-            for (int i = 0; i < kLatMpcNodes; ++i) curvatures[i] = mpc.nodes()[i].curvature;
-            initial_curvature = interp(kDtMdl, path_t.data(), curvatures.data(), curvatures.size());
+            std::array<double, kLatMpcNodes> times{}, curvatures{};
+            for (int i = 0; i < kLatMpcNodes; ++i) {
+                times[i] = model_t_idx_double(i);
+                curvatures[i] = mpc.nodes()[i].curvature;
+            }
+            initial_curvature = interp(kDtMdl, times.data(), curvatures.data(), curvatures.size());
         }
         invalid_count = (mpc.cost() > 20000.0 || solver_failed) ? invalid_count + 1 : 0;
     }
@@ -612,8 +598,6 @@ struct LateralPlanner::Impl {
     // 같은 식 2·ψ(t_d)/(v·t_d) − ψ̇(0)/v를 t_d = 조향 지연 + plan 나이 + 읽기 앞섬에서 적용한다.
     LateralTarget upstream_target(const ModelState &model, float v_ego, float measured_curvature) {
         LateralTarget target = plan_yaw_target(model, v_ego);
-        // 저속의 최소 앞보기(laneless_min_lookahead_m)는 Laneless 모드 계획에만 쓴다
-        target.has_model_psis = true;
         // 차선 모드로 돌아가면 낡은 MPC 해가 아니라 지금 곡률에서 출발한다.
         laneless_buffer = false;
         low_probability_frames = 0;
@@ -641,9 +625,7 @@ struct LateralPlanner::Impl {
             target.psis[i] = static_cast<float>(interp(ti, t.data(), yaw.data(), t.size()));
             target.curvatures[i] = static_cast<float>(interp(ti, t.data(), yaw_rate.data(), t.size()) / speed);
         }
-        // 격자 전체의 방향각(앞 kLateralControlN개는 psis와 같은 계산). Laneless 모드만 쓴다(upstream_target).
-        for (int i = 0; i < kTrajectorySize; ++i)
-            target.model_psis[i] = static_cast<float>(interp(model_t_idx_double(i), t.data(), yaw.data(), t.size()));
+        target.model_path_share = 1.0f;
         // MPC를 쓰지 않는다
         finish_target(model, true, true, 0.0, interp(model_t_idx_double(1), t.data(), y.data(), t.size()), &target);
         return target;

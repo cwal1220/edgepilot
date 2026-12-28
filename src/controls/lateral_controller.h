@@ -125,7 +125,7 @@ private:
     // update의 단계들(순서대로 부른다). 설명은 정의에 있다.
     PathAvailability debounce_path(const PathAvailability &path, double now_s);
     // 연이은 계획 사이의 출력 섞기. 새 계획(촬영 시각이 바뀐 것)이 오면 kTargetBlendTicks 틱 동안 직전 계획이 내는
-    // 값에서 새 계획이 내는 값으로 옮긴다. 목표 곡률(requested_curvature)과 저속 앞보기(laneless_min_lookahead)가 쓴다.
+    // 값에서 새 계획이 내는 값으로 옮긴다.
     struct TargetBlend {
         LateralTarget current;   // 지금 계획. 다음 계획이 오면 previous가 된다
         LateralTarget previous;  // 직전 계획. 유효했을 때만 섞는다(have_previous)
@@ -144,11 +144,6 @@ private:
     float requested_curvature(const LateralTarget &target, const VehicleCanState &vehicle_state, float speed_mps,
                               float plan_age_s, bool steering, bool yaw_rate_valid, const LiveLateralParams &live,
                               float *plan_curvature);
-    // Laneless 모드 저속의 최소 앞보기(SteeringParams::laneless_min_lookahead_m)를 섞은 목표 곡률. plain은 원래 목표
-    // 곡률(계획 섞기 포함), delay와 previous_delay는 지금·직전 계획을 읽는 지연이다. 조향 중이고 켜져 있고 계획이
-    // Laneless 모드일 때만 부르며, 그 밖의 틱에는 requested_curvature가 이력(lookahead_history_)을 비운다.
-    float laneless_min_lookahead(const LateralTarget &target, float speed_mps, float plan_age_s, float delay,
-                                 float previous_delay, float plain);
     // 모델 경로 저속 직진의 명령 평활(requested_curvature의 한 단계). on은 모델 경로 계획으로 조향 중이고
     // 토크 제어기가 오차를 쓰는 틱이고, plain은 앞 단계까지의 목표 곡률이다. 그 밖의 틱과 속도·곡률에서는 plain 그대로다.
     float smooth_slow_model_path(bool on, float speed_mps, float plain);
@@ -173,8 +168,7 @@ private:
     bool update_steer_fault_alert(bool steer_fault, bool steering_pressed, bool standstill);
 
     // 계획 곡률과 지금 핸들이 내는 곡률(운전자가 넘겨받은 큰 회전 규칙, AngleFaultGuard::update_hold). 계획은 조향 지연
-    // (plan_delay_s)만큼 앞에서 읽는다: 조향이 실제로 내는 목표는 읽기 앞섬·계획 섞기·Laneless 앞보기가 더해져 조금
-    // 다르다.
+    // (plan_delay_s)만큼 앞에서 읽는다: 조향이 실제로 내는 목표는 읽기 앞섬과 계획 섞기가 더해져 조금 다르다.
     // matches: 같은 쪽이고 kHeldTurnPlanTolerance 안이다. 그러면 다시 조향해도 핸들을 끌지 않고 운전자가 붙잡은 커브를
     // 이어 간다. wants_turn: 같은 쪽이고 핸들 곡률의 1 - kHeldTurnPlanTolerance 이상이다(맞거나 더 감기를 원한다).
     // 그쪽으로 더 감는 운전자는 시스템을 거드는 것이다.
@@ -200,15 +194,6 @@ private:
     Engagement engagement_;  // 결합 상태 기계(버튼, 해제·결합 거부, Panda 유예, 해제 예고)
     TorqueController torque_controller_;
     TargetBlend target_blend_;
-    // 최소 앞보기의 무게를 정하는 최근 원래 목표 곡률(최근 kLookaheadAverageTicks 틱 = 0.5초). 앞보기를 쓰지 않는
-    // 틱에는 비운다.
-    static constexpr int kLookaheadAverageTicks = 50;
-    struct LookaheadHistory {
-        float values[kLookaheadAverageTicks] = {};
-        int count = 0;
-        int next = 0;
-    };
-    LookaheadHistory lookahead_history_;
     // smooth_slow_model_path의 직전 출력(평활하지 않은 틱에는 그 틱의 목표 곡률)
     float slow_command_ = 0.0f;
     // 차로 유지 법칙 쪽의 직전 요청. 법칙이 조향하지 않는 틱에는 직전에 낸 요청을 따라간다

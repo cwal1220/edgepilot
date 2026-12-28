@@ -35,8 +35,6 @@ constexpr JsonFloatField<SteeringParams> kSteeringFloats[] = {
     {"steer_actuator_delay", 0.01f, 1.0f, &SteeringParams::steer_actuator_delay},
     {"path_read_lead_s", 0.0f, 0.5f, &SteeringParams::path_read_lead_s},
     {"min_steer_speed_mps", 0.5f, 20.0f, &SteeringParams::min_steer_speed_mps},
-    {"laneless_min_lookahead_m", 0.0f, 10.0f, &SteeringParams::laneless_min_lookahead_m},
-    {"laneless_lookahead_keep_accel", 0.01f, 0.5f, &SteeringParams::laneless_lookahead_keep_accel},
     {"angle_offset_deg", -10.0f, 10.0f, &SteeringParams::angle_offset_deg},
     {"torque_lat_accel_offset", -1.0f, 1.0f, &SteeringParams::torque_lat_accel_offset},
     {"lane_path_weight", 0.5f, 10.0f, &SteeringParams::lane_path_weight},

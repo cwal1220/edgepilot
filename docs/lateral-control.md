@@ -104,6 +104,10 @@ with the far one, so less is left to take. Three things did worse:
   the gradual tapers of 45 and 39 and took a quarter of the gain there.
 - Lower start thresholds (0.15 and 0.1 m) took 2–4 cm more on 45 and 39 and
   were active twice and three times as long.
+- A higher one (0.3 m, 2026-12-28) halves the anchored time and brings the car 1
+  mm closer to the middle on straights, but at 31 left pockets of 39 other
+  drives it went 1.7 cm further toward the pocket (33.3 → 35.0 cm, 39.8 without
+  anchoring).
 
 On 16 drives (9.8 h, town, ring road and motorway, 2026-11-07 to 12-07) it
 was active 5.5 % of the time, 88 times an hour, mostly without a visible
@@ -305,6 +309,25 @@ the lateral offset has no DC stiffness, and in curves the car settles 0.3 to
 0.5 m outside (2026-08-25: requested curvature 3.4 % short and an outside
 offset of 0.375 m).
 
+**Reading the lane.** The MPC reads the lane path at speed times each node's
+time, at the lane points' own distances and with the three-point quadratic of
+the [lane-line filter](lane-line-filter.md#how). Until 2026-12-28 the lane was
+first moved onto the plan's times (openpilot's `lane_t`) and read twice in
+straight pieces. Each piece is a chord, so the path lay inside the curve, and a
+plan that ends in a stop cut the lane off where the plan ended. Where the lines
+are faint the model plan counts for the rest, read at its own distances from the
+car: at the lane points' forward distances a plan that turns off at a junction
+or ends in a stop is a cliff, and the request a few metres before it was several
+times too large. Closed-loop replay with the measured steering plant, above 60
+km/h:
+
+| RMS from the middle, change with 95 % over drives | 20 drives it was tuned on | 39 others |
+| --- | ---: | ---: |
+| Curve entry | −2.9 % (−3.9 to −1.6) | −1.6 % (−2.3 to −0.9) |
+| Holding the curve | −2.1 % (−3.7 to −0.4) | −2.1 % (−3.2 to −0.9) |
+
+That is 1 to 4 mm. Torque, lateral acceleration and straights stay the same.
+
 **Path weight.** openpilot 0.9.4's `PATH_COST` is 1. In closed-loop replay on
 2026-10-05, 3 cut the inside bias on right-hand motorway curves from 13.4 to
 10.6 cm, for 12 to 19 % more lateral jerk. On 48 drives (2026-12-01), 4 took
@@ -316,8 +339,7 @@ at 0.5 to 3 Hz.
 With `lane_keeping_law` on, Lane mode above 30 km/h is steered by a fitted
 law (`LaneKeepingLaw`) and the inverse of the steering plant
 (`TorqueController::inverse_torque`) instead of the lane MPC and the torque
-PID. It is off by default: it was judged in replay and in simulation, and
-first driven on 2026-12-27.
+PID. It is off by default.
 
 **For the KIA K7 YG HEV only.** The weights and the steering plant are
 constants fitted to this car, and nothing learns them while driving. In any
@@ -419,9 +441,14 @@ drives:
   4 % on the 30 drives of the fit, about 0.3 cm.
 - **The wheel at 1.5 to 2.5 Hz** on straights moves 3 % more at 40 to 52 km/h
   and 9 to 11 % more at 52 to 80 (0.045° to 0.050°).
-- **Fast torque:** at 5 to 15 Hz the sent torque doubles below 60 km/h, to
-  2.4 to 2.9 raw, what the PID sends above 80, and rises by a third to a half
-  above. The wheel moves 0.01° more.
+- **Fast torque:** at 5 to 15 Hz the sent torque is 21 % above the PID's on
+  straights below 60 km/h and 36 % in bends there, and within 4 % above 60 (25
+  drives, replay). Until 2026-12-28 it was twice the PID's below 60 and a third
+  more above: the request runs straight from one plan to the next, and the lag
+  and friction terms followed each kink of its slope. The slope is now
+  low-passed over 50 ms, not 15; the rate limit then holds the torque back in 12
+  % of the ticks in bends, as with the PID, not 21 %. The wheel's 0.7 to 3 Hz
+  motion above 60 km/h grows by 2 % (0.002°).
 - **The largest distance** grew most in a bend at 38 km/h and 1.6 m/s², from
   72 to 87 cm (93 with the slower plant).
 - **Marks set beforehand and missed:** 10 % less sway and distance in three of
@@ -435,8 +462,21 @@ drives:
 - **Lane changes** settle as before (within 0.1 s).
 - **If this car changes** (tyres, wear): with the plant's force off by 15 %,
   its lag by 25 %, its friction by 30 %, the motor 25 ms or the frame 30 ms
-  later, the gains stay the same. The plant has been confirmed on the road
-  only above 60 km/h.
+  later, the gains stay the same.
+- **On the road** (2026-12-27, two drives, 64 min on the law) there was no
+  fault. Against replays of the same recordings without it, the lateral
+  acceleration at 0.3 to 0.7 Hz fell by 7 to 16 %, the wheel's 0.7 to 2 Hz
+  motion by 15 to 30 %, and the sway by 5 to 7 % on straights above 60 km/h
+  only. From 45 km/h up the wheel followed the request as in replay (0.22 s
+  later at 50 to 60 km/h, 0.15 to 0.18 above); below that there is little data.
+  In the 15 s after its 86 hand-backs the car strayed no further than with the
+  PID all along. A drive of the same road with the law off is still missing.
+- **At the torque limit** the law runs wider than the PID, which reaches the
+  limit earlier: in simulated bends of 2.3 to 2.8 m/s² it left the middle by
+  over 50 cm in 15 of 180 runs, the PID in 2.
+- **Delay:** above 60 km/h the law stands less extra delay than the PID. With
+  the plant 120 ms late (about 55 on the road) the wheel moves 0.26° at 1.5 to
+  5 Hz, 0.16° with the PID.
 - **On recorded images** (a simulator that shifts the camera's view with the
   car) the lateral acceleration at 0.3 to 0.7 Hz fell by 13 % at 30 to 60 km/h
   and by 24 % above, the wheel's movement by 11 and 13 % and the distance from
@@ -454,11 +494,12 @@ drives:
 
 The request is read from the plan at lagd's delay plus the plan's age plus a
 lead (`path_read_lead_s`, 0.2 s). The model path takes all of it at every speed,
-the lane path none up to 50 km/h and all of it from 80 km/h (`path_read_lead`
-in `drive_helpers.h`), and Laneless mode beside a left pocket mixes the two by
-the lane path's share: with 0.2 s at every speed, 16 instead of 8 of 54 turns
-under a 200 m radius came within 20 cm of the inner line in replay. openpilot
-0.9 added 0.2 s to its fixed delay; today's, with lagd, adds nothing.
+the lane path none up to 50 km/h and all of it from 80 km/h (`path_read_lead` in
+`drive_helpers.h`), and a plan that mixes the two, while Lane mode goes from one
+to the other or beside a left pocket in Laneless mode, takes its share of each:
+with 0.2 s at every speed, 16 instead of 8 of 54 turns under a 200 m radius came
+within 20 cm of the inner line in replay. openpilot 0.9 added 0.2 s to its fixed
+delay; today's, with lagd, adds nothing.
 
 Without the lead the path loop amplifies side disturbances (bank, wind, ruts)
 with a period of 2 to 3 s into a left-right sway: 2.4 times at 2.5 s, against
@@ -466,9 +507,9 @@ with a period of 2 to 3 s into a left-right sway: 2.4 times at 2.5 s, against
 straights it moves as little within the lane as before (2 cm).
 
 The model path has had the lead since 2026-11-15; in simulation it cut the slow
-sway by 30 to 50 %. The lane path got it on 2026-12-24 (not driven yet), after
-the motorway drives of 2026-12-22 and 12-23, on which the driver felt the sway
-and too much turn-in at curves.
+sway by 30 to 50 %. The lane path got it on 2026-12-24, after the motorway
+drives of 2026-12-22 and 12-23, on which the driver felt the sway and too much
+turn-in at curves.
 
 Closed-loop replay (`--torque-diff`) of eight Lane-mode drives: 336 windows of
 20 s on straights and 90 curves above 60 km/h (last two columns: 119 curves
@@ -487,6 +528,10 @@ above 45 km/h).
   curve about three times as much as its average, so no fixed timing removes it.
 - **Lane changes** settle 0.4 s later, above 80 km/h 0.75 s.
 - **Side pushes** that change over 8 to 60 s move the car 26 to 30 % further.
+- **Between the paths** the lead jumped with the source of the path until
+  2026-12-28, while the paths themselves were mixed over 0.5 s. By share, the
+  largest change of the request in 0.1 s after a switch falls from 0.35 to
+  0.31 m/s² (90th percentile of 901 switches, 20 drives).
 - **lagd's delay** fell from 0.45 to 0.33 s over the two motorway drives, which
   adds about a fifth to the sway.
 - **Also tried:** other torque gains changed nothing, other path weights made
@@ -522,13 +567,18 @@ On the model path below 30 km/h the request carries the plan's noise at about 2
 Hz, where the wheel shakes too: on straights at 15 to 29 km/h the request moved
 0.62° RMS at 1.5 to 2.5 Hz (as wheel angle) and the wheel 0.79°.
 
-The request is low-passed there, after the minimum look-ahead
-(`smooth_slow_model_path`): 0.25 s up to 20 km/h, falling to none at 30 km/h,
-and to none as the request or the last output goes from 0.006 to 0.015 1/m, so
-turns keep the plain request. The lane path is never smoothed. carrot's filter
-(`4e9f9869`) keeps 0.10 s at every speed and curvature; that raised the error
-in turns by 4 % and is left out. A swing from one side to the other passes the
-filter twice and crosses the middle 0.16 s later (median of 23).
+The request is low-passed there (`smooth_slow_model_path`): 0.25 s up to 20
+km/h, falling to none at 30 km/h, and to none as the request or the last output
+goes from 0.006 to 0.015 1/m, so turns keep the plain request. The lane path is
+never smoothed. carrot's filter (`4e9f9869`) keeps 0.10 s at every speed and
+curvature; that raised the error in turns by 4 % and is left out. A swing from
+one side to the other passes the filter twice and crosses the middle 0.16 s
+later (median of 23).
+
+Until 2026-12-28 Laneless mode also read the request at least 4 m ahead. With
+the low-pass that changed nothing from 15 km/h up; below it, in simulation, it
+held a slow weave of the wheel (0.1 to 0.6 Hz, 10 to 45 % more without it). It
+went with its two settings, because Lane mode never had it.
 
 After a pause the request stays plain until the torque controller uses its error
 again (0.3 s, `torque_compare_delay`). While steering rests the request is the
@@ -538,7 +588,7 @@ taken against, and mostly pushed the wheel back into the turn: the mean torque
 in 5 of them into the turn, and in none now.
 
 56 drives from 2026-10-18 to 12-23, replayed through the controller with and
-without it (2026-12-24, not driven yet):
+without it (2026-12-24):
 
 | Measure, 15 to 29 km/h | Plain | Low-passed |
 | --- | --- | --- |
@@ -550,10 +600,10 @@ without it (2026-12-24, not driven yet):
 The noise fell on all 26 drives with 8 s or more of such straights, by 17 to 64
 %. At 5 to 15 km/h it fell by 37 %; from 29 km/h nothing changes. In closed-
 loop replay of the 46 Lane-mode drives the lane path kept its tracking error
-and lane-centre RMS (12.8 and 12.7 cm at 15 to 30 km/h). How much calmer the
-wheel gets has to be measured on the road, closed-loop replay cannot move the
-model path: the torque sent moves only 7 to 16 % less in that band, about 30 %
-less at 5 to 15 km/h.
+and lane-centre RMS (12.8 and 12.7 cm at 15 to 30 km/h). Closed-loop replay
+cannot move the model path, so how much calmer the wheel gets shows only on the
+road: driven since 2026-12-26, the wheel moved 36 % less at 1.4 to 2.6 Hz where
+the plan was noisy (−59 to +1 %; 33 windows of 2 s before, 40 after).
 
 ### Torque controller
 
@@ -748,6 +798,22 @@ came before it:
   that had started as lane changes went to 48° to 128°. On the left-turn exit
   of 2026-10-15 the torque was steady only because the mistaken lane-change
   desire happened to bend the path into the turn.
+
+When a lane change starts, the lane lines leave the path over 0.2 s. Upstream
+takes 0.5 s, and so did edgepilot until 2026-12-28: the request went on holding
+the old lane while the driver pushed. 392 lane changes on 38 drives that were
+not used to choose it, replayed on the recorded wheel and driver:
+
+| After the start of a lane change | 0.5 s | 0.2 s |
+| --- | ---: | ---: |
+| The request passes 0.3 m/s² toward the new lane | after 0.50 s | after 0.37 s |
+| Torque sent against the driver in the first second, raw × s | 20.7 | 17.2 |
+| Request against what the driver steered, first 0.8 s | 0.43 m/s² | 0.33 m/s² |
+
+The model's lane-change probability ends a change only after its first 0.5 s:
+without that, 12 of 323 ended within a second, because the model had not
+answered the desire yet. How much shorter the driver's push gets has to be seen
+on the road.
 
 The push that starts a lane change is read against 150 (1.17 Nm at the
 column, upstream's Hyundai `STEER_THRESHOLD`), apart from the driver-steering

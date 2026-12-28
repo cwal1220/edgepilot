@@ -472,6 +472,7 @@ struct Steady {
     float kph = 80.0f, request = 0.0f, slope = 0.0f, short_of = 0.0f, seconds = 1.0f;
     float roll_rad = 0.0f;
     bool pressed = false;
+    int slope_ticks = 1000;  // 기울기는 마지막 이만큼만 있고 그 전에는 요청이 그대로다
 };
 float inverse_raw(const Steady &s, TorqueController *torque = nullptr, float share = 1.0f) {
     SteeringParams params;
@@ -487,7 +488,7 @@ float inverse_raw(const Steady &s, TorqueController *torque = nullptr, float sha
     const float v = s.kph / 3.6f;
     const int ticks = static_cast<int>(std::lround(s.seconds * 100.0f));
     for (int i = 1 - ticks; i <= 0; ++i) {
-        const float request = s.request + s.slope * 0.01f * static_cast<float>(i);
+        const float request = s.request + s.slope * 0.01f * static_cast<float>(std::max(i, -s.slope_ticks));
         TorqueController::Input in =
             torque_in(true, v, request / (v * v), angle_for(params, live, v, request - s.short_of), live);
         in.steering_pressed = s.pressed;
@@ -536,6 +537,17 @@ TEST(LateralTorque, InverseTorqueCorrectsTheWheel) {
     EXPECT_NEAR(extra(40.0f, 20.5f, false) - low, 20.0f * 0.07f, 0.3f) << "적분항";
     EXPECT_NEAR(extra(80.0f, 20.5f, false) - high, 20.0f * 0.22f, 0.5f) << "적분항";
     EXPECT_NEAR(extra(80.0f, 20.5f, true), high, 0.2f) << "운전자가 쥔 동안";
+}
+
+// 요청의 기울기는 계획이 바뀔 때마다 꺾이므로 50 ms로 거른다: 0.05초째 늘고 있는 요청에는 미리 내는 토크(39.4 raw)를
+// 아직 다 내지 않는다
+TEST(LateralTorque, InverseTorqueSmoothsTheRequestsSlope) {
+    Steady rising{40.0f, 1.0f, 0.3f};
+    rising.slope_ticks = 5;
+    rising.short_of = 0.05f * 0.3f;
+    const float ahead = inverse_raw(rising) - inverse_raw({40.0f, 1.0f});
+    EXPECT_GT(ahead, 0.5f * 39.4f);
+    EXPECT_LT(ahead, 0.9f * 39.4f);
 }
 
 // 비례항에는 한계가 있어, 요청과 크게 어긋난 핸들(운전자의 손)과 힘껏 싸우지 않는다

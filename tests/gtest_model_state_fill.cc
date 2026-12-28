@@ -1,7 +1,5 @@
 // modeld가 채우고(fill_model_state) overlayd가 HUD가 그리는 것만 되돌리는(parsed_from_model_state) ModelState. 채운 값,
-// 왕복에서 남는 값과 빠지는 값(차선 점의 x는 고정 격자), 보정 상태 칸, 그리고 플래너가 plan에서 구하는
-// lane_t(common/model_output compute_lane_t): 일정 속도 plan이면 거리/속도, 짧은 plan이면 끝 뒤가 NaN, 뒤로 뛰는
-// knot에도 단조.
+// 왕복에서 남는 값과 빠지는 값(차선 점의 x는 고정 격자), 보정 상태 칸.
 #include "hud/hud_state.h"
 #include "model/model_state_fill.h"
 
@@ -86,33 +84,6 @@ TEST(ModelState, RoundTripKeepsWhatTheHudDraws) {
     ASSERT_FLOAT_EQ(out.lead.probability, 0.7f);
     ASSERT_FLOAT_EQ(out.lead.x, 30.0f);
     ASSERT_FLOAT_EQ(out.pose.road_trans[0], 0.0f) << "road_transform은 ModelState에 없다";
-}
-
-TEST(ModelState, LaneTimeFollowsThePlan) {
-    float plan[kTrajectorySize];
-    for (int i = 0; i < kTrajectorySize; ++i) plan[i] = 25.0f * model_t_idx(i);  // 25 m/s
-    float lane_t[kTrajectorySize];
-    compute_lane_t(plan, lane_t);
-    ASSERT_FLOAT_EQ(lane_t[0], 0.0f);
-    for (int i = 1; i < kTrajectorySize; ++i)
-        ASSERT_NEAR(lane_t[i], model_x_idx(i) / 25.0f, 1e-4f) << "일정 속도면 거리/속도, 점 " << i;
-
-    float stopping[kTrajectorySize];  // 10초에 30 m에서 멈춘다
-    for (int i = 0; i < kTrajectorySize; ++i) stopping[i] = 30.0f * std::sqrt(model_t_idx(i) / 10.0f);
-    compute_lane_t(stopping, lane_t);
-    int finite = 0;
-    for (int i = 0; i < kTrajectorySize; ++i) finite += std::isfinite(lane_t[i]) ? 1 : 0;
-    ASSERT_LT(finite, kTrajectorySize);
-    ASSERT_FLOAT_EQ(lane_t[finite - 1], model_t_idx(kTrajectorySize - 1)) << "plan 끝을 넘는 첫 점은 마지막 시각";
-    for (int i = finite; i < kTrajectorySize; ++i) ASSERT_TRUE(std::isnan(lane_t[i])) << "그 뒤는 NaN";
-
-    float jumpy[kTrajectorySize];  // 정차 부근 양자화: 먼 knot이 뒤로 뛴다
-    std::copy(plan, plan + kTrajectorySize, jumpy);
-    jumpy[12] = jumpy[10] - 0.5f;
-    jumpy[20] = jumpy[18] - 2.0f;
-    compute_lane_t(jumpy, lane_t);
-    for (int i = 1; i < kTrajectorySize && std::isfinite(lane_t[i]); ++i)
-        ASSERT_GE(lane_t[i], lane_t[i - 1]) << "lane_t는 단조다, 점 " << i;
 }
 
 }  // namespace

@@ -241,10 +241,9 @@ Record header (16 B):
   sequence number and the source. The record time is when the burst's first
   line reached `gpsd`. Routes from 2026-12-02 to 2026-12-10 hold an iPhone
   app's fixes instead, source 0 ([GPS](gps.md#the-gps-record)).
-- `ModelState` leaves out what can be derived: the model's time grid
-  (`model_t_idx`), the distance of every lane-line and road-edge point (the
-  openpilot `X_IDXS` grid, `model_x_idx`, so a point is only its `y` and `z`)
-  and the lane times (`compute_lane_t` derives them from the plan).
+- `ModelState` leaves out what is fixed: the model's time grid (`model_t_idx`)
+  and the distance of every lane-line and road-edge point (the openpilot
+  `X_IDXS` grid, `model_x_idx`), so a point is only its `y` and `z`.
 
 ## Frame index
 

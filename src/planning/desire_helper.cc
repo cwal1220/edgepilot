@@ -22,6 +22,13 @@ constexpr double kTurnApproachDecelMps2 = 0.75;
 // 컨트롤러의 운전자 조향 기준(steering_pressed_threshold, 차는 200)과 따로 둔다: 200에서는 원터치 깜빡이를 켜고 민
 // 시도를 놓쳤고, 80부터는 손만 얹어도 시작했다(docs/lateral-control.md의 Lane changes and turns).
 constexpr int kNudgeTorque = 150;
+// 변경을 시작하면 차선선을 빼는 빠르기와 마친 뒤 되살리는 빠르기(1/s): 0.2초와 0.5초(openpilot은 0.5초와 1초). 0.5초에
+// 빼면 그동안 원래 차로를 지키려는 요청이 운전자가 미는 것을 거스른다(docs/lateral-control.md의 Lane changes and
+// turns).
+constexpr double kLaneFadeOutPerS = 5.0;
+constexpr double kLaneFadeInPerS = 2.0;
+// 시작한 뒤 이만큼은 모델의 차선 변경 확률로 변경을 끝내지 않는다: 모델이 desire에 답하기 전이다
+constexpr double kMinLaneChangeS = 0.5;
 // 변경 중 운전자가 반대쪽으로 이만큼 이어서 밀면 취소한다(carrotpilot desire_helper와 같은 취소)
 constexpr int kAgainstFrames = 4;  // 0.2초
 // 회전 desire: 깜빡이 쪽으로 kTurnAngleDeg 넘게 돌리면 주고, 핸들이 이 각도 아래로 돌아오면(회전을 마치면) 거둔다.
@@ -212,14 +219,12 @@ void DesireHelper::step_lane_change(const VehicleCanState &vehicle, float v_ego,
             lane_change_state_ = LaneChangeState::Off;
             direction_ = 0;
         } else {
-            // 0.5초에 걸쳐 차선선을 뺀다(openpilot "fade out over .5s").
-            lane_change_lane_prob_ = std::max(0.0, lane_change_lane_prob_ - 2.0 * kDtMdl);
-            if (model.lane_change_prob < 0.02 && lane_change_lane_prob_ < 0.01)
+            lane_change_lane_prob_ = std::max(0.0, lane_change_lane_prob_ - kLaneFadeOutPerS * kDtMdl);
+            if (model.lane_change_prob < 0.02 && lane_change_timer_ > kMinLaneChangeS - 0.5 * kDtMdl)
                 lane_change_state_ = LaneChangeState::Finishing;
         }
     } else if (lane_change_state_ == LaneChangeState::Finishing) {
-        // 복구 0.5초 (openpilot 기본 1.0초). 변경 직후 새 차선 적응을 당긴다.
-        lane_change_lane_prob_ = std::min(1.0, lane_change_lane_prob_ + 2.0 * kDtMdl);
+        lane_change_lane_prob_ = std::min(1.0, lane_change_lane_prob_ + kLaneFadeInPerS * kDtMdl);
         if (lane_change_lane_prob_ > 0.99) {
             // 상류는 깜빡이가 켜져 있으면 다음 변경을 기다린다. 여기서는 깜빡이를 껐다 켜야 다시 한다:
             // 램프나 회전 출구에서 켜 둔 깜빡이가 4.5초마다 차선 변경을 다시 시작했다.

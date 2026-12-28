@@ -52,15 +52,6 @@ struct SteeringParams {
     bool use_live_torque_params = true;
     // lagd(locationd) 조향 지연 사용(상류 lat_delay). lagd가 확정(5블록)되기 전에는 steer_actuator_delay를 쓴다.
     bool use_live_delay = true;
-    // Laneless 모드 저속의 최소 앞보기(m). 0이면 끈다(2026-12-06부터 4 m로 켠다). 목표 곡률을 읽는 시각을 이 거리를
-    // 가는 시간(m / v)보다 짧게 두지 않는다. 경로 지연 + plan 나이 + 앞섬(실차 약 0.7 s)이 더 길면 그대로라 4 m면 약
-    // 20 km/h, 6 m면 약 30 km/h 아래에서만 달라진다. 저속 직진의 작은 명령(차 지연과 되돌림이 만드는 떨림)만
-    // 누그러뜨리고, 최근 0.5초 목표 곡률이 크면(출구 뒤 재중앙, 회전) 원래 명령으로 옮겨 간다. params/README.md의
-    // laneless_min_lookahead_m.
-    float laneless_min_lookahead_m = 4.0f;
-    // 최소 앞보기를 덜 쓰는 명령의 크기(m/s²): 최근 0.5초 목표 곡률 평균의 횡가속이 이 값에서 원래 명령으로 옮기기
-    // 시작해 두 배에서 다 옮긴다.
-    float laneless_lookahead_keep_accel = 0.05f;
     // Lane 모드에서 30 km/h 위의 차로 유지를 MPC와 PID 대신 차로 유지 법칙(planning/lane_keeping_law)과 핸들 플랜트의
     // 역(TorqueController::inverse_torque)이 맡는다. 이 차에 맞춘 상수다.
     bool lane_keeping_law = false;

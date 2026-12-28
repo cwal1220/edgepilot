@@ -3,7 +3,7 @@
 // 사용: replay_planner [--laneless|--lane] [--exact] [--vehicle] [--steering s.json]
 //                      <out.csv> <events.bin...>
 //   --exact     계획과 지연 보정 곡률을 %a(비트 그대로)로 쓴다. 리팩토링 전후 출력이 비트 단위로 같은지
-//               비교할 때 쓴다. blinker_request, model_psis, 갈라짐 붙이기와 차로 유지 법칙의 필드는 없다.
+//               비교할 때 쓴다. blinker_request, model_path_share, 갈라짐 붙이기와 차로 유지 법칙의 필드는 없다.
 // 지연 보정 곡률(des_replay)은 controlsd처럼 plan 나이를 촬영 시각부터 재고(modeld 지연 포함), 녹화된
 // LearnerState의 경로 지연(lagd를 쓰고 있었으면 그 추정)에 읽기 앞섬(path_read_lead)을 더한 값과 롤을 쓴다.
 // 경로 지연이 없는 예전 녹화는 steer_actuator_delay를 쓴다.
@@ -30,8 +30,8 @@
 
 namespace {
 
-// 지연을 반영한 plan 곡률을 클립한다. plan이 무효면 0. 컨트롤러는 그 사이에 목표 혼합(50 ms)과 85도 묶음도 하고
-// 차로 유지 법칙의 요청도 섞으므로, 이 값은 그 셋을 뺀 근사다.
+// 지연을 반영한 plan 곡률을 클립한다. plan이 무효면 0. 컨트롤러는 그 사이에 목표 혼합(50 ms), 저속 모델 경로의 평활과
+// 85도 묶음도 하고 차로 유지 법칙의 요청도 섞으므로, 이 값은 그것들을 뺀 근사다.
 float lag_adjusted_desired_curvature(const LateralTarget &target, float speed_mps, float plan_age_s,
                                      float steer_actuator_delay_s, float prev_curvature, float roll_rad) {
     if (!target.valid) return 0.0f;

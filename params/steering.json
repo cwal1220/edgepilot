@@ -23,7 +23,5 @@
   "use_live_delay": true,
   "torque_compare_delay": 0.3,
   "steer_torque_max": 280,
-  "path_read_lead_s": 0.2,
-  "laneless_min_lookahead_m": 4.0,
-  "laneless_lookahead_keep_accel": 0.05
+  "path_read_lead_s": 0.2
 }
