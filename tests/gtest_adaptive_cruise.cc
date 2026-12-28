@@ -798,6 +798,42 @@ TEST(AdaptiveCruise, SetAfterBrakingStartsAfresh) {
     EXPECT_NEAR(output.maximum_speed_kph, 50.0f, 0.01f);
 }
 
+// SET- 펄스 도중에 브레이크를 밟아 크루즈가 꺼지고 RES로 다시 걸면, 끊긴 펄스의 남은 프레임이 다시 걸리는 틱에 나가지
+// 않는다. 나가면 순정 설정이 한 칸 틀어지고 추정은 그것을 모른다. 첫 자동 명령은 다시 건 뒤 kCommandIntervalS 뒤다.
+TEST(AdaptiveCruise, ABrakeInsideAPulseDoesNotResendItOnResume) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+    activate(&controller, &vehicle);
+    auto lead_input = [&](double now_s) {
+        AdaptiveCruiseInput input = base_input(now_s);
+        input.vision_lead_updated = static_cast<int>(now_s * 100.0 + 0.5) % 5 == 0;
+        input.vision_lead_valid = true;
+        input.vision_lead_distance_m = 33.0f;
+        input.vision_lead_relative_speed_mps = (60.0f - vehicle.cluster_speed_kph) / 3.84f;
+        return input;
+    };
+    // 첫 SET- 펄스가 시작되는 틱을 찾는다
+    int pulse_tick = 0;
+    for (int i = 1; i <= 4000 && pulse_tick == 0; ++i) {
+        if (tick(&controller, lead_input(i * 0.01), &vehicle).command_button == 2) pulse_tick = i;
+        vehicle.coast(0.01f, 1.2f);
+    }
+    ASSERT_GT(pulse_tick, 0);
+    // 펄스 두 번째 프레임에 브레이크: 크루즈가 꺼진다. 3초 뒤 RES를 0.1초 누르고, 0.2초 뒤 순정이 다시 걸린다.
+    const int brake_tick = pulse_tick + 1;
+    const int engage_tick = brake_tick + 331;
+    for (int i = brake_tick; i <= engage_tick + 150; ++i) {
+        AdaptiveCruiseInput input = lead_input(i * 0.01);
+        input.brake_pressed = i < brake_tick + 100;
+        input.cruise_active = i >= engage_tick;
+        input.driver_button = i >= brake_tick + 300 && i < brake_tick + 310 ? 1 : 0;
+        const int button = tick(&controller, input, &vehicle).command_button;
+        if (input.cruise_active) vehicle.coast(0.01f, 1.2f);
+        if (i < engage_tick + 100) ASSERT_EQ(button, 0) << "tick " << i - brake_tick << " after the brake";
+    }
+}
+
 // 정속 중 운전자가 RES+로 올린 속도를 SET-로 되돌리지 않는다. 운전자가 누른 한 번은 2.5 km/h까지 먹어(2026-12-23 녹화)
 // 우리가 센 것보다 빨라진다.
 TEST(AdaptiveCruise, DriverResumeRaisesTheMaximum) {

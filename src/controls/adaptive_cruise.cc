@@ -178,10 +178,15 @@ struct AdaptiveCruiseController::Tick {
 };
 
 // 크루즈가 꺼지면 세션을 닫고, RES로 다시 걸 때 이어가도록 따로 둔다. 앞차 필터는 잊어서 다음 세션은 새로 본 거리에서
-// 시작한다.
+// 시작한다. 끊긴 버튼 펄스는 이어가지 않는다: 남은 프레임이 다시 걸리는 틱에 나가면 순정 설정이 한 칸 틀어진다.
 void AdaptiveCruiseController::teardown_session(const AdaptiveCruiseInput &input, const Tick &tick) {
     if (input.cruise_active && !tick.driver_main_pressed) return;
-    if (session_.valid) previous_session_ = session_;
+    if (session_.valid) {
+        previous_session_ = session_;
+        previous_session_.command_button = 0;
+        previous_session_.command_frames_remaining = 0;
+        previous_session_.presses_ahead = 0;
+    }
     session_ = Session{};
     lead_ = LeadFilter{};
 }
