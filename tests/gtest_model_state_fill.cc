@@ -81,6 +81,7 @@ TEST(ModelState, RoundTripKeepsWhatTheHudDraws) {
     for (int lane = 0; lane < 4; ++lane) ASSERT_FLOAT_EQ(out.lanes[lane].probability, in.lanes[lane].probability);
     ASSERT_FLOAT_EQ(out.road_edges[1].std, in.road_edges[1].std);
 
+    ASSERT_EQ(state.lead.valid, 1) << "출발 알림과 크루즈가 본다";
     ASSERT_FLOAT_EQ(out.lead.probability, 0.7f);
     ASSERT_FLOAT_EQ(out.lead.x, 30.0f);
     ASSERT_FLOAT_EQ(out.pose.road_trans[0], 0.0f) << "road_transform은 ModelState에 없다";

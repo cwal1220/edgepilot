@@ -117,6 +117,24 @@ TEST(ControlHolds, PandaHealthHold) {
     ASSERT_FALSE(out.ready_raw);
 }
 
+// 조건 하나만 어긋나도 준비된 것이 아니다. 안전 모드가 다르면 Panda가 우리 조향을 막는다.
+TEST(ControlHolds, EveryPandaConditionBlocks) {
+    PandaState ready;
+    ready.timestamp_ns = 1'000'000'000ULL;
+    ready.connected = ready.comms_healthy = ready.tx_enabled = ready.controls_allowed = 1;
+    ready.safety_mode = kExpectedPandaSafetyModel;
+    ready.safety_param = kExpectedPandaSafetyParam;
+    ASSERT_TRUE(PandaHealthGate().update(ready, ready.timestamp_ns, false).ready);
+    for (uint32_t PandaState::*field :
+         {&PandaState::connected, &PandaState::comms_healthy, &PandaState::tx_enabled, &PandaState::heartbeat_lost,
+          &PandaState::safety_mode, &PandaState::safety_param}) {
+        PandaState broken = ready;
+        broken.*field ^= 1U;
+        const PandaGateOutput out = PandaHealthGate().update(broken, ready.timestamp_ns, false);
+        EXPECT_FALSE(out.ready || out.controls_allowed);
+    }
+}
+
 // 문서화된 안전 홀드 2: 잘못된 plan 프레임은 150 ms까지 마지막 유효 경로로
 // 덮고, 모델 freshness 타임아웃은 그대로 하드 게이트다.
 TEST(ControlHolds, PathInvalidHold) {

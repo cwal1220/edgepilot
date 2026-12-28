@@ -466,6 +466,28 @@ float angle_for(const SteeringParams &params, const LiveLateralParams &live, flo
     return (accel / (v * v) - model.curvature_at_angle(v, 0.0f)) / at_one;
 }
 
+// 요청이 늘고 있으면 마찰 보상을 미리 낸다: 비교하는 요청(0.3초 전)보다 0.19초 뒤에 낸 요청의 저크 0.4 m/s³에 0.3을
+// 곱해 오차 0.12 m/s²처럼 센다(보상은 0.2에서 다 찬다). 핸들은 비교하는 요청 그대로라 오차는 0이다.
+TEST(LateralTorque, FrictionLeadsWithTheRequestsJerk) {
+    SteeringParams params;
+    params.angle_offset_deg = 0.0f;
+    params.torque_ki = 0.0f;
+    params.torque_lat_accel_offset = 0.0f;
+    const float v = 20.0f;
+    const auto request = [](int i) { return 0.004f * static_cast<float>(std::max(0, i - 100)); };
+    TorqueController torque;
+    int first = -1;
+    float lead = 0.0f;
+    for (int i = 0; i < 300; ++i) {
+        const float wheel = angle_for(params, LiveLateralParams{}, v, request(i - kCompareTicks));
+        torque.update(torque_in(true, v, request(i) / (v * v), wheel), params);
+        lead = (torque.feedforward() - request(i)) / (params.torque_friction * params.torque_lat_accel_factor);
+        if (first < 0 && lead > 1e-3f) first = i - 101;  // 101에서 늘기 시작한다
+    }
+    EXPECT_EQ(first, 10) << "11틱 전 요청의 앞뒤를 뺀다";
+    EXPECT_NEAR(lead, 0.6f, 0.01f);
+}
+
 // 법칙이 다 맡은 채 요청과 핸들이 seconds 동안 이어진 뒤의 토크(raw, 오른쪽이 +). 핸들은 요청보다 short만큼 덜 돌아
 // 있다. in의 나머지는 부르는 쪽이 정한다.
 struct Steady {

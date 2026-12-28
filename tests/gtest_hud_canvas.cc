@@ -75,6 +75,12 @@ TEST(HudCanvas, PolygonCoverageMatchesArea) {
     const HudPoint line[] = {{50.0f, 10.0f}, {51.5f, 10.0f}, {151.5f, 190.0f}, {150.0f, 190.0f}};
     thin.canvas().fill_polygon(line, 4, hud_argb(255, 255, 255, 255));
     EXPECT_NEAR(thin.ink(), 1.5 * 180.0, 1.5 * 180.0 * 0.01);
+
+    Surface concave(200, 200);  // ㄷ자: 버퍼 행 하나가 변을 네 번 만난다
+    const HudPoint channel[] = {{20, 20}, {180, 20}, {180, 60}, {60, 60}, {60, 140}, {180, 140}, {180, 180}, {20, 180}};
+    concave.canvas().fill_polygon(channel, 8, hud_argb(255, 255, 255, 255));
+    EXPECT_NEAR(concave.ink(), 160.0 * 160.0 - 120.0 * 80.0, 20.0);
+    EXPECT_EQ(concave.at(120, 100) >> 24, 0) << "패인 곳은 비어 있다";
 }
 
 TEST(HudCanvas, FadedPolygonFadesTowardFar) {
@@ -99,6 +105,10 @@ TEST(HudCanvas, RoundRectStraightRowsMatchPolygon) {
     }
     EXPECT_EQ(s.at(95, 19) >> 24, 255) << "위 모서리 띠와 곧은 행 사이";
     EXPECT_EQ(s.at(95, 90) >> 24, 255) << "곧은 행과 아래 모서리 띠 사이";
+
+    Surface shifted(200, 120);  // 정수 좌표가 아니면 다각형 하나로 칠한다
+    shifted.canvas().fill_round_rect(20.5f, 10.5f, 150, 90, 10, hud_argb(255, 255, 255, 255));
+    EXPECT_NEAR(shifted.ink(), area, area * 0.003);
 }
 
 TEST(HudCanvas, ClearOnlyDamagedTiles) {

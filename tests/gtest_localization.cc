@@ -88,6 +88,10 @@ TEST(Localization, LagdEstimatesDelayFromDriving) {
         in.pose_valid = in.calib_valid = true;
         lag.update_points(in);
         if (i % 5 == 0 && lag.update_estimate()) ++estimates;
+        const LateralLagOutput so_far = lag.output();
+        if (so_far.valid_blocks < 5) {
+            ASSERT_EQ(so_far.lateral_delay, config.initial_lag) << "5블록 전에는 초기값";
+        }
     }
     const LateralLagOutput out = lag.output();
     EXPECT_GE(out.valid_blocks, 5) << "추정 " << estimates << "개";

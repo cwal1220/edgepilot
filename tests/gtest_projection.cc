@@ -35,6 +35,17 @@ TEST(Projection, SameRelativePositionAcrossLandscapeWidths) {
     }
 }
 
+// 투영 = 카메라 내부 파라미터 · 축 바꿈 · Rz(yaw)·Ry(pitch)·Rx(roll) (openpilot rot_from_euler). 세 각을 모두 크게 준
+// 값을 numpy로 따로 계산했다.
+TEST(Projection, MatchesTheRotationWrittenOut) {
+    const ProjectionState p = make_projection_state(0.1f, -0.05f, 0.08f);
+    const Point right = project(p, 15.0f, 3.0f, 1.2f, 640, 480), left = project(p, 15.0f, -3.0f, 1.2f, 640, 480);
+    EXPECT_EQ(right.x, 450);
+    EXPECT_EQ(right.y, 323);
+    EXPECT_EQ(left.x, 248);
+    EXPECT_EQ(left.y, 300);
+}
+
 // 카메라 장착 오프셋(set_camera_mount): 가상 카메라가 실제보다 오프셋만큼 오른쪽이라 모델은 실제 점
 // y를 y − 오프셋으로 본다(gtest_model_input_transform CameraMountShiftsGroundPlane). HUD는 모델 점을
 // 실제 위치에 그려야 한다.

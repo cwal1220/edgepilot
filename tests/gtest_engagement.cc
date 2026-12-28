@@ -77,9 +77,9 @@ TEST(Engagement, SoftDisableWarnsForThreeSecondsThenDisengages) {
     out = tick(e, 3.0, BlockKind::Availability, true);
     EXPECT_TRUE(out.engaged && out.soft_disabling);
     EXPECT_FALSE(out.active);
-    out = tick(e, 2.0 + kSoftDisableS - 0.01, BlockKind::SoftDisable, true);
+    out = tick(e, 4.99, BlockKind::SoftDisable, true);
     EXPECT_TRUE(out.engaged && out.active && out.soft_disabling);
-    out = tick(e, 2.0 + kSoftDisableS, BlockKind::SoftDisable, true);
+    out = tick(e, 5.01, BlockKind::SoftDisable, true);  // 3초
     EXPECT_TRUE(out.disengaged);
     EXPECT_FALSE(out.engaged || out.active || out.soft_disabling);
 
@@ -99,15 +99,15 @@ TEST(Engagement, InterruptPausesThenWarnsThenDisengages) {
     EngagementOutput out = tick(e, 2.0, BlockKind::Interrupt);
     EXPECT_TRUE(out.engaged);
     EXPECT_FALSE(out.active || out.soft_disabling) << "조향은 바로 쉬고, 짧은 끊김에는 예고가 없다";
-    EXPECT_FALSE(tick(e, 2.0 + kInterruptAlertS - 0.01, BlockKind::Interrupt).soft_disabling);
-    EXPECT_TRUE(tick(e, 2.0 + kInterruptAlertS, BlockKind::Interrupt).soft_disabling);
+    EXPECT_FALSE(tick(e, 2.49, BlockKind::Interrupt).soft_disabling);
+    EXPECT_TRUE(tick(e, 2.51, BlockKind::Interrupt).soft_disabling) << "0.5초부터 예고한다";
     out = tick(e, 3.0, BlockKind::None);
     EXPECT_TRUE(out.engaged && out.active) << "그 안에 돌아오면 다시 조향한다";
     EXPECT_FALSE(out.soft_disabling);
 
     tick(e, 4.0, BlockKind::Interrupt);
-    EXPECT_TRUE(tick(e, 4.0 + kInterruptDisengageS - 0.01, BlockKind::Interrupt).engaged);
-    out = tick(e, 4.0 + kInterruptDisengageS, BlockKind::Interrupt);
+    EXPECT_TRUE(tick(e, 6.99, BlockKind::Interrupt).engaged);
+    out = tick(e, 7.01, BlockKind::Interrupt);  // 3초
     EXPECT_TRUE(out.disengaged);
     EXPECT_FALSE(out.engaged || out.soft_disabling);
 }

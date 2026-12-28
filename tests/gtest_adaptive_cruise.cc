@@ -585,7 +585,7 @@ TEST(AdaptiveCruise, PedalOverrideIsNotAMissedCommand) {
 
 // 앞차에 다가가는 속도는 deceleration_rate_kph_per_s로 원하는 차간 전에 없앨 수 있는 만큼(√(2·a·남은 거리))이다.
 TEST(AdaptiveCruise, ApproachSpeedRespectsTheCoastingDeceleration) {
-    const auto target_for = [](float deceleration_kph_per_s) {
+    const auto target_for = [](float deceleration_kph_per_s, float beyond_m = 8.0f) {
         AdaptiveCruiseParams params = cruise_on();
         params.deceleration_rate_kph_per_s = deceleration_kph_per_s;
         AdaptiveCruiseController controller(params);
@@ -596,12 +596,13 @@ TEST(AdaptiveCruise, ApproachSpeedRespectsTheCoastingDeceleration) {
         AdaptiveCruiseInput input = base_input(1.0);
         input.vision_lead_updated = true;
         input.vision_lead_valid = true;
-        input.vision_lead_distance_m = 5.0f + 1.8f * vehicle.wheel_kph() / 3.6f + 8.0f;  // 원하는 차간 + 8 m
+        input.vision_lead_distance_m = 5.0f + 1.8f * vehicle.wheel_kph() / 3.6f + beyond_m;  // 원하는 차간 밖
         return tick(&controller, input, &vehicle).target_speed_kph;
     };
     const auto kph = [](float closing_mps) { return 70.0f + closing_mps * 3.6f * 1.066f; };
     EXPECT_NEAR(target_for(0.5f), kph(std::sqrt(2.0f * 0.5f / 3.6f * 8.0f)), 0.1f) << "감속이 한계다(1.49 m/s)";
     EXPECT_NEAR(target_for(5.0f), kph(0.25f * 8.0f), 0.1f) << "비례 보정이 한계다";
+    EXPECT_NEAR(target_for(0.5f, 2.0f), kph(0.25f * 2.0f), 0.1f) << "가까우면 비례 보정이 더 작다";
 }
 
 // 차가 이미 줄고 있으면 설정 속도를 실제 속도보다 한참 아래로 보내지 않는다. 더 낮춰도 고정형 크루즈는

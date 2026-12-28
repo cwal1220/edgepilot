@@ -141,7 +141,11 @@ public:
             now_ns_ += 10'000'000ULL;
             const double now_s = static_cast<double>(now_ns_) * 1e-9;
             tick_.on_can_batch(k7_batch(in, now_ns_), now_ns_, now_s);
-            if (ticks_++ % 5 == 0 && feed_model_) tick_.on_model(straight_model(now_ns_));
+            if (ticks_++ % 5 == 0 && feed_model_) {
+                ModelState model = straight_model(now_ns_);
+                model.calibration.status = static_cast<uint32_t>(calibration_);
+                tick_.on_model(model);
+            }
             tick_.on_panda(panda_state(now_ns_, panda_allows));
             tick_.on_localization(LocalizationRead{}, now_s);
             state = tick_.update(now_s, now_ns_);
@@ -162,6 +166,7 @@ public:
     void request_lane_change(int direction) { tick_.request_lane_change(direction); }
     // 모델 프레임을 줄지(끄면 modeld가 멈춘 것)
     void feed_model(bool on) { feed_model_ = on; }
+    void calibration(CalibrationStatus status) { calibration_ = status; }
     // update_learners가 내준 torqued 저장 수
     int torque_writes() const { return torque_writes_; }
 
@@ -169,6 +174,7 @@ private:
     uint64_t now_ns_ = 1'000'000'000ULL;
     unsigned ticks_ = 0;
     bool feed_model_ = true;
+    CalibrationStatus calibration_ = CalibrationStatus::Calibrated;
     ControlsTick tick_;
     int torque_writes_ = 0;
 };
@@ -355,6 +361,33 @@ TEST(ControlsTick, FinalLearnerOutputsOnlyWhatChanged) {
     EXPECT_FALSE(again.torque_persist_data.has_value());
 }
 
+// 모델이 싣고 온 카메라 보정 상태는 다음 틱의 컨트롤러로 간다: 보정이 깨지면 예고하고 3초 뒤 해제한다.
+TEST(ControlsTick, BrokenCalibrationWarnsThenDisengages) {
+    Drive drive;
+    K7Inputs in;
+    drive.run(1.0, in);
+    drive.press(kCruiseButtonSet, in);
+    ASSERT_EQ(drive.run(1.0, in).active, 1);
+    drive.calibration(CalibrationStatus::Invalid);
+    const ControlState state = drive.run(1.0, in);
+    EXPECT_STREQ(state.active_block, "calibration_invalid");
+    EXPECT_TRUE(state.hud_flags & kHudFlagSoftDisabling);
+    EXPECT_EQ(drive.run(2.5, in).engaged, 0);
+}
+
+// 저장된 학습값은 첫 틱부터 컨트롤러로 간다: 조향비 13은 설정(16.23)보다 같은 핸들을 1.25배 굽은 것으로 읽는다.
+TEST(ControlsTick, LearnedSteerRatioReachesTheController) {
+    ControlParams learned = Drive::laneless_params();
+    learned.steering.steer_ratio = 13.0f;
+    Drive before(learned);
+    before.run(0.1, K7Inputs{});
+    Drive with(Drive::laneless_params(), before.tick().learners().vehicle_persist_data()), without;
+    K7Inputs in;
+    in.steering_angle_deg = 20.0f;
+    const float prior = without.run(0.1, in).actual_curvature;
+    EXPECT_NEAR(with.run(0.1, in).actual_curvature / prior, 16.23f / 13.0f, 0.05f);
+}
+
 TEST(ControlsTick, PandaRefusalRejectsEngageAfterTheGrace) {
     Drive drive;
     K7Inputs in;
@@ -386,6 +419,10 @@ TEST(ControlsTick, CanBatchFreshnessUsesThePopTime) {
     ControlsTick tick(params, false, std::string(), std::string());
     const uint64_t stamp = 5'000'000'000ULL;
     const CanBatch batch = k7_batch(K7Inputs{}, stamp);
+    CanBatch rejected = batch;
+    for (IpcCanFrame &frame : rejected.frames) frame.flags = kCanFrameRejected;
+    tick.on_can_batch(rejected, stamp, 5.0);
+    EXPECT_LT(tick.vehicle().clu11_time_s, 0.0) << "Panda가 거부해 돌려준 우리 프레임은 차의 것이 아니다";
     EXPECT_FALSE(tick.on_can_batch(batch, stamp - 1'000'000ULL, 5.0)) << "꺼내기 전 시각에는 미래 묶음이다";
     EXPECT_TRUE(tick.on_can_batch(batch, stamp + 2'000'000ULL, 5.0)) << "꺼낸 직후의 시각이면 받는다";
     EXPECT_FALSE(tick.on_can_batch(batch, stamp + 101'000'000ULL, 5.0)) << "100 ms가 지나면 낡았다";
@@ -506,6 +543,7 @@ TEST(ControlsTick, ReloadedParamsReachThePlanner) {
     tick.on_model(lane_model(now_ns));
     tick.update(static_cast<double>(now_ns) * 1e-9, now_ns);
     EXPECT_TRUE(tick.target().uses_model_path) << "다시 읽은 뒤 첫 프레임부터 Laneless로 계획한다";
+    EXPECT_TRUE(tick.controller().config().steering_params.laneless_mode) << "컨트롤러도 새 값을 쓴다";
 }
 
 // 파라미터 파일은 감시자가 1초마다 보는 것으로만 다시 읽힌다: 웹 콘솔은 임시 파일 + rename으로 쓰고 알리지 않는다.
@@ -567,6 +605,7 @@ TEST(ControlsTick, LaneKeepingLawSteersFromTheLastTick) {
             now_ns += 10'000'000ULL;
             const double now_s = static_cast<double>(now_ns) * 1e-9;
             in.cruise_button = i >= 100 && i < 105 ? kCruiseButtonSet : 0;
+            in.driver_torque = i >= 300 && i < 320 ? 300 : 0;  // 운전자가 잠깐 돌리면 3초를 다시 센다
             tick.on_can_batch(k7_batch(in, now_ns), now_ns, now_s);
             if (i % 5 == 0) {
                 ModelState model = straight_model(now_ns);

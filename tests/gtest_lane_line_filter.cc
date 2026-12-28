@@ -131,6 +131,8 @@ TEST(LaneLineFilter, RestartsOnAJumpAndAGap) {
     EXPECT_NEAR(out[5], 1.7 - kLaneLineFilterWeight * 0.1, 1e-5) << "작은 변화는 섞는다";
     feed(11 * kDt + 0.5, 1.4);
     EXPECT_FLOAT_EQ(out[5], 1.4f) << "프레임이 끊기면 다시 시작한다";
+    feed(5 * kDt, 1.3);
+    EXPECT_FLOAT_EQ(out[5], 1.3f) << "시각이 되돌아가면(재생을 처음부터 다시) 다시 시작한다";
 }
 
 // tests/check_bev_lane_filter.mjs가 같은 장면으로 BEV의 JS 사본(lane_filter.js)을 이 값에 맞춘다. 알고리즘을 바꾸면

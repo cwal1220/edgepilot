@@ -422,10 +422,12 @@ TEST(LateralPlanner, AStopAheadDoesNotCutTheLanePathShort) {
         LateralTarget r;
         for (int i = 0; i < 40; ++i) r = planner.update(model, VehicleCanState{}, in);
         EXPECT_FALSE(r.uses_model_path);
+        const float next_m = v * model_t_idx(1);  // 첫 두 차선 점(0, 0.19 m) 사이라 직선으로 읽으면 두 배 넘게 안쪽이다
+        EXPECT_NEAR(r.target_y_m, 0.5f * curvature * next_m * next_m, 1e-5f);
         return lag_adjusted_curvature(r, v, 0.05f, 0.42f);
     };
     const float full = desired(1000.0f);
-    EXPECT_GT(full, 0.6f * curvature);
+    EXPECT_NEAR(full, 0.833f * curvature, 0.01f * curvature);
     EXPECT_NEAR(desired(9.0f), full, 1e-3f * curvature);
 }
 
@@ -525,19 +527,19 @@ TEST(LateralPlanner, LanePathWeightStrengthensCentring) {
 // 차로 갈라짐 테스트의 도로. 자차 차로 폭 2.6 m, 바깥 선은 3 m 더 밖이다. 차가 s m를 달렸을 때의
 // 모델 출력이며, 꺾이는 쪽(side -1 왼쪽, 1 오른쪽) 선이 kSplitTaperStartM부터 kSplitTaperLengthM에 걸쳐
 // kSplitTaperOutM 바깥으로 벌어진다(좌회전 포켓, 우회전 차로의 테이퍼). outer_left/outer_right는 바깥 선 확률이다
-// (0.05면 그쪽이 도로 끝).
+// (0.05면 그쪽이 도로 끝). out_m은 벌어지는 양이다.
 constexpr float kSplitSpeedMps = 19.0f;
 constexpr double kSplitTaperStartM = 150.0;
 constexpr double kSplitTaperLengthM = 40.0;
 constexpr double kSplitTaperOutM = 0.7;
 constexpr double kSplitTaperEndM = kSplitTaperStartM + kSplitTaperLengthM;
 
-ModelState split_road_at(double s, int side, float outer_left, float outer_right) {
+ModelState split_road_at(double s, int side, float outer_left, float outer_right, double out_m = kSplitTaperOutM) {
     ModelState ms{};
     ms.valid = 1;
     for (int i = 0; i < kTrajectorySize; ++i) {
         const double x = 192.0 * (i / 32.0) * (i / 32.0);
-        const double bend = kSplitTaperOutM * std::clamp((s + x - kSplitTaperStartM) / kSplitTaperLengthM, 0.0, 1.0);
+        const double bend = out_m * std::clamp((s + x - kSplitTaperStartM) / kSplitTaperLengthM, 0.0, 1.0);
         const float left = static_cast<float>(-1.3 - (side < 0 ? bend : 0.0));
         const float right = static_cast<float>(1.3 + (side > 0 ? bend : 0.0));
         ms.plan[i] = {kSplitSpeedMps * model_t_idx(i), 0.0f, 0.0f};
@@ -599,6 +601,22 @@ TEST(LateralPlanner, LaneSplitKeepsTheEdgeLaneOnTheContinuingLine) {
     const SplitRun stays_wide = drive_split(anchor, -1, 0.05f, 0.9f, 400.0);
     EXPECT_LT(stays_wide.end_y, -0.3f) << "150 m 넘게 넓으면 넓은 차로의 가운데로 돌아간다";
     EXPECT_LT(stays_wide.max_step, 0.04f) << "돌아갈 때도 천천히";
+}
+
+// 끝 차로가 0.2 m 넘게 벌어져야 갈라짐이고 0.5 m에서 다 붙인다: 0.17 m는 두 선의 가운데를 그대로, 0.35 m는 반만.
+TEST(LateralPlanner, LaneSplitStartsPastASmallWidening) {
+    const auto most = [](double out_m) {
+        LateralPlanner planner(SteeringParams{});
+        float weight = 0.0f;
+        for (double s = 0.0; s <= kSplitTaperEndM; s += kSplitSpeedMps * 0.05) {
+            const ModelState model = split_road_at(s, -1, 0.05f, 0.9f, out_m);
+            weight = std::max(
+                weight, planner.update(model, VehicleCanState{}, steering_input(kSplitSpeedMps)).lane_split_weight);
+        }
+        return weight;
+    };
+    EXPECT_EQ(most(0.17), 0.0f);
+    EXPECT_NEAR(most(0.35), 0.5f, 0.07f);
 }
 
 // 아직 쓰지 않은 깜빡이를 갈라지는 쪽으로 켜면 그쪽 선 ± 폭/2를 따라 새 차로로 간다.
@@ -841,9 +859,13 @@ TEST(LateralPlanner, LanelessFollowsALeftBlinkerIntoThePocket) {
     changing.road_edge_stds[0] = 0.9f;
     const ModelState narrow = changing;
     changing.desire_state[static_cast<int>(Desire::LaneChangeLeft)] = 0.9f;
+    // 벌어지기 전에 밀기 시작한다: 왼쪽 선에 붙은 적이 없어 차선 변경만이 왼쪽으로 가려 한 표시다
+    ModelState before = split_road_at(0.0, 0, 0.05f, 0.9f);
+    before.road_edge_stds[0] = 0.9f;
     LanelessPair pushed;
-    for (int i = 0; i < 40; ++i) pushed.frame(split_road_at(0.0, 0, 0.05f, 0.9f));
-    for (int i = 0; i < 30; ++i) pushed.frame(changing, i < 8 ? push : left_blinker, kSplitSpeedMps, i < 8);
+    for (int i = 0; i < 40; ++i) pushed.frame(before);
+    for (int i = 0; i < 30; ++i)
+        pushed.frame(i < 4 ? before : changing, i < 8 ? push : left_blinker, kSplitSpeedMps, i < 8);
     ASSERT_EQ(pushed.with_anchor.desire, Desire::LaneChangeLeft);
     for (int i = 0; i < 60 && pushed.with_anchor.desire != Desire::None; ++i) pushed.frame(narrow, left_blinker);
     ASSERT_EQ(pushed.with_anchor.desire, Desire::None) << "차선 변경이 끝났다";

@@ -258,6 +258,53 @@ TEST(K7Can, Cgw1BcanTimeout) {
     ASSERT_TRUE(decoded.seatbelt_unlatched) << "타임아웃 안전벨트는 미착용으로(결합을 막는다)";
 }
 
+// 결합을 막거나 푸는 신호와 오른쪽 깜빡이는 저마다의 비트에서 차량 상태로 간다.
+TEST(K7Can, EveryGateSignalReachesTheVehicleState) {
+    const struct {
+        uint32_t address;
+        int start, length;
+        uint32_t on;
+        bool VehicleCanState::*field;
+    } signals[] = {
+        {kHyundaiCgw1Address, 8, 2, 1, &VehicleCanState::door_open},            // 운전석
+        {kHyundaiCgw1Address, 35, 1, 1, &VehicleCanState::door_open},           // 조수석
+        {kHyundaiCgw2Address, 24, 1, 1, &VehicleCanState::door_open},           // 왼쪽 뒤
+        {kHyundaiCgw2Address, 23, 1, 1, &VehicleCanState::door_open},           // 오른쪽 뒤
+        {kHyundaiCgw1Address, 10, 2, 0, &VehicleCanState::seatbelt_unlatched},  // 1이 착용
+        {kHyundaiTcs15Address, 8, 2, 1, &VehicleCanState::esp_disabled},
+        {kHyundaiTcs13Address, 53, 1, 1, &VehicleCanState::park_brake},
+        {kHyundaiTcs13Address, 43, 2, 3, &VehicleCanState::brake_error},
+        {kHyundaiCgw1Address, 62, 2, 1, &VehicleCanState::right_blinker},
+    };
+    for (const auto &signal : signals) {
+        VehicleCanState vehicle;
+        std::array<uint8_t, 8> bytes{};
+        if (signal.address == kHyundaiCgw1Address) set_signal_le(&bytes, 10, 2, 1);
+        update_vehicle_can_state(&vehicle, signal.address, bytes, 8, kPowertrainBus, 1.0);
+        EXPECT_FALSE(vehicle.*signal.field) << signal.address << " " << signal.start;
+        set_signal_le(&bytes, signal.start, signal.length, signal.on);
+        update_vehicle_can_state(&vehicle, signal.address, bytes, 8, kPowertrainBus, 1.1);
+        EXPECT_TRUE(vehicle.*signal.field) << signal.address << " " << signal.start;
+    }
+}
+
+// 조향각은 0.1도 단위(부호 있음), 요레이트는 0.01°/s 단위에 -40.95이고 비트 54가 서면 무효다. 둘 다 왼쪽이 +다.
+TEST(K7Can, SteeringAngleAndYawRate) {
+    VehicleCanState vehicle;
+    std::array<uint8_t, 8> bytes{};
+    set_signal_le(&bytes, 0, 16, static_cast<uint16_t>(-1234));
+    update_vehicle_can_state(&vehicle, kHyundaiSas11Address, bytes, 5, kPowertrainBus, 1.0);
+    EXPECT_NEAR(vehicle.steering_angle_deg, -123.4f, 1e-4f);
+    bytes = {};
+    set_signal_le(&bytes, 40, 13, 4095 + 1200);
+    update_vehicle_can_state(&vehicle, kHyundaiEsp12Address, bytes, 8, kPowertrainBus, 1.0);
+    EXPECT_NEAR(vehicle.yaw_rate_rad_s, 0.20944f, 1e-5f) << "12°/s";
+    EXPECT_TRUE(vehicle.yaw_rate_valid);
+    set_signal_le(&bytes, 54, 1, 1);
+    update_vehicle_can_state(&vehicle, kHyundaiEsp12Address, bytes, 8, kPowertrainBus, 1.0);
+    EXPECT_FALSE(vehicle.yaw_rate_valid);
+}
+
 // vEgo는 상류 opendbc CarStateBase.update_speed_kf(simple_kalman KF1D)와 같다. 기준값은 상류 파이썬을 같은
 // 입력으로 돌려 얻었다: 10 m/s 50틱, 2 m/s² 가속에 ±0.05 m/s 잡음 100틱, 그다음 15 m/s로 뛰기(다시 시작).
 TEST(SpeedFilter, MatchesUpstreamKalman) {
