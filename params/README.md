@@ -109,6 +109,11 @@ only the `SET-` and `RES+` buttons of the stock fixed-speed cruise.
 > It does not control the throttle or the brakes, so it guarantees neither the
 > gap nor any deceleration. The driver must always do the braking.
 
+It works only while the stock cruise is engaged
+([Stock cruise state](../docs/k7-panda-port.md#stock-cruise-state)): turn on the
+cruise main switch before pressing `SET`. With the main switch off, `SET` starts
+the steering but no cruise, so nothing can bring the speed back up.
+
 Pressing the brake pedal (AHB1 stroke over 3 mm,
 [K7 Panda port](../docs/k7-panda-port.md#brake-signals)) turns it off together
 with the stock cruise. Button control starts again only once the driver turns
@@ -118,7 +123,7 @@ buttons that turned the stock cruise back on.
 
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
-| `enabled` | false | bool | | Turns on the vision-based stock cruise button control. Changing it to `false` releases the automatic button pulse in progress and the session at once. |
+| `enabled` | false | bool | | Turns on the vision-based stock cruise button control. Changing it to `false` releases the automatic button pulse in progress at once. |
 | `standstill_gap_m` | 5.0 | m | 2 to 20 | Base distance added to the target gap whatever the speed. |
 | `following_time_s` | 1.8 | s | 0.8 to 4.0 | Time gap multiplied by the current speed to make the dynamic gap. |
 | `deceleration_rate_kph_per_s` | 0.5 | km/h/s | 0.2 to 5 | How fast the car really slows when `SET-` lowers the set speed. A fixed-speed cruise only cuts the throttle, so it is weak, and no faster with a lower set speed. Set too high, the car ends up too close to the lead. |
@@ -129,21 +134,36 @@ The rules of the button decision are code constants (`adaptive_cruise.cc`):
   up at most. The closing speed is also limited to what the car can lose before
   the wanted gap (√(2 · `deceleration_rate_kph_per_s` · distance left)).
 - One press is 5 CLU11 frames, and presses are at least 1 s apart.
-- A lead that drops out is kept for 0.6 s; 2 s after it is gone the set speed
-  goes back up to the driver's.
-- When the car is already slowing down (or speeding up) that way, the set speed
-  is not sent more than 6 km/h from the actual speed. Widening the gap further
-  does not change the speed faster and only adds buttons to undo. If the car
-  does not respond, it keeps pressing.
-- The target speed for the button decision follows downward at once and upward
-  at only 1 km/h/s, so noise in the lead measurement does not send `SET-` and
-  `RES+` in turn.
+- A lead within 60 m counts at once, a farther one once it has been seen for
+  0.5 s. One that drops out is kept for 0.6 s. The set speed goes back up to the
+  driver's 2 s after the lead is gone
+  ([why](../docs/lead-flow.md#coming-back-to-the-drivers-speed)).
+- While the car is already slowing down, the set speed is not sent more than
+  6 km/h below the actual speed. A lower one does not slow the car faster and
+  only adds buttons to undo.
+- While the car speeds up, `RES+` is pressed at most twice ahead. More follow
+  once the acceleration falls below 70% of its recent peak, that is, once the
+  car nears the set speed. Otherwise the set speed would run past the driver's.
+- Behind a lead, the target speed for the button decision follows downward at
+  once and upward at only 1 km/h/s, so noise in the lead measurement does not
+  send `SET-` and `RES+` in turn.
 - This car does not report the set speed on CAN, so it is estimated by adding
-  up the buttons. The estimate is corrected, when it disagrees with the cluster
-  speed for long, only while the cruise holds the speed (accelerator released
-  for more than 3 s and speed settled for more than 2 s). This keeps the speed
-  the driver holds with the pedal from being read as lost button presses, which
-  used to make the vision cruise back off for 30 s.
+  up the buttons, and the car's own movement corrects the estimate:
+  - The set speed is at least the speed the car reaches while it speeds up by
+    itself after `RES+`.
+  - A speed that has neither risen nor fallen for 2 s is the set speed, unless
+    the car runs faster than the estimate with no lead: that is a descent. The
+    same speed does not correct it twice in a row, so a climb does not pile up
+    `RES+`.
+  - Once the estimate has proved right, only a button changes it: a car that
+    runs faster downhill has not changed its set speed.
+  - A settled speed counts only 3 s after the accelerator is released, and a
+    speed gain only 10 s after: the driver's pedal is not the set speed.
+- The driver's speed is the speed at `SET`, also when `SET` is pressed while on
+  the accelerator. `SET-` lowers it by one step from the current set speed,
+  `RES+` raises it but never lowers it, and `RES` after braking brings back the
+  last one. Each press counts at once, and the speed the car then settles at
+  replaces the count. After a press the automatic buttons wait 2 s.
 
 ## steering.json
 

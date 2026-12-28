@@ -145,6 +145,29 @@ Until 2026-10-06 `brake_pressed` read only `DriverBraking`. The estimate
 survived the brake, and vision cruise kept pressing `SET-`/`RES+`, which
 re-engaged the stock cruise after the driver had braked.
 
+## Stock cruise state
+
+The stock cruise reports its state in message 0x595 on bus 0 at 10 Hz. It is in
+no DBC; it was found in the recordings of 61 drives:
+
+| `data[6]` | State |
+| --- | --- |
+| 0x00 | main switch off |
+| 0x04 | main switch on, cruise not engaged |
+| 0x0C | engaged |
+
+- All 36 presses of the main button toggled 0x04.
+- 0x08 rises about 0.2 s after `SET` and falls with the brake or the main
+  switch.
+- With 0x08 and no button or pedal, the car holds its speed (a median change of
+  0.0 km/h in 2 s). Without it, the car coasts down (-2.0 km/h).
+
+`VehicleCanState::cruise_active` needs both the estimate from the buttons and
+0x08. The estimate alone also turns on when the driver presses `SET` with the
+main switch off, which starts the steering only. Vision cruise then waited for a
+car that could not respond, and with only the main switch on, its `SET-` could
+engage the stock cruise. A car without this message keeps the estimate alone.
+
 ## Body signals
 
 CGW1's two-bit B-CAN signals use 3 for a B-CAN signal timeout

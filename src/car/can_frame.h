@@ -19,6 +19,8 @@ constexpr uint32_t kHyundaiCgw1Address = 1345;      // 0x541
 constexpr uint32_t kHyundaiCgw2Address = 1363;      // 0x553
 constexpr uint32_t kHyundaiTpms11Address = 1427;    // 0x593
 constexpr uint32_t kHyundaiAhb1Address = 352;       // 0x160, HEV 전자식 브레이크 부스터(iBAU)
+// 0x595, 순정 크루즈 상태. DBC에 없어 녹화로 알아냈다(docs/k7-panda-port.md의 Stock cruise state).
+constexpr uint32_t kK7CruiseStateAddress = 1429;
 
 constexpr uint32_t kHyundaiLkas11Address = 832;  // 0x340
 constexpr uint32_t kHyundaiClu11Address = 1265;  // 0x4f1

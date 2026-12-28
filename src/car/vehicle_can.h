@@ -176,6 +176,8 @@ struct VehicleCanState {
     float estimated_cruise_set_speed_kph = 0.0f;
     bool estimated_cruise_set_speed_valid = false;
     bool estimated_cruise_active = false;
+    // 순정 크루즈가 실제로 걸려 있다(0x595). 이 메시지가 없는 차에서는 추정만 믿도록 받기 전에는 true다.
+    bool stock_cruise_engaged = true;
     bool radar_lead_valid = false;
     float radar_lead_distance_m = 0.0f;
     float radar_lead_relative_speed_mps = 0.0f;

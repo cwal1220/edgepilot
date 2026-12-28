@@ -327,13 +327,13 @@ Libraries `control_core` and `controls`, process `controlsd`.
   departure alerting ([Lead flow](lead-flow.md),
   [Departure alerts](departure-alerts.md)).
   - The cruise controller dead-reckons the car's set speed per session (this
-    car does not report it), re-anchors to the cluster speed once the driver's
-    buttons settle and after a long mismatch while the cruise holds speed, and
+    car does not report it), counts the driver's buttons, corrects the estimate
+    from the car's movement, continues the last session after `RES`, and
     paces SET-/RES+ pulses from the vision lead (`modeld`'s lead track when it
     has one) and the learned cluster/wheel speed ratio.
   - The approach to a lead is capped by the fixed cruise's weak coasting
-    deceleration, the set speed is kept near the actual speed while the car
-    responds, and the button target rises slowly so lead noise does not
+    deceleration, few buttons are added while the car already responds, and
+    behind a lead the button target rises slowly so lead noise does not
     alternate SET-/RES+.
   - The departure detector runs three trackers per stop: close lead, lead
     departure and green light.

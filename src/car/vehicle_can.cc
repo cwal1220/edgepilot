@@ -31,6 +31,12 @@ float current_cluster_speed_kph(const HyundaiClu11Values &clu) {
     return cluster_speed_to_kph(std::round(clu.speed + clu.speed_decimal), clu.speed_unit_mph);
 }
 
+// 버튼으로만 세는 추정은 메인 스위치가 꺼진 채 SET을 눌러도 켜진다. 순정 크루즈도 걸려 있어야 작동 중이다.
+void update_cruise_active(VehicleCanState *state) {
+    if (!state->has_scc_cruise_state)
+        state->cruise_active = state->estimated_cruise_active && state->stock_cruise_engaged;
+}
+
 // K7 HEV에는 유효한 SCC/LVR 목표 속도가 없고 E_EMS11 후보는 엔진 회전수와
 // 비트가 겹치므로 CLU11 버튼과 클러스터 속도로 고정형 크루즈 상태를 추정한다.
 void update_fixed_cruise_estimate(VehicleCanState *state, const HyundaiClu11Values &clu) {
@@ -45,7 +51,8 @@ void update_fixed_cruise_estimate(VehicleCanState *state, const HyundaiClu11Valu
         if (clu.cruise_sw_state == kCruiseButtonCancel) {
             state->estimated_cruise_active = false;
         } else if (clu.cruise_sw_state == kCruiseButtonSet && !state->brake_pressed) {
-            if (state->estimated_cruise_active && state->estimated_cruise_set_speed_valid) {
+            // 걸린 채 페달로 달리며 누른 SET은 내리지 않고 지금 속도를 잡는다
+            if (state->cruise_active && state->estimated_cruise_set_speed_valid && !state->gas_pressed) {
                 state->estimated_cruise_set_speed_kph =
                     std::max(minimum_kph, state->estimated_cruise_set_speed_kph - step_kph);
             } else {
@@ -57,7 +64,7 @@ void update_fixed_cruise_estimate(VehicleCanState *state, const HyundaiClu11Valu
             if (!state->estimated_cruise_set_speed_valid) {
                 state->estimated_cruise_set_speed_kph = std::max(minimum_kph, current_cluster_speed_kph(clu));
                 state->estimated_cruise_set_speed_valid = true;
-            } else if (state->estimated_cruise_active) {
+            } else if (state->cruise_active) {
                 state->estimated_cruise_set_speed_kph += step_kph;
             }
             state->estimated_cruise_active = true;
@@ -66,7 +73,7 @@ void update_fixed_cruise_estimate(VehicleCanState *state, const HyundaiClu11Valu
 
     state->clu_button = clu.cruise_sw_state;
     state->clu_main_button = clu.cruise_sw_main;
-    if (!state->has_scc_cruise_state) state->cruise_active = state->estimated_cruise_active;
+    update_cruise_active(state);
 }
 
 // 제동은 TCS13 DriverBraking이나 AHB1 페달 스트로크로 본다. K7 HEV는 TCS13 비트가 늘 0이라
@@ -76,7 +83,7 @@ void update_brake_pressed(VehicleCanState *state) {
     state->brake_pressed = state->tcs13_driver_braking || state->brake_pedal_stroke_mm > kBrakePedalStrokeMm;
     if (state->brake_pressed) {
         state->estimated_cruise_active = false;
-        if (!state->has_scc_cruise_state) state->cruise_active = false;
+        update_cruise_active(state);
     }
 }
 
@@ -345,6 +352,12 @@ void apply_tpms11(VehicleCanState *state, const std::array<uint8_t, 8> &data, do
     state->tpms11_time_s = now_s;
 }
 
+// data[6]의 0x04는 크루즈 메인, 0x08은 크루즈가 걸림
+void apply_k7_cruise_state(VehicleCanState *state, const std::array<uint8_t, 8> &data, double) {
+    state->stock_cruise_engaged = (data[6] & 0x08) != 0;
+    update_cruise_active(state);
+}
+
 constexpr uint8_t bus_bit(uint8_t bus) { return static_cast<uint8_t>(1U << bus); }
 
 // 수신 메시지 표: 주소, 받는 버스(openpilot K7 파서와 같다), 최소 길이, 반영 함수. 표에 없는 주소는
@@ -373,6 +386,7 @@ constexpr CanMessage kCanMessages[] = {
     {kHyundaiCgw1Address, bus_bit(kPowertrainBus), 8, apply_cgw1},
     {kHyundaiCgw2Address, bus_bit(kPowertrainBus), 8, apply_cgw2},
     {kHyundaiTpms11Address, bus_bit(kPowertrainBus), 6, apply_tpms11},
+    {kK7CruiseStateAddress, bus_bit(kPowertrainBus), 8, apply_k7_cruise_state},
 };
 
 }  // namespace

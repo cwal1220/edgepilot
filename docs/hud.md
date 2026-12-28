@@ -119,8 +119,9 @@ The mode chip reads `LANE` or `LANELESS` while control is active, `READY` or
   light in turn; both sides for the hazard lights).
 - **`AUTO HOLD`**, a large green badge under the speed while the car holds the
   brake.
-- **Set speed card** (`MAX`) at the top left: the driver's set speed, with the
-  vision cruise speed as an amber `SET` when it is lower.
+- **Set speed card** (`MAX`) at the top left: the driver's set speed, grey while
+  the stock cruise is not engaged, with the vision cruise speed as an amber
+  `SET` when it is lower.
 - **Gear card** beside it (`R` in amber, `P` and `N` dim).
 - **Steering mode chip** below them, with a manoeuvre chip below it while
   steering (`CHANGING LANES`, with an arrow to the side).

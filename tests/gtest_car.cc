@@ -502,6 +502,47 @@ TEST(K7Can, Ahb1PedalCancelsFixedCruiseEstimate) {
     ASSERT_NEAR(cruise_set_speed_kph(vehicle), 64.0f, 0.001f) << "RES는 이전 목표 속도로 돌아간다";
 }
 
+// 메인 스위치가 꺼진 채 누른 SET은 조향만 켠다. 순정 크루즈가 걸렸는지는 0x595가 알린다: 꺼져 있는데 작동 중으로 보면
+// 비전 크루즈가 듣지 않는 RES+를 누르며 기다리고, 메인만 켜져 있으면 SET-가 순정 크루즈를 걸어 버린다.
+TEST(K7Can, CruiseIsActiveOnlyWhileTheStockCruiseIsEngaged) {
+    VehicleCanState vehicle;
+    // 2026-12-06 녹화의 프레임
+    constexpr std::array<uint8_t, 8> kMainOff = {0x77, 0x00, 0x9d, 0x2a, 0x00, 0x33, 0x00, 0x00};
+    constexpr std::array<uint8_t, 8> kMainOn = {0x6e, 0x00, 0xc8, 0x61, 0x00, 0x83, 0x04, 0x00};
+    constexpr std::array<uint8_t, 8> kEngaged = {0x6e, 0x00, 0xd1, 0x90, 0x00, 0x23, 0x0c, 0x00};
+    const auto stock_cruise = [&vehicle](const std::array<uint8_t, 8> &frame, double now_s) {
+        update_vehicle_can_state(&vehicle, kK7CruiseStateAddress, frame, 8, kPowertrainBus, now_s);
+    };
+    stock_cruise(kMainOff, 0.9);
+    update_clu11(&vehicle, 64.0f, 2, false, 1.0);
+    release_cruise_button(&vehicle, 64.0f, false, 1.1);
+    ASSERT_FALSE(vehicle.cruise_active) << "메인이 꺼진 SET은 크루즈를 걸지 않는다";
+    update_clu11(&vehicle, 58.0f, 2, false, 1.5);
+    release_cruise_button(&vehicle, 58.0f, false, 1.6);
+    ASSERT_NEAR(cruise_set_speed_kph(vehicle), 58.0f, 0.001f) << "걸려 있지 않으면 SET은 늘 지금 속도를 잡는다";
+
+    stock_cruise(kMainOn, 2.0);
+    ASSERT_FALSE(vehicle.cruise_active);
+    update_clu11(&vehicle, 70.0f, 2, false, 2.1);
+    release_cruise_button(&vehicle, 70.0f, false, 2.2);
+    stock_cruise(kEngaged, 2.3);
+    ASSERT_TRUE(vehicle.cruise_active);
+    ASSERT_NEAR(cruise_set_speed_kph(vehicle), 70.0f, 0.001f);
+    update_clu11(&vehicle, 70.0f, 2, false, 2.5);
+    ASSERT_NEAR(cruise_set_speed_kph(vehicle), 68.0f, 0.001f) << "걸린 뒤의 SET은 한 칸 내린다";
+    release_cruise_button(&vehicle, 80.0f, false, 2.6);
+    vehicle.gas_pressed = true;
+    update_clu11(&vehicle, 80.0f, 2, false, 2.7);
+    release_cruise_button(&vehicle, 80.0f, false, 2.8);
+    ASSERT_NEAR(cruise_set_speed_kph(vehicle), 80.0f, 0.001f) << "페달로 달리며 누른 SET은 지금 속도를 잡는다";
+
+    stock_cruise(kMainOn, 3.0);
+    ASSERT_FALSE(vehicle.cruise_active) << "순정이 스스로 풀리면 작동도 끝난다";
+    release_cruise_button(&vehicle, 70.0f, false, 3.1);
+    update_clu11(&vehicle, 70.0f, 1, false, 3.2);
+    ASSERT_NEAR(cruise_set_speed_kph(vehicle), 80.0f, 0.001f) << "풀린 뒤의 RES는 올리지 않고 되살린다";
+}
+
 // opendbc hyundai carstate: steerFaultTemporary = CF_Mdps_ToiUnavail != 0 or CF_Mdps_ToiFlt != 0(거르지 않는다)
 TEST(K7Can, MdpsTemporaryFault) {
     VehicleCanState vehicle;

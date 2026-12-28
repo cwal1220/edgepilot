@@ -316,6 +316,57 @@ Two fixes were tried in replay of this drive and of the vision cruise cases
 above: the track coasting through short dropouts, and a slower drop of the
 cruise target. Neither gave a clear gain, so neither was adopted.
 
+### Coming back to the driver's speed
+
+After slowing for a lead that then left, the car often did not speed up again.
+The recordings show why:
+
+- **The stock cruise was off.** With the main switch off, `SET` starts only the
+  steering. The vision cruise took the stock cruise for engaged and pressed
+  buttons on a car that was coasting: 122 of the 438 after 2026-10-07, 47 of
+  them `RES+` ([Stock cruise state](k7-panda-port.md#stock-cruise-state)).
+- **Far detections restarted the return.** Above 40 km/h, 88% of the model's
+  lead detections last less than 1 s. In the 20 s after one longer than 2 s
+  ended, a median of 7 more appeared, and each started the 2 s wait again.
+- **The return itself was slow.** The target rose at 1 km/h/s even with no lead,
+  which is one `RES+` every 2 s.
+- **The estimate of the set speed drifted.** One press really changes it by 1 to
+  4 km/h, from one session to the next, and the code counts 2 km/h. The car
+  stopped short of the driver's speed or settled above it.
+- **The driver's own `RES+` made it worse.** It set the maximum to the lowered
+  speed, so the car stayed there. So did `RES` after braking behind a lead.
+
+On 2026-12-06 03:14 the first four came together, with a driver's speed of
+59 km/h: the car slowed to 36 km/h, was at 39 km/h 20 s after the lead had gone,
+and after the driver turned the main switch off and pressed `SET` it coasted
+from 58 to 48 km/h.
+
+[The rules](../params/README.md#adaptive_cruisejson) now answer each of these.
+Before and after, with the real controller in simulation:
+
+| | Before | After |
+| --- | ---: | ---: |
+| Back within 30 s | 37% | 47% |
+| Back within 60 s | 85% | 93% |
+| Back within 60 s, if the driver helps with one `RES+` | 47% | 93% |
+| Time more than 5 km/h over the driver's speed | 2.3% | 0.1% |
+| Time closer than 1 s to the lead | 6.9% | 6.2% |
+| Button presses per hour | 1240 | 1320 |
+
+- **Back** means within 3 km/h of the driver's speed, counting the returns that
+  no new lead cut short.
+- **The simulation** plays the leads recorded over 20.7 h against a model of the
+  stock cruise, with presses of 1.5, 2, 3 and 4 km/h (20 runs). The model fits
+  the sessions in which the stock cruise was engaged: it gains 0.8 km/h/s and
+  coasts at 0.6 km/h/s, and its speed wanders as in the recordings.
+- **The driver's buttons** were tested apart, in 1000 random drives of a few
+  minutes with `SET-`, `RES+`, pedal, brake and leads mixed. The car ended more
+  than 3 km/h from the speed the driver had set in 26% of them before and in 4%
+  after (29% and 7% on a bumpy road).
+- **The car sets the limit.** From 60 to 100 km/h it needs about 45 s at best.
+- **Not driven yet.** Too few real returns are recorded to check the gain on the
+  road.
+
 ## Limits
 
 - **Lag.** The lead track's price is lag: 0.6 s against the reference, 0.35 s
@@ -331,6 +382,8 @@ cruise target. Neither gave a clear gain, so neither was adopted.
 - **Dropouts.** A single frame with the lead probability under 0.5 ends the
   track, and the next lead starts it again. A far lead whose probability
   flickers restarts it many times a minute ([Road test](#road-test)).
+- **Far cut-ins.** Beyond 60 m the vision cruise starts to slow for a new lead
+  half a second after the model first sees it.
 
 ## Next
 

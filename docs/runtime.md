@@ -310,14 +310,18 @@ The processes are described in the order data passes through them.
 - adjusts the stock fixed-speed cruise setting with rate-limited
   `SET-`/`RES+` CLU11 pulses from the vision lead distance and relative speed
   (`modeld`'s lead track when it has one, see [Lead flow](lead-flow.md)):
-  - the first driver SET speed remains the maximum
+  - only while the stock cruise is engaged
+    ([Stock cruise state](k7-panda-port.md#stock-cruise-state))
+  - the driver's SET speed is the maximum; a later SET- lowers it, RES+ does not
   - a lower set speed only makes the car coast (about 0.5 km/h/s, no braking),
     so the speed at which it closes in on a lead is capped to what that coast
     can take off before the desired gap
-  - the set speed is not pushed more than 6 km/h past the actual speed while
-    the car is already moving that way
-  - the target the buttons follow drops at once but rises at only 1 km/h/s,
-    so lead noise does not alternate `SET-` and `RES+`
+  - few buttons are added while the car already responds: `SET-` stops 6 km/h
+    below the actual speed, `RES+` goes at most twice ahead
+  - behind a lead, the target the buttons follow drops at once but rises at
+    only 1 km/h/s, so lead noise does not alternate `SET-` and `RES+`
+  - with the lead gone for 2 s, the set speed goes back up to the maximum
+    ([Coming back](lead-flow.md#coming-back-to-the-drivers-speed))
 - publishes generated raw `sendcan` batches for `pandad`
 - publishes compact `controlState` diagnostics for the display HUD, and the
   learners' output as `learnerState`

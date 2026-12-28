@@ -3,6 +3,7 @@
 #include "controls/adaptive_cruise.h"
 
 #include <gtest/gtest.h>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -20,6 +21,7 @@ struct Vehicle {
     float set_speed_kph = 80.0f;
     float cluster_speed_kph = 80.0f;
     float step_kph = 2.0f;
+    float resume_step_kph = 0.0f;  // RES+ 한 번이 SET-와 다른 차. 0이면 step_kph와 같다
     // 클러스터가 휠보다 높게 읽는 비(K7 실측 1.066).
     float over_read = 1.066f;
     int previous_button = 0;
@@ -39,7 +41,7 @@ struct Vehicle {
         ++presses;
         if (drop_every != 0 && presses % drop_every == 0) return;
         if (button == 2) set_speed_kph = std::fmax(30.0f, set_speed_kph - step_kph);
-        if (button == 1) set_speed_kph += step_kph;
+        if (button == 1) set_speed_kph += resume_step_kph > 0.0f ? resume_step_kph : step_kph;
     }
     // 운전자 버튼도 같은 차량에 작용한다.
     void driver_press(int button) {
@@ -184,8 +186,11 @@ TEST(AdaptiveCruise, ClosingLeadPredictionAndResumeDelay) {
         input.now_s = 2.0 + i * 0.01;
         input.vision_lead_updated = (i % 5 == 0);
         output = tick(&controller, input, &vehicle);
+        vehicle.settle(0.01f);
         if (output.command_button == 1 && resume_s < 0.0) resume_s = input.now_s;
-        if (input.now_s < 3.0) ASSERT_EQ(output.command_button, 0) << "RES는 방금 낸 SET을 바로 되돌리지 않는다";
+        if (input.now_s < 3.0) {
+            ASSERT_EQ(output.command_button, 0) << "RES는 방금 낸 SET을 바로 되돌리지 않는다";
+        }
     }
     ASSERT_GT(resume_s, 5.5);
     ASSERT_LT(resume_s, 6.5) << "목표가 다 오르면 RES로 속도를 되돌린다";
@@ -219,15 +224,16 @@ TEST(AdaptiveCruise, LeadLossHoldsThenRestoresMaximum) {
     ASSERT_EQ(output.command_button, 0);
     ASSERT_NEAR(output.commanded_speed_kph, 78.0f, 0.001f);
 
-    // 앞차가 계속 없으면 복원 지연(2초) 뒤 목표가 최대 속도 쪽으로 천천히 올라 RES를 낸다
+    // 앞차가 계속 없으면 복원 지연(2초) 뒤 바로 RES를 낸다
     double resume_s = -1.0;
     for (int i = 1; i <= 800; ++i) {
         input.now_s = 2.0 + i * 0.01;
         output = tick(&controller, input, &vehicle);
+        vehicle.settle(0.01f);
         if (output.command_button == 1 && resume_s < 0.0) resume_s = input.now_s;
     }
-    ASSERT_GT(resume_s, 3.0) << "복원 지연 전에는 되돌리지 않는다";
-    ASSERT_LT(resume_s, 7.5);
+    ASSERT_GE(resume_s, 3.0) << "복원 지연 전에는 되돌리지 않는다";
+    ASSERT_LT(resume_s, 3.1);
     ASSERT_NEAR(output.commanded_speed_kph, 80.0f, 0.001f);
 }
 
@@ -264,8 +270,7 @@ TEST(AdaptiveCruise, DriverAndPedalGates) {
     output = tick(&controller, input, &vehicle);
     ASSERT_EQ(output.command_button, 0) << "TCS 운전자 개입은 진행 중인 버튼 펄스를 취소한다";
 
-    // 운전자가 RES로 설정 속도를 올린다. 천장은 버튼을 뗀 뒤 차량이 정착하고
-    // 나서 실측 속도로 잡는다 — 누르는 도중의 값은 아직 이동 중이다.
+    // 운전자가 RES로 설정 속도를 올린다. 누른 순간 한 칸을 세고, 차가 정착하면 그 속도로 바꾼다.
     input.driver_accelerator_override = false;
     input.vision_lead_valid = false;  // 앞차를 치워 천장 동작만 본다
     input.driver_button = 1;
@@ -279,11 +284,9 @@ TEST(AdaptiveCruise, DriverAndPedalGates) {
         output = tick(&controller, input, &vehicle);
         vehicle.settle(0.01f);
     }
-    // 지수 수렴이라 정착 판정 시점에 한 스텝의 1/6 정도가 남는다. 명령 단위가
-    // 2 km/h이므로 실질 영향은 없다.
     // 앞 단계에서 자동 SET-이 한 번 나가 80 -> 78이 됐으므로 운전자 RES 후는 80이다.
     {
-        // 차 속도가 자리 잡으면 운전자 RES가 상한을 올린다
+        // 차 속도가 자리 잡으면 그 속도로 추정을 다시 잡는다
         ASSERT_NEAR(output.maximum_speed_kph, 80.0f, 0.5f);
         ASSERT_NEAR(output.commanded_speed_kph, 80.0f, 0.5f);
     }
@@ -459,7 +462,7 @@ TEST(AdaptiveCruise, HeldDriverSetIsNotUndone) {
 }
 
 // 차량이 버튼을 무시하면(펄스 유실, 배선 문제) 예전에는 분당 45펄스를 영원히
-// 쐈다. 듣지 않는다고 판단하면 물러나야 한다.
+// 쐈다. 추정을 한 번만 고쳐 다시 누르고, 그래도 그대로면 멈춰야 한다.
 TEST(AdaptiveCruise, BacksOffWhenTheCarIgnoresCommands) {
     AdaptiveCruiseController controller(cruise_on());
     Vehicle vehicle;
@@ -477,8 +480,8 @@ TEST(AdaptiveCruise, BacksOffWhenTheCarIgnoresCommands) {
         previous = output.command_button;
     }
     ASSERT_GT(presses, 0) << "반응 없는 차에도 처음에는 명령을 시도한다";
-    // 처음 한 번 목표까지 누른 뒤(17번) 듣지 않는다고 보고 30초 물러난다
-    ASSERT_LE(presses, 25) << "반응 없는 차를 끝없이 누르지 않는다";
+    // 목표까지 누르고(17번) 그대로인 속도로 추정을 한 번 고쳐 다시 누른 뒤 멈춘다
+    ASSERT_LE(presses, 40) << "반응 없는 차를 끝없이 누르지 않는다";
 }
 
 // 클러스터/휠 비가 학습 범위를 벗어나면 두 척도를 비교할 근거가 없다.
@@ -583,6 +586,531 @@ TEST(AdaptiveCruise, PedalOverrideIsNotAMissedCommand) {
     ASSERT_NEAR(output.maximum_speed_kph, 80.0f, 0.01f) << "페달로 달린 속도를 상한으로 굳히지 않는다";
 }
 
+// 되돌리는 중에 페달로 앞서 나가도 그 속도를 설정 속도로 읽지 않는다: 읽으면 페달을 뗀 뒤 RES+가 나가지 않는다.
+TEST(AdaptiveCruise, PedalSpeedIsNotTheSetSpeed) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    activate(&controller, &vehicle);
+    AdaptiveCruiseOutput output;
+    double t = 0.0;
+    while (t < 60.0 && output.command_button != 1) {  // 20초 동안 앞차로 줄이고, 떠난 뒤 첫 RES+까지
+        AdaptiveCruiseInput input = base_input(t += 0.01);
+        input.vision_lead_updated = true;
+        input.vision_lead_valid = t < 20.0;
+        input.vision_lead_distance_m = 25.0f;
+        input.vision_lead_relative_speed_mps = -3.0f;
+        output = tick(&controller, input, &vehicle);
+        vehicle.settle(0.01f);
+    }
+    ASSERT_EQ(output.command_button, 1);
+    ASSERT_LT(output.commanded_speed_kph, 70.0f);
+    const float commanded_kph = output.commanded_speed_kph;
+    for (int i = 0; i < 1000; ++i) {
+        AdaptiveCruiseInput input = base_input(t += 0.01);
+        input.gas_pressed = true;
+        vehicle.cluster_speed_kph += 0.02f;
+        output = tick(&controller, input, &vehicle);
+    }
+    EXPECT_NEAR(output.commanded_speed_kph, commanded_kph, 0.001f);
+    for (int i = 0; i < 100; ++i) {  // 페달을 뗀 직후에는 아직 빨라지고 있다
+        output = tick(&controller, base_input(t += 0.01), &vehicle);
+        vehicle.cluster_speed_kph += 0.01f;
+    }
+    EXPECT_LE(output.commanded_speed_kph, commanded_kph + 2.0f);
+}
+
+// 정속 중 오르막에서 잠깐 처진 속도는 설정이 아니다: 순정이 스스로 메우므로 RES+를 보태지 않는다.
+TEST(AdaptiveCruise, ASagInSteadyCruiseIsLeftToTheStockCruise) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    activate(&controller, &vehicle);
+    for (int i = 1; i <= 6000; ++i) {
+        const float sag_kph = i > 2000 && i <= 4000 ? std::fmin(3.0f, 0.01f * static_cast<float>(i - 2000)) : 0.0f;
+        vehicle.cluster_speed_kph = 80.0f - sag_kph;
+        ASSERT_EQ(tick(&controller, base_input(i * 0.01), &vehicle).command_button, 0) << i;
+    }
+}
+
+// 운전자가 버튼을 놓은 뒤 2초는 앞차가 가까워도 누르지 않는다.
+TEST(AdaptiveCruise, WaitsTwoSecondsAfterTheDriver) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    activate(&controller, &vehicle);
+    double first_set_s = -1.0;
+    for (int i = 1; i <= 2000; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        input.driver_button = i > 1000 && i <= 1012 ? 1 : 0;
+        input.vision_lead_updated = (i % 5 == 0);
+        input.vision_lead_valid = i > 1000;
+        input.vision_lead_distance_m = 15.0f;
+        input.vision_lead_relative_speed_mps = -5.0f;
+        if (tick(&controller, input, &vehicle).command_button == 2 && first_set_s < 0.0) first_set_s = i * 0.01;
+    }
+    EXPECT_NEAR(first_set_s, 12.12, 0.02);
+}
+
+// 앞차 뒤에서 100을 60~70으로 줄여 둔 차. now_s 40초에 앞차가 떠난 상태로 끝난다.
+void slow_behind_a_lead(AdaptiveCruiseController *controller, Vehicle *vehicle) {
+    vehicle->set_speed_kph = vehicle->cluster_speed_kph = 100.0f;
+    activate(controller, vehicle);
+    for (int i = 1; i <= 4000; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        input.vision_lead_updated = (i % 5 == 0);
+        input.vision_lead_valid = true;
+        input.vision_lead_distance_m = 33.0f;
+        input.vision_lead_relative_speed_mps = (60.0f - vehicle->cluster_speed_kph) / 3.84f;
+        tick(controller, input, vehicle);
+        vehicle->coast(0.01f, 1.2f);
+    }
+    ASSERT_LT(vehicle->cluster_speed_kph, 71.0f);
+}
+
+// SET- 한 번이 1.2 km/h인 차는 추정이 먼저 앞차 속도에 닿는다. 덜 줄어든 속도에 정착하면 추정을 올려 마저 줄인다.
+TEST(AdaptiveCruise, SlowsTheRestWhenThePressesFellShort) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.step_kph = 1.2f;
+    vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+    activate(&controller, &vehicle);
+    for (int i = 1; i <= 9000; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        input.vision_lead_updated = (i % 5 == 0);
+        input.vision_lead_valid = true;
+        input.vision_lead_distance_m = 45.0f;
+        input.vision_lead_relative_speed_mps = (80.0f - vehicle.cluster_speed_kph) / 3.84f;
+        tick(&controller, input, &vehicle);
+        vehicle.coast(0.01f, 1.2f);
+    }
+    EXPECT_NEAR(vehicle.cluster_speed_kph, 80.0f, 4.0f);
+}
+
+// 앞차가 떠난 뒤 운전자가 RES+를 누르면 원래 천장으로 돌아가고, SET-를 누르면 그때 속도에 머문다. SET- 두 번 뒤의 RES+
+// 한 번은 여전히 내리는 조작이다.
+TEST(AdaptiveCruise, DriverResumeKeepsTheMaximumAndSetLowersIt) {
+    for (const auto &buttons : {std::array<int, 3>{1, 0, 0}, {2, 0, 0}, {2, 2, 1}}) {
+        AdaptiveCruiseController controller(cruise_on());
+        Vehicle vehicle;
+        slow_behind_a_lead(&controller, &vehicle);
+        const float slowed_kph = vehicle.cluster_speed_kph;
+        AdaptiveCruiseOutput output;
+        for (int i = 1; i <= 15000; ++i) {
+            AdaptiveCruiseInput input = base_input(40.0 + i * 0.01);
+            if (i > 100 && i <= 250 && (i - 101) % 50 < 12) input.driver_button = buttons[(i - 101) / 50];
+            output = tick(&controller, input, &vehicle);
+            vehicle.coast(0.01f, 1.2f);
+        }
+        const float expected_kph = buttons[0] == 1 ? 100.0f : slowed_kph;
+        EXPECT_NEAR(output.maximum_speed_kph, expected_kph, 4.0f) << buttons[0] << buttons[1] << buttons[2];
+        EXPECT_NEAR(vehicle.cluster_speed_kph, expected_kph, 4.0f) << buttons[0] << buttons[1] << buttons[2];
+    }
+}
+
+// 줄여 둔 채 브레이크로 꺼진 크루즈를 RES로 다시 걸면, 차의 설정은 줄여 둔 속도이고 천장은 100이다. 지난 세션을
+// 이어 곧바로 천장으로 올라가고, 실제 설정은 천장을 한 스텝 넘게 넘지 않는다.
+TEST(AdaptiveCruise, ResumeAfterBrakingReturnsToTheMaximum) {
+    for (const float step_kph : {1.5f, 2.0f, 4.0f}) {
+        AdaptiveCruiseController controller(cruise_on());
+        Vehicle vehicle;
+        vehicle.step_kph = step_kph;
+        slow_behind_a_lead(&controller, &vehicle);
+        float highest_set = 0.0f;
+        for (int i = 1; i <= 20000; ++i) {
+            AdaptiveCruiseInput input = base_input(40.0 + i * 0.01);
+            input.brake_pressed = i <= 200;
+            input.cruise_active = i > 420;
+            input.driver_button = i > 400 && i <= 412 ? 1 : 0;
+            if (input.cruise_active) {
+                vehicle.coast(0.01f, 1.2f);
+            } else {
+                vehicle.cluster_speed_kph -= input.brake_pressed ? 0.05f : 0.01f;
+            }
+            const float before_kph = vehicle.set_speed_kph;
+            input.ego_speed_kph = vehicle.wheel_kph();
+            input.cluster_speed_kph = vehicle.cluster_speed_kph;
+            input.driver_set_speed_kph = 100.0f;
+            const int button = controller.update(input).command_button;
+            vehicle.apply(button);
+            if (!input.cruise_active) {
+                ASSERT_EQ(vehicle.set_speed_kph, before_kph) << "꺼진 동안에는 누르지 않는다";
+            }
+            highest_set = std::fmax(highest_set, vehicle.set_speed_kph);
+        }
+        EXPECT_NEAR(vehicle.cluster_speed_kph, 100.0f, 3.0f) << step_kph;
+        EXPECT_LE(highest_set, 100.0f + step_kph) << step_kph;
+    }
+}
+
+// 브레이크로 끈 크루즈를 앞차 뒤에서 RES로 다시 걸면 순정은 마지막 설정으로 돌아간다. 우리가 60으로 줄여 둔 뒤면 SET-를
+// 더 쌓지 않고, 100 그대로였으면 앞차 속도까지 SET-를 낸다.
+TEST(AdaptiveCruise, ResumeBehindALeadContinuesFromTheLastSetSpeed) {
+    for (const bool slowed : {true, false}) {
+        AdaptiveCruiseController controller(cruise_on());
+        Vehicle vehicle;
+        if (slowed) {
+            slow_behind_a_lead(&controller, &vehicle);
+        } else {
+            vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+            activate(&controller, &vehicle);
+            for (int i = 1; i <= 4000; ++i) tick(&controller, base_input(i * 0.01), &vehicle);
+        }
+        const float before_kph = vehicle.set_speed_kph;
+        float lowest_set = 1000.0f;
+        for (int i = 1; i <= 4000; ++i) {
+            AdaptiveCruiseInput input = base_input(40.0 + i * 0.01);
+            input.brake_pressed = i <= 200;
+            input.cruise_active = i > 420;
+            input.driver_button = i > 400 && i <= 412 ? 1 : 0;
+            input.vision_lead_updated = (i % 5 == 0);
+            input.vision_lead_valid = i > 420;
+            input.vision_lead_distance_m = 33.0f;
+            input.vision_lead_relative_speed_mps = (60.0f - vehicle.cluster_speed_kph) / 3.84f;
+            if (input.brake_pressed) vehicle.cluster_speed_kph = std::fmax(55.0f, vehicle.cluster_speed_kph - 0.2f);
+            if (input.cruise_active) vehicle.coast(0.01f, 1.2f);
+            input.ego_speed_kph = vehicle.wheel_kph();
+            input.cluster_speed_kph = vehicle.cluster_speed_kph;
+            input.driver_set_speed_kph = 100.0f;
+            vehicle.apply(controller.update(input).command_button);
+            lowest_set = std::fmin(lowest_set, vehicle.set_speed_kph);
+        }
+        EXPECT_GE(lowest_set, 52.0f) << before_kph;
+        EXPECT_LE(vehicle.set_speed_kph, 66.0f) << before_kph;
+    }
+}
+
+// 브레이크로 끈 뒤 SET으로 새로 걸면 그때 속도가 천장이다: 지난 세션의 100으로 올라가지 않는다.
+TEST(AdaptiveCruise, SetAfterBrakingStartsAfresh) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    slow_behind_a_lead(&controller, &vehicle);
+    AdaptiveCruiseOutput output;
+    for (int i = 1; i <= 3000; ++i) {
+        AdaptiveCruiseInput input = base_input(40.0 + i * 0.01);
+        input.brake_pressed = i <= 200;
+        input.cruise_active = i > 420;
+        input.driver_button = i > 400 && i <= 412 ? 2 : 0;
+        if (input.brake_pressed) vehicle.cluster_speed_kph = 50.0f;
+        input.ego_speed_kph = vehicle.wheel_kph();
+        input.cluster_speed_kph = vehicle.cluster_speed_kph;
+        input.driver_set_speed_kph = 50.0f;
+        output = controller.update(input);
+        ASSERT_EQ(output.command_button, 0) << i;
+    }
+    EXPECT_NEAR(output.maximum_speed_kph, 50.0f, 0.01f);
+}
+
+// 정속 중 운전자가 RES+로 올린 속도를 SET-로 되돌리지 않는다. 운전자가 누른 한 번은 2.5 km/h까지 먹어(2026-12-23 녹화)
+// 우리가 센 것보다 빨라진다.
+TEST(AdaptiveCruise, DriverResumeRaisesTheMaximum) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.step_kph = 2.5f;
+    activate(&controller, &vehicle);
+    AdaptiveCruiseOutput output;
+    for (int i = 1; i <= 6000; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        if (i > 1000 && i <= 1250 && (i - 1001) % 50 < 12) input.driver_button = 1;  // 다섯 번
+        output = tick(&controller, input, &vehicle);
+        ASSERT_EQ(output.command_button, 0) << i;
+        vehicle.coast(0.01f);
+    }
+    EXPECT_NEAR(vehicle.cluster_speed_kph, 92.5f, 0.01f);
+    EXPECT_NEAR(output.maximum_speed_kph, 92.5f, 1.0f);
+}
+
+// 페달로 올린 뒤 누른 SET은 그 속도를 잡는다(2026-12-06 녹화: 줄여 둔 39에서 59까지 밟고 SET, 페달을 떼도 59).
+TEST(AdaptiveCruise, SetWhileOnThePedalTakesThatSpeed) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    slow_behind_a_lead(&controller, &vehicle);
+    AdaptiveCruiseOutput output;
+    for (int i = 1; i <= 4000; ++i) {
+        AdaptiveCruiseInput input = base_input(40.0 + i * 0.01);
+        input.gas_pressed = i <= 700;
+        if (input.gas_pressed) vehicle.cluster_speed_kph = std::fmin(85.0f, vehicle.cluster_speed_kph + 0.04f);
+        input.driver_button = i > 680 && i <= 692 ? 2 : 0;
+        vehicle.previous_driver_button = input.driver_button;
+        if (input.driver_button != 0) vehicle.set_speed_kph = vehicle.cluster_speed_kph;
+        output = tick(&controller, input, &vehicle);
+        if (i > 680) {
+            ASSERT_EQ(output.command_button, 0) << i;
+        }
+        if (i == 700) {
+            EXPECT_NEAR(output.maximum_speed_kph, 85.0f, 0.1f) << "정착하기 전에도 안다";
+        }
+    }
+    EXPECT_NEAR(output.maximum_speed_kph, 85.0f, 0.1f);
+}
+
+// 운전자가 SET-로 96까지 내린 직후 앞차를 따라 줄여도 천장은 96이다: 앞차가 떠나면 거기까지 돌아온다.
+TEST(AdaptiveCruise, ALeadRightAfterTheDriversSetDoesNotLowerTheMaximum) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.step_kph = 3.0f;
+    vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+    activate(&controller, &vehicle);
+    AdaptiveCruiseOutput output;
+    for (int i = 1; i <= 18000; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        if (i > 1000 && i <= 1100 && (i - 1001) % 50 < 12) input.driver_button = 2;  // 두 번
+        input.vision_lead_updated = (i % 5 == 0);
+        input.vision_lead_valid = i > 1200 && i <= 9000;
+        input.vision_lead_distance_m = 45.0f;
+        input.vision_lead_relative_speed_mps = (70.0f - vehicle.cluster_speed_kph) / 3.84f;
+        output = tick(&controller, input, &vehicle);
+        vehicle.coast(0.01f, 0.6f);
+        if (i == 9000) {
+            ASSERT_LT(vehicle.cluster_speed_kph, 82.0f);
+        }
+    }
+    EXPECT_NEAR(output.maximum_speed_kph, 96.0f, 0.01f);
+    EXPECT_NEAR(vehicle.cluster_speed_kph, 96.0f, 3.1f);
+}
+
+// 내리막에서 앞차 때문에 SET-를 눌러도 차가 줄지 않다가 앞차가 떠난다. 그 속도를 설정으로 읽으면 RES+를 내지 않아,
+// 평지에서 우리가 낮춰 둔 설정까지 줄어든 채 머문다.
+TEST(AdaptiveCruise, ADescentBehindALeadIsNotTheSetSpeed) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+    activate(&controller, &vehicle);
+    for (int i = 1; i <= 12000; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        input.vision_lead_updated = (i % 5 == 0);
+        input.vision_lead_valid = i > 1000 && i <= 1430;
+        input.vision_lead_distance_m = 25.0f;
+        input.vision_lead_relative_speed_mps = -4.0f;
+        tick(&controller, input, &vehicle);
+        if (i > 2000) vehicle.coast(0.01f, 1.2f);  // 20초까지 내리막이라 100 그대로
+    }
+    EXPECT_NEAR(vehicle.cluster_speed_kph, 100.0f, 2.1f);
+}
+
+// 정속 중 브레이크를 밟고 RES로 다시 걸면 순정이 스스로 원래 속도로 돌아간다. 막 빨라지기 시작하는 바닥의 속도를
+// 설정으로 읽어 RES+를 보태지 않는다.
+TEST(AdaptiveCruise, TheTurnAfterResumeIsNotTheSetSpeed) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+    activate(&controller, &vehicle);
+    for (int i = 1; i <= 400; ++i) tick(&controller, base_input(i * 0.01), &vehicle);
+    float rate_kph_s = -0.5f;
+    for (int i = 1; i <= 9000; ++i) {
+        AdaptiveCruiseInput input = base_input(4.0 + i * 0.01);
+        input.brake_pressed = i <= 400;  // 4초 동안 70까지
+        input.cruise_active = i > 900;
+        input.driver_button = (i > 880 && i <= 892) || (i > 930 && i <= 942) ? 1 : 0;  // 다시 걸고 한 칸 위
+        if (input.brake_pressed) vehicle.cluster_speed_kph -= 0.075f;
+        if (input.cruise_active) {  // 1.5초 더 줄다가 빨라진다
+            rate_kph_s = std::fmin(0.6f, rate_kph_s + 0.004f);
+            vehicle.cluster_speed_kph = std::fmin(102.0f, vehicle.cluster_speed_kph + rate_kph_s * 0.01f);
+        }
+        input.ego_speed_kph = vehicle.wheel_kph();
+        input.cluster_speed_kph = vehicle.cluster_speed_kph;
+        input.driver_set_speed_kph = 100.0f;
+        ASSERT_EQ(controller.update(input).command_button, 0) << i;
+    }
+}
+
+// 순정 크루즈는 SET 직후 2초쯤 1~2 km/h 처졌다가 누른 속도로 돌아온다. 처진 속도를 천장으로 잡지 않는다.
+TEST(AdaptiveCruise, TheDipAfterSetIsNotTheMaximum) {
+    for (const int engaged_tick : {0, 20}) {  // 걸렸다는 신호가 누름과 함께 오거나, 놓은 뒤에 온다
+        AdaptiveCruiseController controller(cruise_on());
+        Vehicle vehicle;
+        AdaptiveCruiseOutput output;
+        for (int i = 0; i <= 2000; ++i) {
+            const double now = i * 0.01;
+            AdaptiveCruiseInput input = base_input(now);
+            input.driver_button = i <= 12 ? 2 : 0;
+            input.cruise_active = i >= engaged_tick;
+            vehicle.cluster_speed_kph = 80.0f - (now < 4.0 ? 2.0f * std::fmin(1.0f, static_cast<float>(now)) : 0.0f);
+            output = tick(&controller, input, &vehicle);
+            ASSERT_EQ(output.command_button, 0) << now;
+        }
+        EXPECT_NEAR(output.maximum_speed_kph, 80.0f, 0.01f) << engaged_tick;
+    }
+}
+
+// 천장으로 돌아온 뒤 만난 긴 내리막에서는 SET-를 쌓지 않는다: 순정은 제동하지 않아 어차피 줄지 않고, 쌓아 두면 평지에서
+// 천장보다 한참 느려진다.
+TEST(AdaptiveCruise, ADescentDoesNotPileUpSetPresses) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    slow_behind_a_lead(&controller, &vehicle);
+    for (int i = 1; i <= 11000; ++i) {
+        tick(&controller, base_input(40.0 + i * 0.01), &vehicle);
+        vehicle.coast(0.01f, 1.2f);
+    }
+    ASSERT_NEAR(vehicle.cluster_speed_kph, 100.0f, 2.1f);
+    const float flat_kph = vehicle.cluster_speed_kph;
+    for (int i = 1; i <= 12000; ++i) {  // 20초마다 2.5씩 15까지 계단으로 빨라진다
+        vehicle.cluster_speed_kph = flat_kph + std::fmin(15.0f, 2.5f * static_cast<float>(i / 2000));
+        ASSERT_EQ(tick(&controller, base_input(150.0 + i * 0.01), &vehicle).command_button, 0) << i;
+    }
+}
+
+// 초당 0.5 km/h로 천천히 빨라지고 버튼 한 번이 4 km/h인 차에서도 되돌리는 동안 RES+를 쌓지 않는다: 새 앞차가 나타나거나
+// 천장에 닿았을 때 실제 설정이 한참 위에 있으면 차가 계속 빨라진다.
+TEST(AdaptiveCruise, ASlowlyAcceleratingCarDoesNotRunPastTheMaximum) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.step_kph = 4.0f;
+    slow_behind_a_lead(&controller, &vehicle);
+    float highest_kph = 0.0f, farthest_kph = 0.0f;
+    for (int i = 1; i <= 15000; ++i) {
+        tick(&controller, base_input(40.0 + i * 0.01), &vehicle);
+        vehicle.coast(0.01f, 1.2f);
+        highest_kph = std::fmax(highest_kph, vehicle.cluster_speed_kph);
+        farthest_kph = std::fmax(farthest_kph, vehicle.set_speed_kph - vehicle.cluster_speed_kph);
+    }
+    EXPECT_NEAR(vehicle.cluster_speed_kph, 100.0f, 4.0f);
+    EXPECT_LE(highest_kph, 104.0f);
+    EXPECT_LE(farthest_kph, 20.0f);
+}
+
+// 되돌리는 중에 운전자가 페달로 세게 빨라졌다 떼도 마찬가지다: 페달로 낸 가속을 크루즈의 힘으로 세면, 그 뒤 약한 가속이
+// 꺾인 것으로 보여 RES+가 쌓인다.
+TEST(AdaptiveCruise, PedalAccelerationIsNotTheCruisesStrength) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.step_kph = 4.0f;
+    slow_behind_a_lead(&controller, &vehicle);
+    float farthest_kph = 0.0f;
+    for (int i = 1; i <= 6000; ++i) {
+        AdaptiveCruiseInput input = base_input(40.0 + i * 0.01);
+        input.gas_pressed = i > 300 && i <= 600;
+        tick(&controller, input, &vehicle);
+        if (input.gas_pressed) {
+            vehicle.cluster_speed_kph += 0.04f;
+        } else {
+            vehicle.coast(0.01f, 1.2f);
+        }
+        farthest_kph = std::fmax(farthest_kph, vehicle.set_speed_kph - vehicle.cluster_speed_kph);
+    }
+    EXPECT_LE(farthest_kph, 16.0f);
+}
+
+// 가까운 앞차에는 처음 본 순간부터 SET-를 내고, 먼 앞차는 0.5초 보인 뒤부터 앞차로 친다.
+TEST(AdaptiveCruise, OnlyAFarLeadWaitsForConfirmation) {
+    for (const float distance_m : {55.0f, 65.0f}) {
+        AdaptiveCruiseController controller(cruise_on());
+        Vehicle vehicle;
+        activate(&controller, &vehicle);
+        double seen_s = -1.0;
+        for (int i = 0; i < 200; ++i) {
+            AdaptiveCruiseInput input = base_input(5.0 + i * 0.01);
+            input.vision_lead_updated = (i % 5 == 0);
+            input.vision_lead_valid = true;
+            input.vision_lead_distance_m = distance_m;
+            input.vision_lead_relative_speed_mps = -8.0f;
+            if (tick(&controller, input, &vehicle).lead_valid && seen_s < 0.0) seen_s = i * 0.01;
+        }
+        EXPECT_NEAR(seen_s, distance_m < 60.0f ? 0.0 : 0.5, 0.051) << distance_m;
+    }
+}
+
+// SET-로 줄이는 동안 내리막에서 천천히 빨라져도 그 속도를 설정으로 읽지 않는다: 읽으면 누른 만큼이 지워져 SET-가 끝없이
+// 나간다.
+TEST(AdaptiveCruise, SpeedingUpAfterSetIsNotTheSetSpeed) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    activate(&controller, &vehicle);
+    AdaptiveCruiseOutput output;
+    for (int i = 1; i <= 1000; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        input.vision_lead_updated = (i % 5 == 0);
+        input.vision_lead_valid = true;
+        input.vision_lead_distance_m = 25.0f;
+        input.vision_lead_relative_speed_mps = -3.0f;
+        output = tick(&controller, input, &vehicle);
+        vehicle.cluster_speed_kph += 0.005f;
+    }
+    EXPECT_NEAR(output.commanded_speed_kph, vehicle.set_speed_kph, 0.001f);
+}
+
+// 되돌리는 중에 페달로 앞질렀다 떼면 차는 설정 속도로 미끄러져 내려온다. 그사이 잠깐 빨라진 것을 크루즈의 힘으로 읽으면
+// 추정이 페달로 낸 속도로 뛰어 RES+가 멈추고, 줄여 둔 속도에 머문다.
+TEST(AdaptiveCruise, OvertakingWithThePedalDoesNotStopTheReturn) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    slow_behind_a_lead(&controller, &vehicle);
+    for (int i = 1; i <= 15000; ++i) {
+        AdaptiveCruiseInput input = base_input(40.0 + i * 0.01);
+        input.gas_pressed = i > 300 && i <= 900;
+        ASSERT_NE(tick(&controller, input, &vehicle).command_button, 2) << i;
+        if (input.gas_pressed) {
+            vehicle.cluster_speed_kph = std::fmin(110.0f, vehicle.cluster_speed_kph + 0.08f);
+        } else if (i > 1200 && i <= 1500) {
+            vehicle.cluster_speed_kph += 0.005f;  // 뗀 지 3초 뒤 3초 동안의 내리막
+        } else {
+            vehicle.coast(0.01f, 1.2f);
+        }
+    }
+    EXPECT_NEAR(vehicle.cluster_speed_kph, 100.0f, 2.1f);
+}
+
+// 막 줄기 시작한 속도는 정착이 아니다: SET- 두 번 뒤 차가 2초 동안 0.5 km/h만 줄어도 천장은 센 값 96이다.
+TEST(AdaptiveCruise, ASlowStartAfterSetIsNotTheSetSpeed) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+    activate(&controller, &vehicle);
+    float rate_kph_s = 0.0f;
+    for (int i = 1; i <= 3000; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        if (i > 1000 && i <= 1100 && (i - 1001) % 50 < 12) {
+            input.driver_button = 2;
+        }
+        const AdaptiveCruiseOutput output = tick(&controller, input, &vehicle);
+        if (i > 1000) rate_kph_s = std::fmin(0.6f, rate_kph_s + 0.0015f);
+        vehicle.cluster_speed_kph = std::fmax(vehicle.set_speed_kph, vehicle.cluster_speed_kph - rate_kph_s * 0.01f);
+        ASSERT_EQ(output.command_button, 0) << i;
+        if (i > 1100) {
+            ASSERT_NEAR(output.maximum_speed_kph, 96.0f, 0.3f) << i;
+        }
+    }
+}
+
+// 완만한 내리막에서 누른 SET-: 차가 줄지 못해 원래 속도에 정착해도 천장은 내린 채다.
+TEST(AdaptiveCruise, SetOnADescentStillLowersTheMaximum) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+    activate(&controller, &vehicle);
+    AdaptiveCruiseOutput output;
+    for (int i = 1; i <= 4000; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        if (i > 1000 && i <= 1150 && (i - 1001) % 50 < 12) {
+            input.driver_button = 2;
+        }
+        output = tick(&controller, input, &vehicle);
+        if (i > 2500) vehicle.coast(0.01f, 1.2f);
+    }
+    EXPECT_NEAR(output.maximum_speed_kph, 94.0f, 0.1f);
+}
+
+// 주행 중 껐다 켜도 그사이 운전자가 올린 속도를 안다.
+TEST(AdaptiveCruise, DriverPressesCountWhileSwitchedOff) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    activate(&controller, &vehicle);
+    AdaptiveCruiseParams off = cruise_on();
+    off.enabled = false;
+    AdaptiveCruiseOutput output;
+    for (int i = 1; i <= 6000; ++i) {
+        if (i == 500) controller.update_params(off);
+        if (i == 4000) controller.update_params(cruise_on());
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        if (i > 1000 && i <= 1250 && (i - 1001) % 50 < 12) {
+            input.driver_button = 1;  // 다섯 번
+        }
+        output = tick(&controller, input, &vehicle);
+        vehicle.coast(0.01f);
+        ASSERT_EQ(output.active, i < 500 || i >= 4000) << i;
+        ASSERT_EQ(output.command_button, 0) << i;
+    }
+    EXPECT_NEAR(output.maximum_speed_kph, 90.0f, 0.1f);
+}
+
 // 앞차에 다가가는 속도는 deceleration_rate_kph_per_s로 원하는 차간 전에 없앨 수 있는 만큼(√(2·a·남은 거리))이다.
 TEST(AdaptiveCruise, ApproachSpeedRespectsTheCoastingDeceleration) {
     const auto target_for = [](float deceleration_kph_per_s, float beyond_m = 8.0f) {
@@ -638,6 +1166,84 @@ TEST(AdaptiveCruise, SetStaysNearTheSpeedWhileTheCarSlows) {
     ASSERT_LT(final_kph, 72.0f) << "그래도 느린 앞차 쪽으로 계속 줄인다";
     run(false, &worst, &final_set);
     ASSERT_LT(final_set, 100.0f - 10.0f) << "차가 줄지 않으면 계속 누른다";
+}
+
+// 느린 앞차로 100에서 줄인 뒤 앞차가 떠나고 0.2초짜리 먼 헛인식이 1초마다 튀어나와도 천장으로 돌아온다. 되돌리기를
+// 그때마다 처음부터 다시 세면 낮은 속도에 머문다(2026-12-06 주행: 59에서 줄인 뒤 20초 넘게 40 안팎). 버튼 한 번이
+// 실제로 1.2~4 km/h를 바꾸는 차에서도 실제 설정 속도는 천장에서 한 스텝 안쪽이다.
+TEST(AdaptiveCruise, FlickerDoesNotHoldBackTheReturn) {
+    for (const float step_kph : {1.2f, 2.0f, 3.0f, 4.0f}) {
+        AdaptiveCruiseController controller(cruise_on());
+        Vehicle vehicle;
+        vehicle.step_kph = step_kph;
+        vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+        activate(&controller, &vehicle);
+        float gap = 45.0f, from_kph = 0.0f, highest_set = 0.0f;
+        double back_s = -1.0;
+        for (int i = 1; i <= 12000; ++i) {
+            const double now = i * 0.01;
+            AdaptiveCruiseInput input = base_input(now);
+            const float ego_mps = vehicle.wheel_kph() / 3.6f, lead_mps = 65.0f / 3.6f;
+            const bool lead = now < 50.0, flicker = !lead && i % 100 < 20;
+            gap = std::fmax(5.0f, gap + (lead_mps - ego_mps) * 0.01f);
+            input.vision_lead_updated = (i % 5 == 0);
+            input.vision_lead_valid = lead || flicker;
+            input.vision_lead_distance_m = lead ? gap : 95.0f;
+            input.vision_lead_relative_speed_mps = lead ? lead_mps - ego_mps : -8.0f;
+            tick(&controller, input, &vehicle);
+            const float reach = vehicle.set_speed_kph - vehicle.cluster_speed_kph;  // 오름 1.1, 내림 1.2 km/h/s
+            vehicle.cluster_speed_kph += std::fmin(1.1f, std::fmax(-1.2f, 0.3f * reach)) * 0.01f;
+            if (lead) from_kph = vehicle.cluster_speed_kph;
+            if (!lead) highest_set = std::fmax(highest_set, vehicle.set_speed_kph);
+            if (!lead && back_s < 0.0 && vehicle.cluster_speed_kph > 97.0f) back_s = now - 50.0;
+        }
+        ASSERT_LT(from_kph, 83.0f) << step_kph;
+        ASSERT_GT(back_s, 0.0) << step_kph;
+        EXPECT_GT((97.0f - from_kph) / (back_s - 2.0), 0.35) << "복원 지연 2초 뒤부터 이어서 빨라진다 " << step_kph;
+        EXPECT_LE(highest_set, 100.0f + step_kph) << step_kph;
+        EXPECT_NEAR(vehicle.cluster_speed_kph, 100.0f, 2.5f) << step_kph;
+    }
+}
+
+// 되돌리다 오르막에서 천장보다 느린 채 버티면 RES+를 쌓지 않는다: 쌓아 두면 고개를 넘자마자 천장을 훌쩍 넘는다.
+TEST(AdaptiveCruise, AHillDoesNotPileUpResumePresses) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.step_kph = 2.5f;
+    slow_behind_a_lead(&controller, &vehicle);
+    for (int i = 1; i <= 15000; ++i) {
+        tick(&controller, base_input(40.0 + i * 0.01), &vehicle);
+        vehicle.coast(0.01f, 1.2f);
+        vehicle.cluster_speed_kph = std::fmin(90.0f, vehicle.cluster_speed_kph);
+    }
+    EXPECT_NEAR(vehicle.cluster_speed_kph, 90.0f, 0.1f);
+    EXPECT_LE(vehicle.set_speed_kph, 120.0f);
+}
+
+// RES+ 한 번이 1.2 km/h인 차는 추정이 앞서가 천장 아래에 멈춘다. 멈춘 속도로 추정을 고쳐 한 스텝 안쪽까지 올라가고,
+// 같은 속도에서 다시 어긋나도 또 고친다.
+TEST(AdaptiveCruise, AShortReturnIsFinishedEveryTime) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    vehicle.resume_step_kph = 1.2f;
+    vehicle.set_speed_kph = vehicle.cluster_speed_kph = 100.0f;
+    activate(&controller, &vehicle);
+    for (int i = 1; i <= 27000; ++i) {
+        const double now = i * 0.01, round_s = std::fmod(now, 90.0);  // 90초마다 느린 앞차가 25초
+        AdaptiveCruiseInput input = base_input(now);
+        input.vision_lead_updated = (i % 5 == 0);
+        input.vision_lead_valid = round_s < 25.0;
+        input.vision_lead_distance_m = 35.0f;
+        input.vision_lead_relative_speed_mps = (70.0f - vehicle.cluster_speed_kph) / 3.84f;
+        tick(&controller, input, &vehicle);
+        vehicle.settle(0.01f);
+        if (std::fabs(round_s - 24.0) < 0.001) {
+            ASSERT_LT(vehicle.cluster_speed_kph, 80.0f) << now;
+        }
+        if (std::fabs(round_s - 89.0) < 0.001) {
+            EXPECT_GE(vehicle.cluster_speed_kph, 97.5f) << now;
+        }
+    }
 }
 
 // 앞차 측정 잡음(거리 ±7 m, 상대속도 ±1.5 m/s)으로 목표가 매초 흔들려도 SET-/RES+를 번갈아 내지 않는다.
