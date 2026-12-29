@@ -8,15 +8,16 @@ export const LANE_FILTER_WEIGHT = 0.5;  // lane_line_filter.h kLaneLineFilterWei
 const MAX_GAP_S = 0.2;                  // lane_line_filter.cc kMaxGapS: 이보다 긴 끊김은 다시 시작한다
 const RESTART_REACH_M = 20.0;           // kRestartReachM: 다시 시작을 판단하는 가까운 점의 범위
 const RESTART_M = 0.5;                  // kRestartM: 그 점들이 예측에서 평균 이만큼 벗어나면 다시 시작한다
+const MIN_SPACING_M = 0.01;             // kMinSpacingM: 세 점의 간격이 이보다 좁으면 직선으로 읽는다
 
 // px[j] <= x <= px[j + 1]인 x에서 (px, py)를 지나는 선의 값: j, j + 1과 x에 더 가까운 쪽 이웃을 지나는
-// 2차식이고, 점이 겹치는 곳에서는 직선이다.
+// 2차식이고, 점이 거의 겹치는 곳에서는 직선이다.
 function interpolate(px, py, j, x) {
   const n = px.length, span = px[j + 1] - px[j];
   if (!(span > 1e-6)) return py[j + 1];
   const left = j > 0 && (x - px[j] < px[j + 1] - x || j + 2 >= n);
   const a = left ? j - 1 : j;
-  if (a + 2 >= n || !(px[a + 1] - px[a] > 1e-6) || !(px[a + 2] - px[a + 1] > 1e-6)) {
+  if (a + 2 >= n || !(px[a + 1] - px[a] > MIN_SPACING_M) || !(px[a + 2] - px[a + 1] > MIN_SPACING_M)) {
     return py[j] + (x - px[j]) / span * (py[j + 1] - py[j]);
   }
   const x0 = px[a], x1 = px[a + 1], x2 = px[a + 2];

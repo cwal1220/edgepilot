@@ -1662,6 +1662,7 @@ class BevTest(unittest.TestCase):
         for cpp_text, cpp_name, page_name in ((header, "kLaneLineFilterWeight", "LANE_FILTER_WEIGHT"),
                                               (source, "kMaxGapS", "MAX_GAP_S"),
                                               (source, "kRestartReachM", "RESTART_REACH_M"),
+                                              (source, "kMinSpacingM", "MIN_SPACING_M"),
                                               (source, "kRestartM", "RESTART_M")):
             value = float(re.search(rf"constexpr double {cpp_name} = ([\d.]+);", cpp_text).group(1))
             ours = float(re.search(rf"const {page_name} = ([\d.]+);", page).group(1))

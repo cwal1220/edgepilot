@@ -200,4 +200,26 @@ TEST(LaneLineFilter, ReadLineFollowsTheCurveNotItsChord) {
     EXPECT_EQ(read_line(px, py, 500.0), py.back());
 }
 
+// 차선 가운데로 비스듬히 돌아가는 차에서는 첫 점들까지의 거리가 거의 같아진다. 플래너는 그 거리로 읽으므로, 2차 보간이
+// 거의 겹친 점에서 튀면 목표가 수십 m 옆으로 간다.
+TEST(LaneLineFilter, ReadLineStaysOnTheLineWhenPointsNearlyCoincide) {
+    double worst = 0.0;
+    for (const double offset_m : {0.3, 0.5, 0.8, 1.2, 1.75}) {
+        for (double slope = -0.2; slope <= 0.2; slope += 0.0005) {
+            std::array<double, kTrajectorySize> distance{}, y{};
+            for (int i = 0; i < kTrajectorySize; ++i) {
+                y[i] = offset_m + slope * x_idx(i);
+                distance[i] = std::max(i > 0 ? distance[i - 1] : 0.0, std::hypot(x_idx(i), y[i]));
+            }
+            for (double at = distance[0]; at < 10.0; at += 0.05) {
+                // 직선 위 거리 at의 옆 위치: x² + (offset + slope·x)² = at²의 앞쪽 해
+                const double a = 1.0 + slope * slope, b = offset_m * slope, c = offset_m * offset_m - at * at;
+                const double x = (-b + std::sqrt(std::max(0.0, b * b - a * c))) / a;
+                worst = std::max(worst, std::fabs(read_line(distance, y, at) - (offset_m + slope * x)));
+            }
+        }
+    }
+    EXPECT_LT(worst, 1.0);
+}
+
 }  // namespace

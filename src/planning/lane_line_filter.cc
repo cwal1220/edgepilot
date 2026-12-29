@@ -9,6 +9,8 @@ constexpr double kMaxGapS = 0.2;         // 프레임 사이가 이보다 길면
 constexpr double kRestartReachM = 20.0;  // 다시 시작을 판단하는 가까운 점의 범위
 constexpr double kRestartM = 0.5;        // 그 점들이 예측에서 평균 이만큼 벗어나면 다시 시작한다
 
+constexpr double kMinSpacingM = 0.01;  // 세 점의 간격이 이보다 좁으면 2차 보간이 크게 튀어 직선으로 읽는다
+
 using Line = std::array<double, kTrajectorySize>;
 
 }  // namespace
@@ -22,7 +24,7 @@ double read_line(const Line &px, const Line &py, double x) {
     if (!(span > 1e-6)) return py[j + 1];
     const bool left = j > 0 && (x - px[j] < px[j + 1] - x || j + 2 >= kTrajectorySize);
     const int a = left ? j - 1 : j;
-    if (!(px[a + 1] - px[a] > 1e-6) || !(px[a + 2] - px[a + 1] > 1e-6))
+    if (!(px[a + 1] - px[a] > kMinSpacingM) || !(px[a + 2] - px[a + 1] > kMinSpacingM))
         return py[j] + (x - px[j]) / span * (py[j + 1] - py[j]);
     const double x0 = px[a], x1 = px[a + 1], x2 = px[a + 2];
     return py[a] * (x - x1) * (x - x2) / ((x0 - x1) * (x0 - x2)) +

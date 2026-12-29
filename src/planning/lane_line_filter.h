@@ -14,8 +14,8 @@
 constexpr double kLaneLineFilterWeight = 0.5;
 
 // 거리 x에서 선(px는 늘기만 하는 점의 거리, py는 옆 위치)을 읽는다. x를 감싼 두 점에 더 가까운 이웃을 더한 세 점의 2차
-// 보간이다: 직선 보간은 굽은 선의 현을 읽어 선을 커브 안쪽으로 당긴다(docs/lane-line-filter.md). 점이 겹치면 직선
-// 보간이고, 양 끝 너머는 끝 값이다.
+// 보간이다: 직선 보간은 굽은 선의 현을 읽어 선을 커브 안쪽으로 당긴다(docs/lane-line-filter.md). 점이 거의 겹치면(1 cm)
+// 직선 보간이고, 양 끝 너머는 끝 값이다.
 double read_line(const std::array<double, kTrajectorySize> &px, const std::array<double, kTrajectorySize> &py,
                  double x);
 
