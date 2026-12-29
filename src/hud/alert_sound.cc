@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 namespace {
 
@@ -92,12 +93,7 @@ bool write_frames(int fd, const int16_t *data, size_t frames) {
 
 }  // namespace
 
-AlertSound::AlertSound() {
-    // 100% 크기로 한 번 만들어 두고 재생할 때 volume_을 곱한다.
-    for (int id = 0; id < static_cast<int>(AlertSoundId::Count); ++id)
-        clips_.push_back(stereo(render_alert_tone(static_cast<AlertSoundId>(id), kRate)));
-    thread_ = std::thread(&AlertSound::loop, this);
-}
+AlertSound::AlertSound() { thread_ = std::thread(&AlertSound::loop, this); }
 
 AlertSound::~AlertSound() {
     stop_ = true;
@@ -107,7 +103,9 @@ AlertSound::~AlertSound() {
 
 void AlertSound::set_volume_percent(float percent) { volume_ = std::clamp(percent, 0.0f, 100.0f) / 100.0f; }
 
-void AlertSound::play(AlertSoundId id) { pending_ = static_cast<int>(id); }
+void AlertSound::play(AlertSoundId id) {
+    if (volume_ > 0.0f) pending_ = static_cast<int>(id);
+}
 
 void AlertSound::close_pcm() {
     if (pcm_fd_ >= 0) ::close(pcm_fd_);  // 남은 버퍼는 무음이라 비우지 않고 닫는다
@@ -115,6 +113,11 @@ void AlertSound::close_pcm() {
 }
 
 void AlertSound::loop() {
+    // 100% 크기로 한 번 만들어 두고 재생할 때 volume_을 곱한다. 생성자에서 만들면 그만큼(보드에서 0.3~0.6초로 추정) 화면이
+    // 늦게 켜진다. 그동안 온 알림은 다 만든 뒤에 낸다.
+    std::vector<std::vector<int16_t>> clips;  // 알림별 인터리브 스테레오 샘플
+    for (int id = 0; id < static_cast<int>(AlertSoundId::Count); ++id)
+        clips.push_back(stereo(render_alert_tone(static_cast<AlertSoundId>(id), kRate)));
     const std::vector<int16_t> silence(kChunkFrames * kChannels, 0);
     const std::vector<int16_t> warmup(kWarmupFrames * kChannels, 0);
     std::vector<int16_t> scaled(silence.size());
@@ -124,7 +127,7 @@ void AlertSound::loop() {
     while (!stop_) {
         const int next = pending_.exchange(-1);
         if (next >= 0) {  // 새 알림은 재생 중인 알림을 끊는다
-            clip = &clips_[static_cast<size_t>(next)];
+            clip = &clips[static_cast<size_t>(next)];
             position = 0;
         }
         if (pcm_fd_ < 0) {

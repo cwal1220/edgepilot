@@ -36,24 +36,19 @@ bool HudAlertEvents::baseline(const ControlState &control) {
 
 HudSoundDecision HudAlertEvents::update(const ControlState &control, DepartureAlertType departure_type) {
     if (baseline(control)) return {};
-    if (control.engage_reject_event_id != 0 && control.engage_reject_event_id != last_reject_) {
-        last_reject_ = control.engage_reject_event_id;
-        return {HudSound::Unable, last_reject_};
-    }
-    if (control.engage_event_id != 0 && control.engage_event_id != last_engage_) {
-        last_engage_ = control.engage_event_id;
-        return {HudSound::Engage, last_engage_};
-    }
-    if (control.disengage_event_id != 0 && control.disengage_event_id != last_disengage_) {
-        last_disengage_ = control.disengage_event_id;
-        return {HudSound::Disengage, last_disengage_};
-    }
-    if (departure_type != DepartureAlertType::None && control.departure_alert_event_id != 0 &&
-        control.departure_alert_event_id != last_departure_) {
-        last_departure_ = control.departure_alert_event_id;
-        return {HudSound::SignalChanged, last_departure_};
-    }
-    return {};
+    HudSoundDecision decision;
+    // 우선순위 순으로 본다. 새 이벤트는 모두 소비하고 처음 것만 낸다
+    const auto take = [&decision](uint32_t current, uint32_t *last, HudSound sound) {
+        if (current == 0 || current == *last) return;
+        *last = current;
+        if (decision.sound == HudSound::None) decision = {sound, current};
+    };
+    take(control.engage_reject_event_id, &last_reject_, HudSound::Unable);
+    take(control.engage_event_id, &last_engage_, HudSound::Engage);
+    take(control.disengage_event_id, &last_disengage_, HudSound::Disengage);
+    if (departure_type != DepartureAlertType::None)
+        take(control.departure_alert_event_id, &last_departure_, HudSound::SignalChanged);
+    return decision;
 }
 
 AlertSoundId hud_sound_id(HudSound sound) {
@@ -87,14 +82,14 @@ HudSoundDecision HudAlertPolicy::update(const ControlState &control, bool contro
                       engage_block_label(control.engage_reject_block));
         reject_label_until_ns_ = now_ns + kRejectLabelNs;
     }
-    if (now_ns >= reject_label_until_ns_) hud->engage_reject_label[0] = '\0';
+    if (now_ns >= reject_label_until_ns_ || hud->controller_engaged) hud->engage_reject_label[0] = '\0';
 
     // 조향 한계: 처음 켜졌거나, 마지막으로 켜져 있던 때부터 2초 넘게 꺼져 있다가 켜지면(새 커브) 울릴 차례로 둔다.
     if (hud->steer_saturated) {
         if (now_ns - last_saturated_ns_ >= kSteerSaturatedRearmNs) saturated_alert_due_ = true;
         last_saturated_ns_ = now_ns;
     }
-    // 해제 예고·조향 한계: 다른 알림이 울린 프레임에는 미뤄 다음 프레임에 울린다. 미룬 조향 한계는 아직 한계에 걸려
+    // 해제 예고·조향 한계: 다른 알림이 울린 프레임에는 미뤄 다음 프레임에 울리고, 그 알림을 대신한다. 미룬 조향 한계는 아직 한계에 걸려
     // 있을 때만 울린다(해제음 뒤 이미 꺼진 조향에 TAKE CONTROL을 덧붙이지 않는다). 같은 커브에서 다시 걸리면 그때 울린다.
     if (decision.sound == HudSound::None) {
         const bool soft = hud->soft_disabling;

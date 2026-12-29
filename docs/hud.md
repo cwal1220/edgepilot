@@ -186,7 +186,7 @@ first that applies in this order:
 
 | Title | Detail | Bar | When |
 | --- | --- | --- | --- |
-| `UNABLE TO ENGAGE` | the reason | amber | for 3 s after an engage is refused |
+| `UNABLE TO ENGAGE` | the reason | amber | for 3 s after an engage is refused, or until one succeeds |
 | `TAKE CONTROL` | the reason | red | disengaging in 3 s |
 | `STEERING FAULT` | model, car and Panda links | red | the MDPS reports a fault |
 | `PANDA FAULT` | model, car and Panda links | red | the Panda reports a fault |
@@ -331,13 +331,13 @@ flowchart TB
 
 - Control events come from `controlsd`'s event counters. The first snapshot
   after `overlayd` starts is a baseline, not an event, and a counter that goes
-  down (a `controlsd` restart) sets a new baseline. A second event in the same
-  loop plays in the next.
-- A sound that cannot play in this loop because another did waits for the next
-  loop, except `unavailable`, which is skipped, and `lane_change`, which is
-  skipped when any other alert sounded in that loop or the second before. The
-  player has one waiting slot and a new sound cuts the one playing, so a
-  deferred `lane_change` used to replace a warning.
+  down (a `controlsd` restart) sets a new baseline.
+- The player has one waiting slot and a new sound cuts the one playing, so a
+  loop picks one sound. Of several new control events only the first plays, in
+  the order refused, engaged, disengaged, departure. `take_control` waits for
+  the next loop and then cuts that sound off, because the warning matters more.
+  `unavailable` is skipped, and so is `lane_change` when any other alert
+  sounded in that loop or the second before.
 - The steering limit sounds once per curve. Its flag can drop for 0.01 to
   0.3 s inside one curve (four sounds in 0.9 s on a ramp, 2026-12-08), so it
   sounds again only when the flag comes back after more than 2 s off. A

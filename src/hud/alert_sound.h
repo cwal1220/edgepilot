@@ -16,7 +16,6 @@
 #include <atomic>
 #include <cstdint>
 #include <thread>
-#include <vector>
 
 class AlertSound {
 public:
@@ -25,7 +24,7 @@ public:
     AlertSound(const AlertSound &) = delete;
     AlertSound &operator=(const AlertSound &) = delete;
 
-    // 스레드에 알리기만 하고 곧바로 돌아온다.
+    // 스레드에 알리기만 하고 곧바로 돌아온다. 음량이 0이면 장치도 열지 않는다(열면 앰프가 켜져 잡음이 난다).
     void play(AlertSoundId id);
     // 0~100. 다음 20 ms 조각부터 적용된다.
     void set_volume_percent(float percent);
@@ -35,9 +34,8 @@ private:
     void loop();
     void close_pcm();
 
-    std::vector<std::vector<int16_t>> clips_;  // 알림별 인터리브 스테레오 샘플
     std::atomic<int> pending_{-1};
-    std::atomic<float> volume_{0.7f};  // 0~1, clips_(100% 크기)에 곱한다
+    std::atomic<float> volume_{0.7f};  // 0~1, 100% 크기로 만든 알림음에 곱한다
     std::atomic<bool> stop_{false};
     int pcm_fd_ = -1;
     std::thread thread_;

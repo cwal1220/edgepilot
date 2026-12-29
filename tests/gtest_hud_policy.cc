@@ -1,5 +1,5 @@
 // hud_policy: overlayd가 그리기 밖에서 정하는 것. 제어 이벤트 카운터 → 알림(첫 스냅샷은 기준값,
-// 우선순위, 한 프레임 하나, controlsd 재시작), 프레임마다 알림음 하나(해제 예고는 미루고 불가용 천이는
+// 우선순위로 한 프레임에 하나, controlsd 재시작), 프레임마다 알림음 하나(해제 예고는 미루고 불가용 천이는
 // 넘긴다, 결합 거부 토스트 3초), 깜빡이 단계, 터치로 여닫는 카드, 차선 위치 평활. 터치 몸짓(탭과 길게 누르기,
 // touch_gesture.h)과 길게 눌러 녹화 켜고 끄기(recording_switch: recording.json의 enabled만 뒤집는다)도 본다.
 #include "hud/hud_policy.h"
@@ -38,7 +38,7 @@ TEST(HudAlertEvents, FirstSnapshotIsABaseline) {
     ASSERT_EQ(engaged.event_id, 6);
 }
 
-TEST(HudAlertEvents, PriorityAndOneAlertPerFrame) {
+TEST(HudAlertEvents, OnlyTheFirstByPrioritySoundsInAFrame) {
     HudAlertEvents events;
     events.update(control_with_events(5, 3, 2, 1), DepartureAlertType::None);
     const ControlState burst = control_with_events(6, 4, 3, 2);
@@ -46,20 +46,15 @@ TEST(HudAlertEvents, PriorityAndOneAlertPerFrame) {
     // 같은 프레임에서는 결합 거부가 가장 먼저다
     ASSERT_EQ(first.sound, HudSound::Unable);
     ASSERT_EQ(first.event_id, 3);
-    const auto second = events.update(burst, DepartureAlertType::LeadDeparted);
-    // 다음 프레임에 결합 알림음
-    ASSERT_EQ(second.sound, HudSound::Engage);
-    ASSERT_EQ(second.event_id, 6);
-    const auto third = events.update(burst, DepartureAlertType::LeadDeparted);
-    // 그다음 해제 알림음
-    ASSERT_EQ(third.sound, HudSound::Disengage);
-    ASSERT_EQ(third.event_id, 4);
-    const auto fourth = events.update(burst, DepartureAlertType::LeadDeparted);
-    // 그다음 출발 알림음
-    ASSERT_EQ(fourth.sound, HudSound::SignalChanged);
-    ASSERT_EQ(fourth.event_id, 2);
     ASSERT_EQ(events.update(burst, DepartureAlertType::LeadDeparted).sound, HudSound::None)
-        << "이벤트는 모두 한 번씩만 소비된다";
+        << "나머지는 버린다: 다음 프레임에 내면 앞선 소리를 덮는다";
+    // 그다음은 결합 > 해제 > 출발 순이다
+    ASSERT_EQ(events.update(control_with_events(7, 5, 3, 3), DepartureAlertType::LeadDeparted).sound, HudSound::Engage);
+    ASSERT_EQ(events.update(control_with_events(7, 6, 3, 4), DepartureAlertType::LeadDeparted).sound,
+              HudSound::Disengage);
+    const auto departed = events.update(control_with_events(7, 6, 3, 5), DepartureAlertType::LeadDeparted);
+    ASSERT_EQ(departed.sound, HudSound::SignalChanged);
+    ASSERT_EQ(departed.event_id, 5);
 }
 
 TEST(HudAlertEvents, DepartureWaitsForADisplayedType) {
@@ -119,6 +114,13 @@ TEST(HudAlertPolicy, RejectShowsItsReasonForThreeSeconds) {
     ASSERT_STREQ(f.hud.engage_reject_label, "DOOR OPEN");
     f.step(4000 * kMs);
     ASSERT_STREQ(f.hud.engage_reject_label, "") << "3초 뒤 내린다";
+
+    f.control.engage_reject_event_id = 5;
+    f.step(5000 * kMs);
+    ASSERT_STREQ(f.hud.engage_reject_label, "DOOR OPEN");
+    f.hud.controller_engaged = true;
+    f.step(5500 * kMs);
+    ASSERT_STREQ(f.hud.engage_reject_label, "") << "그 안에 결합되면 바로 내린다";
 }
 
 TEST(HudAlertPolicy, TakeControlWaitsForAFrameWithoutAnEvent) {
@@ -128,7 +130,7 @@ TEST(HudAlertPolicy, TakeControlWaitsForAFrameWithoutAnEvent) {
     f.hud.soft_disabling = true;
     ASSERT_EQ(f.step(10 * kMs).sound, HudSound::Disengage) << "제어 이벤트가 먼저";
     const HudSoundDecision next = f.step(20 * kMs);
-    ASSERT_EQ(next.sound, HudSound::TakeControl) << "해제 예고는 다음 프레임에 울린다";
+    ASSERT_EQ(next.sound, HudSound::TakeControl) << "해제 예고는 다음 프레임에 울려 그 소리를 대신한다";
     ASSERT_EQ(hud_sound_id(next.sound), AlertSoundId::Unable);
     ASSERT_EQ(f.step(30 * kMs).sound, HudSound::None) << "켜지는 순간 한 번";
     f.hud.soft_disabling = false;
