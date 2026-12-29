@@ -323,8 +323,9 @@ flowchart TB
   GPS module on the front header's UART2 for position logging and the board
   clock ([GPS](docs/gps.md))
 
-The MaixCAM2 has a single USB-C port, so a Panda setup needs power from another
-source.
+The MaixCAM2 has a single USB-C port. The Panda uses it and powers the board
+through it while the ignition is on
+([MaixCAM2 connection](docs/k7-panda-port.md#maixcam2-connection)).
 
 ## Getting started
 

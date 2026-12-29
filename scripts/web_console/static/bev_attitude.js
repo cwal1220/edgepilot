@@ -99,8 +99,8 @@ export class Attitude {
   // handle_imu).
   addGyro(t, [x, y, z]) {
     const last = this.gyro.track.last;
-    if (last && t <= last.t) return;
-    if (last && t - last.t > GAP_S) this.restartGyro();
+    if (last && t === last.t) return;
+    if (last && (t < last.t || t - last.t > GAP_S)) this.restartGyro();   // 거꾸로 간 시각은 보드가 다시 켜진 것이다
     const g = this.gyro, dt = g.track.last ? t - g.track.last.t : 0, still = Math.abs(this.model.speed) < STILL;
     // 앞, 왼쪽, 위 축의 각속도. 치우침: 앞뒤와 좌우는 오래 보면 평균이 0이고, 요는 오래 보면 모델의 요 레이트와 같다
     const rates = [-z, -x, y], before = g.rates || rates, truths = [0, 0, still ? 0 : this.model.rate];

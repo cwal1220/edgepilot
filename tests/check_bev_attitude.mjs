@@ -119,6 +119,16 @@ const bump = (at, size) => (t) => ({pitch: t < at || t >= at + 0.5 ? 0 : t < at 
   check(a.seen(t + 4.9) !== null, "and used again");
 }
 
+// 페이지를 연 채 보드가 다시 켜지면 시각이 처음부터 간다: 새 표본을 버리지 않고 처음부터 배운다
+{
+  const a = new Attitude();
+  drive(a, 1000, 5, still);
+  drive(a, 1, 1, still);
+  check(a.seen(1.9) === null, "after a reboot the bias is learned anew");
+  drive(a, 2, 3, still);
+  check(a.seen(4.9) !== null, "and used again after the reboot");
+}
+
 // 자이로가 없으면(리허설) 모델 값: 노면 기울기의 빠른 부분과 롤 속도. 서 있을 때의 기울기는 믿지 않는다
 {
   const a = new Attitude(), model = (t, {rollRate = 0, slope = 0, speed = 15} = {}) => a.addModel(t, rollRate, 0, LEVEL_ROAD, slope, speed);

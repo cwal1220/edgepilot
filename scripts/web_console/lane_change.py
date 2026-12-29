@@ -91,8 +91,8 @@ class LaneChangeControl:
     def request(self, side: str, seen_ns: int) -> Dict[str, Any]:
         """seen_ns: 누를 때 페이지가 본 상태의 board_ns. 보드가 다시 켜졌으면 지금보다 커서 역시 받지 않는다."""
         status = self.status()
-        age_s = (status["board_ns"] - seen_ns) * 1e-9
-        blocker = "late" if not 0.0 <= age_s <= MAX_COMMAND_AGE_S else status["blocker"]
+        command_age_s = (status["board_ns"] - seen_ns) * 1e-9
+        blocker = "late" if not 0.0 <= command_age_s <= MAX_COMMAND_AGE_S else status["blocker"]
         if blocker:
             raise Refusal(f"lane_change.reason.{blocker}", min_speed=status["min_speed_kph"])
         write_text_atomic(self.request_path, side + "\n")

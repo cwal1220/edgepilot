@@ -480,6 +480,8 @@ export class BevStream extends Stream {
       stamp = Number(this.model.stamp) / 1e9;
       this.history.add([stamp, this.model.gas, this.model.planEnd]);
     }
+    // 보드가 다시 켜지면 시각이 처음부터 간다: 지난 부팅의 모델은 버린다(두면 나이가 음수라 멈춘 것으로 보이지 않는다)
+    if (this.model && now < this.model.stamp) this.model = null;
     const shown = scene(this.model, this.control, now, this.history.rows);
     if (fresh) this.addLead(stamp, shown.lead);
     shown.leads = this.leads.rows;

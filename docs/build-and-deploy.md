@@ -124,7 +124,8 @@ the parameter defaults and `models/supercombo.axmodel`
 ([Model package](../models/README.md)) to `/root/edgepilot`. The 41 MB model is
 sent only when its SHA-256 differs from the board's copy. The Panda firmware
 image, when built, goes to `firmware/panda.bin.signed`; the Panda itself is
-flashed from the web console or with `panda_flash`.
+flashed from the web console or with `panda_flash`, but not from a board that
+the Panda powers ([Flashing](../firmware/panda/README.md#flashing)).
 
 - A running binary cannot be overwritten, so files go to `.upload/` first and
   are moved into place.

@@ -215,6 +215,11 @@ fails to start: a switch takes only `true` or `false`, a number only a finite
 number within the item's range, and an item whose step is whole only a whole
 number.
 
+`POST` and `PATCH` requests must be `application/json` (415 otherwise). Another
+site open in the phone's browser can send the board a `POST`, for example a
+lane change or a calibration reset, but not one of this type: the browser asks
+the server first, and the server does not allow other sites.
+
 > [!WARNING]
 > The web console has no authentication and writes steering parameters that
 > `controlsd` hot-reloads while driving. Expose it only on a trusted vehicle
@@ -300,8 +305,9 @@ pose or flow (`calibration_use_flow`); it refuses both while engaged.
 The tab edits the backlight, the alert volume, the camera mount and the OBD
 connection in `display.json`. Its Panda firmware card shows the Panda's link and
 firmware, and asks `pandad` to flash the installed image only while the car is
-parked, or at any time for a Panda stuck in its bootstub
-([Panda firmware](../firmware/panda/README.md)).
+parked, or at any time for a Panda stuck in its bootstub. Do not use it on a
+board that the Panda powers
+([Flashing](../firmware/panda/README.md#flashing)).
 
 ### BEV tab
 

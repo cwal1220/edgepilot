@@ -78,6 +78,13 @@ the board agree. openpilot_c2 built every version as `DEV-23456789-DEBUG`.
 
 ## Flashing
 
+> [!WARNING]
+> Do not flash from a board that the Panda powers, as in the K7. The first step
+> restarts the Panda into its bootstub, which never turns USB power on: the
+> board loses power, and the Panda stays in its bootstub, on the stock camera
+> wiring, until its car-side cable is unplugged for a few seconds (2026-12-07).
+> Give the board its own power, or run `panda_flash` on a computer.
+
 The board flashes the Panda over the USB-C port it is already on, with the image
 `upload_to_board.sh` installs as `firmware/panda.bin.signed` in the install
 directory.

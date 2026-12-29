@@ -1694,6 +1694,9 @@ class BevTest(unittest.TestCase):
         """카메라가 노면에서 기운 각(bev_attitude.js): 자이로의 흔들림과 치우침, 자이로가 없을 때의 모델 값."""
         run_js(self, "check_bev_attitude.mjs")
 
+    def test_bev_forgets_the_last_boot(self):
+        run_js(self, "check_bev_stream.mjs")
+
     def test_near_lines(self):
         """범퍼 가까이의 선(bev_memory.js): 앞에서 본 자리로 펴기, 차로 변경, 차 옆과 뒤로 잇기."""
         run_js(self, "check_bev_memory.mjs")
@@ -1916,6 +1919,15 @@ class StaticPageTest(unittest.TestCase):
             path = re.sub(r"\$\{[^}]+\}", "x", url).split("?", 1)[0]
             self.assertTrue(any(method == route_method and pattern.match(path) for route_method, pattern in routes),
                             f"{method} {url}")
+
+    def test_server_takes_only_json_from_the_page(self):
+        """다른 사이트가 보낼 수 있는 형식의 POST는 모든 라우트가 거부하고, 페이지는 언제나 JSON으로 보낸다."""
+        server = (WEB_CONSOLE / "console_server.py").read_text(encoding="utf-8")
+        self.assertRegex(server, r"FastAPI\([^)]*dependencies=\[Depends\(json_only\)\]")
+        self.assertIn('"Content-Type": "application/json"', (STATIC_DIR / "ui.js").read_text(encoding="utf-8"))
+        for module in page_modules():
+            for options in re.findall(r"\bfetch\(([^;]*)", module.read_text(encoding="utf-8")):
+                self.assertTrue(module.name == "ui.js" or "method" not in options, f"{module.name}: use api.post")
 
     def test_page_posts_the_fields_the_server_reads(self):
         """버튼마다 보내는 본문의 필드가 그 라우트의 요청 모델(console_server.py)과 같다."""

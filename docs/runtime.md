@@ -349,7 +349,8 @@ The processes are described in the order data passes through them.
 - flashes the Panda when the web console asks:
   `/dev/shm/edgepilot_panda_flash` holds the version to write, and `pandad`
   writes the installed image only if it is that version and the car is parked.
-  See [Panda firmware](../firmware/panda/README.md)
+  Not for a board that the Panda powers
+  ([Flashing](../firmware/panda/README.md#flashing))
 
 ### `overlayd`
 

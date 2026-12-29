@@ -35,7 +35,7 @@ from typing import Any, Callable, Dict, List, Literal
 # 요청 모델은 이 모듈 전역에 있어야 한다: `from __future__ import annotations` 때문에 FastAPI가 라우트의 문자열
 # 애너테이션을 모듈 전역에서 해석하므로, 지역 클래스면 NameError로 죽는다.
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
@@ -84,6 +84,14 @@ class LaneChangeRequest(BaseModel):
     seen_ns: int  # 누를 때 본 상태의 board_ns(늦게 도착한 명령을 버린다)
 
 
+def json_only(request: Request) -> None:
+    """POST와 PATCH는 application/json만 받는다. 폰의 브라우저에 열린 다른 사이트도 보드로 POST를 보낼 수 있는데(차선 변경,
+    보정 초기화), 이 형식은 다른 사이트가 보내려면 브라우저가 먼저 서버의 허락(CORS)을 묻고 이 서버는 허락하지 않는다."""
+    if request.method in ("POST", "PATCH") and \
+            not request.headers.get("content-type", "").startswith("application/json"):
+        raise Refusal("error.not_json", status=415)
+
+
 # stopping: 서버가 끝나는 중인지(스트림이 그만 보낸다)
 def create_app(stopping: Callable[[], bool]) -> FastAPI:
     backlight = DisplayBacklight()
@@ -99,7 +107,7 @@ def create_app(stopping: Callable[[], bool]) -> FastAPI:
     driving_models = DrivingModels()
     recordings = Recordings()
 
-    application = FastAPI(title="edgepilot web console", docs_url="/docs")
+    application = FastAPI(title="edgepilot web console", docs_url="/docs", dependencies=[Depends(json_only)])
 
     # 모든 라우트가 같은 꼴로 거부한다: Refusal은 그 상태 코드와 문구 키, 파일 오류는 500과 error.io(이유 글자)
     @application.exception_handler(Refusal)

@@ -186,8 +186,11 @@ Runtime parameters live in `params/`; see [Parameters](../params/README.md).
 
 ## MaixCAM2 connection
 
-The MaixCAM2 has a single USB-C port. It carries the Panda in host mode, so the
-board needs power from another source.
+The MaixCAM2 has a single USB-C port. It carries the Panda in host mode, and in
+the K7 the Panda powers the board through it: the firmware turns USB power on
+with the ignition ([Panda firmware](../firmware/panda/README.md)). So the board
+starts with the car, loses power without warning when the car is switched off,
+and must not [flash the Panda](../firmware/panda/README.md#flashing) from there.
 
 - The manager starts `pandad` only with `EDGEPILOT_ENABLE_PANDA=1`, which
   `scripts/edgepilot.service` sets.
