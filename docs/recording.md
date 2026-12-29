@@ -4,8 +4,9 @@
 
 `recordd` writes each drive as a route: the camera video as H.264 in one-minute
 segments, an event log with every CAN batch and state snapshot, and a copy of
-the parameter files. The processes' log lines are not recorded; they stay in
-the manager's log directory in RAM until power-off. This document
+the parameter files. The processes' log lines are not recorded; the latest 4 to
+8 MiB of each process stay in the manager's log directory in RAM until
+power-off. This document
 describes the route layout, the binary format and its versions, for anyone who
 reads a route or changes what is recorded.
 

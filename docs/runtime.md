@@ -80,7 +80,7 @@ Stop it with Ctrl-C or `SIGTERM`: children get `SIGTERM`, then `SIGKILL` after
 - has `Conflicts=launcher.service` and `Restart=always`
 - reads `/etc/environment` for `LD_LIBRARY_PATH`
 - sets `EDGEPILOT_LOG_DIR=/run/edgepilot`, so each child's output goes to
-  `/run/edgepilot/<name>.log` (tmpfs, emptied past 1 MiB after keeping the
+  `/run/edgepilot/<name>.log` (tmpfs, emptied past 4 MiB after keeping the
   old content as `<name>.log.1`)
 - sets `EDGEPILOT_USB_ROLE=host` and `EDGEPILOT_ENABLE_PANDA=1`, so the Panda
   on the USB-C port is used and `pandad` runs
@@ -183,11 +183,13 @@ The processes are described in the order data passes through them.
 ### `camerad`
 
 - opens the `ov_os04d10` through `libmaixcam_lib` (VI) at `NV12 1280x720` with
-  AI-ISP on (one NPU core; `modeld` uses the other). It refuses to start unless
-  `/boot/configs` has `maix_npu_ai_isp=1`, which splits the NPU at boot
+  AI-ISP enabled (one NPU core; `modeld` uses the other). The vendor's tuning
+  runs the AI denoiser from a sensor gain of 8, so at night; by day the classic
+  ISP is used. `camerad` refuses to start unless `/boot/configs` has
+  `maix_npu_ai_isp=1`, which splits the NPU at boot
 - runs the sensor itself at 20 fps (`AX_ISP_SetSnsAttr`) with auto exposure on
-  and the maximum shutter capped at 33,333 µs (`EDGEPILOT_MAX_SHUTTER_US`), so
-  frames arrive 50 ms apart as the model expects
+  and the maximum shutter capped at 33,333 µs, so frames arrive 50 ms apart as
+  the model expects
 - allocates the 8 frame-ring slots as CMM (physically contiguous) blocks and
   copies each camera frame into the next slot with IVPS TDP; the CPU never
   touches the pixels

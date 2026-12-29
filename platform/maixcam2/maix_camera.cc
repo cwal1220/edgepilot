@@ -6,7 +6,6 @@
 #include "maixcam2/maix_frames.h"
 
 #include <cstdio>
-#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -35,7 +34,7 @@ MaixCamera::MaixCamera(int width, int height, int fps) : impl_(new Impl), width_
     vin.eSysMode = COMMON_VIN_SENSOR;
     vin.eHdrMode = AX_SNS_LINEAR_MODE;
     vin.eLoadRawNode = LOAD_RAW_IFE;
-    // AI-ISP(NPU 한 코어를 쓰는 AI 노이즈 제거)는 늘 켠다. NPU 분할은 부팅 때
+    // AI-ISP(NPU 한 코어를 쓰는 AI 노이즈 제거)를 켜 둔다. 센서 이득 8배부터(밤) 돈다. NPU 분할은 부팅 때
     // /boot/configs maix_npu_ai_isp=1로 정해지므로(install_autostart.sh가 켠다) 그 설정이
     // 없으면 여기서 멈춘다. modeld는 남은 코어 하나용(NPU1) 모델을 쓴다.
     if (maix::app::get_sys_config_kv("npu", "ai_isp", "0") != "1")
@@ -57,17 +56,16 @@ MaixCamera::MaixCamera(int width, int height, int fps) : impl_(new Impl), width_
     // 프레임 수에 비례하므로 30 fps에서 버리던 프레임의 처리 비용이 없어지고, 모델은
     // 정확히 50 ms 간격의 프레임을 받는다. 자동 노출은 켜진 채로 둔다(MaixCDK set_fps는
     // 노출을 프레임 전체로 고정해 영상이 날아간다). 최대 노출은 33 ms로 묶어 30 fps
-    // 때보다 움직임 번짐이 늘지 않게 한다(EDGEPILOT_MAX_SHUTTER_US).
+    // 때보다 움직임 번짐이 늘지 않게 한다.
     AX_SNS_ATTR_T sns = {};
     if (AX_ISP_GetSnsAttr(0, &sns) == 0 && sns.fFrameRate != static_cast<AX_F32>(fps)) {
         sns.fFrameRate = static_cast<AX_F32>(fps);
         if (AX_ISP_SetSnsAttr(0, &sns) != 0) throw std::runtime_error("sensor frame rate change failed");
     }
-    const char *shutter_env = std::getenv("EDGEPILOT_MAX_SHUTTER_US");
-    const AX_U32 max_shutter = shutter_env ? static_cast<AX_U32>(std::atoi(shutter_env)) : 33333;
+    constexpr AX_U32 kMaxShutterUs = 33333;
     AX_ISP_IQ_AE_PARAM_T ae = {};
-    if (max_shutter > 0 && AX_ISP_IQ_GetAeParam(0, &ae) == 0 && ae.tAeAlgAuto.nMaxShutter > max_shutter) {
-        ae.tAeAlgAuto.nMaxShutter = max_shutter;
+    if (AX_ISP_IQ_GetAeParam(0, &ae) == 0 && ae.tAeAlgAuto.nMaxShutter > kMaxShutterUs) {
+        ae.tAeAlgAuto.nMaxShutter = kMaxShutterUs;
         AX_ISP_IQ_SetAeParam(0, &ae);
     }
     // os04d10 센서 라이브러리가 AE 갱신마다(프레임마다) 게인 표 경계 오류를 찍는다

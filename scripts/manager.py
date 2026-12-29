@@ -58,7 +58,7 @@ MODEL_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}")
 # 고른 모델로 modeld가 연달아 이만큼 빨리(QUICK_EXIT_S 안에) 죽으면 기본 모델로 돌아간다(약 4초)
 MODEL_QUICK_EXITS_FOR_FALLBACK = 3
 USB_ROLE_FILE = "/sys/class/usb_role/8000000.dwc3-role-switch/role"
-LOG_MAX_BYTES = 1 << 20
+LOG_MAX_BYTES = 4 << 20  # controlsd의 1초 통계로 약 2시간
 # camerad가 VI를 열면 AX 공용 풀이 다시 설정돼서 먼저 떠 있던 화면·인코더의 풀이 무효가
 # 된다. camerad가 다시 뜰 때마다 이 프로세스들도 camerad가 자리 잡은 뒤에 다시 띄운다.
 CAMERA = "camerad"
@@ -149,12 +149,15 @@ def sha256_file(path: str) -> str:
 
 
 def write_json_atomic(path: str, document: dict):
-    """tmpfs의 상태 파일: 임시 파일에 쓰고 rename(읽는 쪽이 반쯤 쓴 파일을 보지 않게)."""
+    """상태 파일(tmpfs)과 모델 기록(SD의 params). 임시 파일에 쓰고 rename해 읽는 쪽이 반쯤 쓴 파일을 보지 않게 하고,
+    그 전에 fsync해 전원이 끊겨도 빈 파일이 남지 않게 한다."""
     directory = os.path.dirname(path) or "."
     fd, temporary = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             json.dump(document, file)
+            file.flush()
+            os.fsync(file.fileno())
         os.chmod(temporary, 0o664)
         os.replace(temporary, path)
     except OSError:
@@ -211,7 +214,7 @@ class DrivingModel:
         self.write_record()
 
     def digest(self, path: str) -> str:
-        """모델 파일의 sha256(보드에서 37 MB에 약 0.3초라 파일 stamp가 같으면 다시 계산하지 않는다), 못 읽으면 ""."""
+        """모델 파일의 sha256(보드에서 약 0.3초라 파일 stamp가 같으면 다시 계산하지 않는다), 못 읽으면 ""."""
         stamp = file_stamp(path)
         cached = self.digests.get(path)
         if cached is None or cached[0] != stamp:
@@ -538,6 +541,31 @@ class Manager:
             print("manager: restarting recordd so the next route records the new model", flush=True)
             self.terminate_proc(recordd, signal.SIGTERM)
 
+    def on_exit(self, state: ProcState, ret: int, now: float) -> bool:
+        """끝난 프로세스 하나를 언제 다시 띄울지 정한다. camerad가 끝나면 화면·기록도 다시 띄우고, 신호로 죽었거나 거듭 바로
+        끝나면 모두 내린다(AX 자원을 놓게). 모두 내렸으면 True."""
+        print(f"\nmanager: {state.spec.name} exited code={ret}", flush=True)
+        state.proc = None
+        delay = note_exit(state, now)
+        if delay > 1.0:
+            print(f"manager: {state.spec.name} keeps exiting, next start in {delay:.0f} s", flush=True)
+        state.next_restart_monotonic = now + delay
+        if state.spec.name != CAMERA:
+            return False
+        quick = now - state.started_monotonic < CAMERA_QUICK_FAIL_S
+        self.camera_quick_fails = self.camera_quick_fails + 1 if quick else 0
+        if ret < 0 or self.camera_quick_fails >= CAMERA_QUICK_FAILS_FOR_FULL_RESTART:
+            print(f"manager: camerad {'crashed' if ret < 0 else 'keeps failing'}, "
+                  "restarting everything to release the AX resources", flush=True)
+            self.camera_quick_fails = 0
+            self.restart_all()
+            return True
+        for name in CAMERA_DEPENDENTS:
+            if name in self.procs and self.procs[name].running():
+                print(f"manager: restarting {name} after camerad", flush=True)
+                self.terminate_proc(self.procs[name], signal.SIGTERM)
+        return False
+
     def publish_state(self):
         timestamp = now_ns()
         payload = struct.pack("<QII", timestamp, len(self.procs), 0)
@@ -552,7 +580,7 @@ class Manager:
         for state in self.procs.values():
             self.terminate_proc(state, signal.SIGTERM)
 
-    def run(self) -> int:
+    def run(self):
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, self.handle_signal)
 
@@ -573,7 +601,6 @@ class Manager:
         # 남은 것은 감시 루프가 camerad가 자리 잡은 뒤에 띄운다
 
         last_publish = 0.0
-        exit_code = 0
         while not self.shutdown:
             now = time.monotonic()
             if now - last_publish >= 1.0:
@@ -589,26 +616,8 @@ class Manager:
                 ret = state.proc.poll()
                 if ret is None:
                     continue
-                print(f"\nmanager: {state.spec.name} exited code={ret}", flush=True)
-                state.proc = None
-                exit_code = ret if ret != 0 else exit_code
-                delay = note_exit(state, now)
-                if delay > 1.0:
-                    print(f"manager: {state.spec.name} keeps exiting, next start in {delay:.0f} s", flush=True)
-                state.next_restart_monotonic = now + delay
-                if state.spec.name == CAMERA:
-                    quick = now - state.started_monotonic < CAMERA_QUICK_FAIL_S
-                    self.camera_quick_fails = self.camera_quick_fails + 1 if quick else 0
-                    if ret < 0 or self.camera_quick_fails >= CAMERA_QUICK_FAILS_FOR_FULL_RESTART:
-                        print(f"manager: camerad {'crashed' if ret < 0 else 'keeps failing'}, "
-                              "restarting everything to release the AX resources", flush=True)
-                        self.camera_quick_fails = 0
-                        self.restart_all()
-                        break
-                    for name in CAMERA_DEPENDENTS:
-                        if name in self.procs and self.procs[name].running():
-                            print(f"manager: restarting {name} after camerad", flush=True)
-                            self.terminate_proc(self.procs[name], signal.SIGTERM)
+                if self.on_exit(state, ret, now):
+                    break
 
             for state in self.procs.values():
                 if state.proc is not None or self.shutdown:
@@ -625,14 +634,14 @@ class Manager:
         self.publish_state()
         self.manager_state.close()
         restore_usb_role(self.previous_usb_role)
-        return exit_code
 
 
 def main() -> int:
     # 실행 파일(./*d)과 models/는 설치 디렉터리 기준이다.
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     try:
-        return Manager().run()
+        Manager().run()
+        return 0
     except Exception as exc:
         print(f"manager error: {exc}", file=sys.stderr)
         return 1

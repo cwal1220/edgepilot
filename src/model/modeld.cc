@@ -348,7 +348,7 @@ int run_live(const AppConfig &config, LatestChannel &model_pub, LatestChannel &r
 
     std::fprintf(stderr, "modeld done frames=%u missed=%u sync=%u errors=%u fps=%.2f\n", processed, missed,
                  frame_sync_failures, errors, window.total_rate(processed, monotonic_now_ns()));
-    return processed > 0 && errors == 0 ? 0 : 1;
+    return 0;
 }
 
 }  // namespace

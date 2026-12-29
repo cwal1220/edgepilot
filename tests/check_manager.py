@@ -60,6 +60,33 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(manager.note_exit(state, 102.0), 1.0)  # 10초 넘게 살았으면 처음부터
         self.assertEqual(state.quick_exits, 0)
 
+    def test_camerad_exit_takes_the_right_processes_down(self):
+        """camerad가 스스로 끝나면 화면과 기록만 다시 띄운다. 신호로 죽거나 거듭 바로 끝나면 모두 내린다(AX 자원). 다른
+        프로세스가 끝난 것은 그것만 다시 띄운다."""
+        def exits(name, *codes):
+            m = object.__new__(manager.Manager)
+            m.camera_quick_fails = 0
+            m.procs = {}
+            now = time.monotonic()
+            for each in ("camerad", "overlayd", "recordd", "modeld", "controlsd"):
+                state = manager.ProcState(manager.ProcSpec(each, ["/bin/sleep", "30"]), started_monotonic=now)
+                if each != name:
+                    state.proc = subprocess.Popen(state.spec.cmd, start_new_session=True)
+                m.procs[each] = state
+            children = {each: state.proc for each, state in m.procs.items() if state.proc is not None}
+            everything = [m.on_exit(m.procs[name], code, now) for code in codes][-1]
+            stopped = {each for each, proc in children.items() if m.procs[each].proc is None or m.procs[each].stop_requested}
+            for proc in children.values():
+                proc.kill()
+                proc.wait(timeout=5)
+            return everything, stopped, m.procs[name].next_restart_monotonic > now
+
+        others = {"overlayd", "recordd", "modeld", "controlsd"}
+        self.assertEqual(exits("camerad", 1), (False, {"overlayd", "recordd"}, True))
+        self.assertEqual(exits("camerad", 1, 1), (True, others, True))
+        self.assertEqual(exits("camerad", -signal.SIGSEGV), (True, others, True))
+        self.assertEqual(exits("modeld", -signal.SIGSEGV), (False, set(), True))
+
     def test_waits_longer_for_recordd_on_shutdown(self):
         """끝낼 때는 recordd만 더 기다린다: SIGTERM 뒤 스테이징에 남은 녹화를 SD로 옮기고 스스로 끝난다. 다른 프로세스는
         평소 시한에 SIGKILL한다."""
@@ -109,6 +136,7 @@ class ManagerTest(unittest.TestCase):
 
                 car = {"EDGEPILOT_ENABLE_PANDA": "1", "EDGEPILOT_REPLAY_ROUTE": ""}
                 self.assertEqual(names(**car), [*programs, "web_console", "streamd"])
+                self.assertLessEqual(len(names(**car)), manager.MAX_PROCESSES, "ManagerState에 다 들어간다")
                 self.assertNotIn("pandad", names(**{**car, "EDGEPILOT_ENABLE_PANDA": ""}))
                 self.assertEqual(names(**{**car, "EDGEPILOT_REPLAY_ROUTE": "/r"}),
                                  ["camerad", "overlayd", "recordd", "modeld", "controlsd", "web_console", "streamd"])

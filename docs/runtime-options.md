@@ -40,7 +40,7 @@ processes it starts, so a variable set for the manager reaches every process.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `EDGEPILOT_MODEL=/path/to/supercombo.axmodel` | the web console's choice (`params/driving_model.json`), else `models/supercombo.axmodel` in the install directory | Overrides the driving model; the web console's choice is then ignored. |
-| `EDGEPILOT_LOG_DIR=dir` | unset: output goes to the terminal | Writes each process's output to `<name>.log` in that directory; a log above 1 MiB is copied to `<name>.log.1` and emptied. `edgepilot.service` sets `/run/edgepilot`, on tmpfs, so logs never reach the SD card. |
+| `EDGEPILOT_LOG_DIR=dir` | unset: output goes to the terminal | Writes each process's output to `<name>.log` in that directory; a log above 4 MiB is copied to `<name>.log.1` and emptied. `edgepilot.service` sets `/run/edgepilot`, on tmpfs, so logs never reach the SD card. |
 | `EDGEPILOT_REPLAY_ROUTE=route` | unset | Rehearsal: `replayd` plays the recorded route in place of `camerad`, from `EDGEPILOT_REPLAY_START` for `EDGEPILOT_REPLAY_DURATION` seconds; `imud`, `locationd`, `gpsd`, `pandad` and `obdd` are not started ([Rehearsal](rehearsal.md)). |
 
 ### Model and calibration
@@ -60,12 +60,6 @@ axmodel rather than misreading it.
 | --- | --- | --- |
 | `EDGEPILOT_PROFILE=1` | off | `modeld` prints warp/inputs/NPU/outputs averages every 30 frames; `overlayd` adds HUD draw and video push timing and the model-to-draw lag to its status line. |
 | `EDGEPILOT_FLOW_CALIB=0` | on | Turns off the optical-flow calibrator (VPP/IVE). On, it is recorded in `ModelState.flow_calibration` and logged as `flowcal:` lines; the warp uses it only when the device setting `calibration_use_flow` is on ([Flow calibration](flow-calibration.md#using-the-estimate)). Off, nothing new is measured; a stored estimate (`params/flow_calibration.json`) is still recorded and can still be applied, and with none the recorded status stays 0. |
-
-### Camera and input warp
-
-| Variable | Default | Effect |
-| --- | --- | --- |
-| `EDGEPILOT_MAX_SHUTTER_US=N` | `33333`, the 30 fps frame time | Caps the auto-exposure shutter in `camerad`, so the 20 fps sensor does not add motion blur. `0` leaves the sensor default. |
 
 ### Storage
 
