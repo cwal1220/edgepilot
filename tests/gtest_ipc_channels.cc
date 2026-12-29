@@ -64,6 +64,35 @@ TEST(LatestChannel, ReadNewWakesOnPublishAndTimesOut) {
     EXPECT_FALSE(subscriber.read_new(&seq, &value, sizeof(value), 0)) << "같은 seq는 새 스냅샷이 아니다";
 }
 
+// 쓰는 도중에 죽은 생산자는 seq를 홀수로 남긴다. 읽는 쪽은 그동안 새 값을 받지 않고, 매니저가 다시 띄운 생산자의 첫
+// 발행부터 다시 읽는다.
+TEST(LatestChannel, RecoversFromAProducerThatDiedWhilePublishing) {
+    const std::string name = "/ep_latest_odd_" + std::to_string(getpid());
+    struct Unlink {
+        const std::string &name;
+        ~Unlink() { shm_unlink(name.c_str()); }
+    } cleanup{name};
+    LatestChannel producer, subscriber;
+    ASSERT_TRUE(producer.open(name.c_str(), sizeof(uint64_t), true));
+    ASSERT_TRUE(subscriber.open(name.c_str(), sizeof(uint64_t), false));
+    uint64_t seq = 0, value = 1;
+    ASSERT_TRUE(producer.publish(&value, sizeof(value)));
+    ASSERT_TRUE(subscriber.read_new(&seq, &value, sizeof(value), 0));
+
+    ShmRegion raw;
+    ASSERT_TRUE(raw.open(name.c_str(), false) && raw.map(sizeof(IpcHeader)));
+    auto *header = static_cast<IpcHeader *>(raw.data());
+    header->seq.store(header->seq.load() + 1);
+    EXPECT_FALSE(subscriber.read_new(&seq, &value, sizeof(value), 50));
+
+    value = 2;
+    ASSERT_TRUE(producer.publish(&value, sizeof(value)));
+    value = 0;
+    EXPECT_TRUE(subscriber.read_new(&seq, &value, sizeof(value), 0));
+    EXPECT_EQ(value, 2u);
+    EXPECT_EQ(header->seq.load() % 2, 0u);
+}
+
 // pop_wait는 비어 있으면 시간 초과까지 기다리고, 그 사이 push가 오면 바로 꺼낸다(pandad 송신 스레드).
 TEST(CanQueue, PopWaitWakesOnPushAndTimesOut) {
     const std::string name = "/ep_canq_wait_" + std::to_string(getpid());

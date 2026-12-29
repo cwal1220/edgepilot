@@ -107,9 +107,6 @@ int main(int argc, char **argv) {
                      "friction,points,cal_perc,decay\n");
 
     VehicleCanState vehicle{};
-    // ControlState 레코드 시각은 controlsd가 만든 시각이라 앞에 기록된 CAN 배치보다 이를 수
-    // 있다. 실시간이면 now가 항상 수신 시각 뒤이므로, 재생에서도 본 CAN 중 최신을 하한으로 둔다.
-    double latest_can_s = 0.0;
     long publishes = 0, active_ticks = 0, ticks = 0;
     double first_t = -1.0, last_t = 0.0;
     // 레코드는 기록 시각 순으로 읽는다(RouteEvents).
@@ -119,10 +116,8 @@ int main(int argc, char **argv) {
         const EventRecordHeader &rh = record.header;
         const RecordType type = record_type(rh);
         const std::vector<char> &buf = record.payload;
-        const double record_s = record_time_s(rh);
-        const double now_s = std::max(record_s, latest_can_s);
+        const double now_s = record_time_s(rh);
         if (type == RecordType::CanRx) {
-            latest_can_s = std::max(latest_can_s, record_s);
             apply_recorded_can(buf.data(), rh.payload_size, now_s, &vehicle);
             continue;
         }

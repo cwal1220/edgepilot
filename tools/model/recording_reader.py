@@ -95,7 +95,7 @@ IMU_SAMPLE = np.dtype([
 ])
 assert IMU_SAMPLE.itemsize == 40
 
-# LocalizationState(locationd, ~20 Hz). flags 비트: ipc_messages.h kLocalization*.
+# LocalizationState(locationd, IMU 묶음마다 ~10 Hz). flags 비트: ipc_messages.h kLocalization*.
 LOCALIZATION_STATE = np.dtype([
     ("timestamp_ns", "<u8"), ("flags", "<u4"), ("lag_status", "<u4"),
     ("orientation_calib", "<f4", 3), ("orientation_std", "<f4", 3),

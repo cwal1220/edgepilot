@@ -15,8 +15,8 @@ flowchart TB
     model["recorded<br>ModelState"] --> shift["shifted into the<br>simulated car<br>by dy, dpsi"]
     shift --> planner["planner"]
     planner --> controller["controller<br>100 Hz"]
-    recorded["recorded<br>ControlState"] -- "speed,<br>driver torque" --> controller
-    can["recorded CAN<br>and locationd"] -- "ESP12, corrected<br>by the drift;<br>lagd delay" --> controller
+    recorded["recorded<br>ControlState"] -- "driver torque" --> controller
+    can["recorded CAN<br>and locationd"] -- "wheel speeds;<br>ESP12, corrected<br>by the drift;<br>lagd delay" --> controller
     controller --> plant["plant<br>torque to<br>steering-angle<br>curvature"]
     plant --> sim["simulated<br>angle"]
     sim --> lag["angle-to-path<br>lag 0.11 s"]
@@ -111,6 +111,9 @@ they are.
 
 The controller gets what controlsd gets, apart from the steering angle:
 
+- **Speed:** the wheel speeds decoded from the recorded CAN. The controller
+  filters them itself, as on the board. Before 2026-12-30 it got the recorded
+  `ControlState` speed, which had been through that filter already.
 - **Yaw rate** (ESP12): decoded from the recorded CAN with controlsd's filter
   and parser, plus the extra turning of the simulated car (the path-curvature
   difference times `v`).

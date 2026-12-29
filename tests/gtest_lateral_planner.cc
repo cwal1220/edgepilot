@@ -120,6 +120,26 @@ TEST(LateralPlanner, LaneChangeFollowsUpstreamDesireHelper) {
     EXPECT_EQ(r.lane_change_state, LaneChangeState::Off);
 }
 
+// Lane 모드에서 깜빡이를 켜고 핸들을 크게 감으면(교차로 회전) 모델이 아직 보는 차선을 버리고 모델 경로를 따른다. 핸들을
+// 풀면 차선으로 돌아온다.
+TEST(LateralPlanner, ABlinkerTurnInLaneModeFollowsTheModelPath) {
+    const float v = 45.0f / 3.6f;
+    const ModelState ms = straight_lane(v, 0.9f);
+    LateralPlanner planner{SteeringParams{}};
+    VehicleCanState vehicle{};
+    LateralTarget r;
+    for (int i = 0; i < 40; ++i) r = planner.update(ms, vehicle, steering_input(v));
+    ASSERT_FALSE(r.uses_model_path);
+    vehicle.left_blinker = true;
+    vehicle.steering_angle_deg = 60.0f;
+    for (int i = 0; i < 12; ++i) r = planner.update(ms, vehicle, steering_input(v));
+    EXPECT_EQ(r.desire, Desire::TurnLeft);
+    EXPECT_TRUE(r.uses_model_path);
+    vehicle.steering_angle_deg = 5.0f;
+    for (int i = 0; i < 10; ++i) r = planner.update(ms, vehicle, steering_input(v));
+    EXPECT_FALSE(r.uses_model_path);
+}
+
 // Starting에서 취소한 차선 변경은 차선으로 바로 돌아간다. 예전에는 페이드를 판정 확률의 변화율 제한(2/s) 앞에서
 // 곱해, 페이드가 1로 돌아와도 판정 확률이 0.3 밑에 머무는 몇 프레임 동안 모델 경로로 빠졌다(10월 주행: Starting에서
 // 끝난 변경 13번 중 11번). 그 순간 모델 경로는 아직 취소한 쪽으로 가려 했다.

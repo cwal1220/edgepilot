@@ -11,7 +11,7 @@ tests/gtest_car.cc가 edgepilot의 hyundai_can과 대조한다(체크섬, 비트
   6바이트와 마지막 바이트의 합).
 - CLU11: 상류 create_clu11(버튼, AliveCnt1 = frame % 16).
 - MDPS12: openpilot 0.8 커뮤니티 create_mdps12(ToiActive 0, ToiUnavail 1, MsgCount2 = frame % 256, 바이트 합 체크섬).
-- 토크 제한: opendbc apply_driver_steer_torque_limits, K7 값(params/steering.json 기본값).
+- 토크 제한: opendbc apply_driver_steer_torque_limits, K7 값(src/car/hyundai_can.h의 상수).
 """
 import argparse
 import importlib.abc

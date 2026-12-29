@@ -34,6 +34,7 @@ struct K7Inputs {
     int blinker = 0;                  // CGW1 방향지시등(-1 왼쪽, 1 오른쪽)
     float steering_angle_deg = 0.0f;  // SAS11 SAS_Angle(왼쪽이 +)
     float yaw_rate_deg_s = 0.0f;      // ESP12 YAW_RATE(왼쪽이 +)
+    int stock_cruise = -1;            // 0x595 6번 바이트(0x04 메인 켬, 0x0C 걸림). 음수면 보내지 않는다
 };
 
 void add_frame(CanBatch *batch, uint32_t address, uint8_t bus, const std::array<uint8_t, 8> &data,
@@ -88,6 +89,11 @@ CanBatch k7_batch(const K7Inputs &in, uint64_t now_ns) {
     d = {};
     set_signal_le(&d, 8, 16, static_cast<uint32_t>(std::lround(in.brake_stroke_mm * 10.0f)));
     add_frame(&batch, kHyundaiAhb1Address, kPowertrainBus, d);
+    if (in.stock_cruise >= 0) {
+        d = {};
+        d[6] = static_cast<uint8_t>(in.stock_cruise);
+        add_frame(&batch, kK7CruiseStateAddress, kPowertrainBus, d);
+    }
     return batch;
 }
 
@@ -144,6 +150,7 @@ public:
             if (ticks_++ % 5 == 0 && feed_model_) {
                 ModelState model = straight_model(now_ns_);
                 model.calibration.status = static_cast<uint32_t>(calibration_);
+                model.lead = lead_;
                 tick_.on_model(model);
             }
             tick_.on_panda(panda_state(now_ns_, panda_allows));
@@ -167,6 +174,7 @@ public:
     // 모델 프레임을 줄지(끄면 modeld가 멈춘 것)
     void feed_model(bool on) { feed_model_ = on; }
     void calibration(CalibrationStatus status) { calibration_ = status; }
+    void lead(const LeadState &lead) { lead_ = lead; }
     // update_learners가 내준 torqued 저장 수
     int torque_writes() const { return torque_writes_; }
 
@@ -175,6 +183,7 @@ private:
     unsigned ticks_ = 0;
     bool feed_model_ = true;
     CalibrationStatus calibration_ = CalibrationStatus::Calibrated;
+    LeadState lead_;
     ControlsTick tick_;
     int torque_writes_ = 0;
 };
@@ -410,6 +419,58 @@ TEST(ControlsTick, BrakePedalCancelsTheCruiseEstimate) {
     state = drive.run(0.05, in);
     ASSERT_EQ(state.cruise_active, 0) << "AHB1 페달 15 mm는 크루즈 추정을 끈다";
     ASSERT_EQ(state.engaged, 1) << "브레이크는 횡제어를 해제하지 않는다";
+}
+
+// 비전 크루즈의 버튼은 CLU11로 버스 0에 나간다. 순정 크루즈가 걸려 있을 때만(0x595) 누르고, 누르는 도중에 브레이크를
+// 밟았다가 RES로 다시 걸어도 끊긴 버튼의 남은 프레임을 보내지 않는다.
+TEST(ControlsTick, VisionCruisePressesOnlyWhileTheStockCruiseIsEngaged) {
+    ControlParams params = Drive::laneless_params();
+    params.cruise.enabled = true;
+    Drive drive(params);
+    K7Inputs in;
+    in.speed_kph = 80.0f;
+    LeadState lead;  // 20 m 앞의 느린 차
+    lead.valid = 1;
+    lead.probability = 0.95f;
+    lead.x = 20.0f;
+    lead.velocity = 60.0f / 3.6f;
+    drive.lead(lead);
+    // 한 틱을 돌려 나간 버튼을 돌려준다. 없으면 0
+    const auto button = [&] {
+        drive.run(0.01, in);
+        const LateralControlOutput &out = drive.tick().result();
+        for (const CanFrame &frame : out.frames) {
+            if (frame.address != kHyundaiClu11Address || frame.bus != kPowertrainBus) continue;
+            EXPECT_TRUE(out.should_send);
+            return frame.data[0] & 7;
+        }
+        return 0;
+    };
+    in.stock_cruise = 0x04;
+    drive.run(3.0, in);
+    drive.press(kCruiseButtonSet, in);
+    for (int i = 0; i < 500; ++i) ASSERT_EQ(button(), 0) << "메인만 켜져 있으면 SET-가 순정 크루즈를 건다";
+
+    in.stock_cruise = 0x0C;
+    drive.press(kCruiseButtonSet, in);
+    int waited = 0;
+    while (button() == 0 && waited < 500) ++waited;
+    ASSERT_LT(waited, 500) << "앞차가 느리면 SET-를 누른다";
+    EXPECT_EQ(button(), kCruiseButtonSet);
+
+    in.brake_stroke_mm = 15.0f;
+    in.stock_cruise = 0x04;
+    for (int i = 0; i < 100; ++i) ASSERT_EQ(button(), 0) << "브레이크를 밟으면 멈춘다";
+    in.brake_stroke_mm = 0.0f;
+    drive.run(0.5, in);
+    drive.press(kCruiseButtonResume, in);
+    drive.run(0.1, in);
+    in.stock_cruise = 0x0C;
+    for (int i = 0; i < 80; ++i) ASSERT_EQ(button(), 0) << "다시 걸린 뒤 " << i << "틱";
+    ASSERT_TRUE(drive.tick().vehicle().cruise_active);
+    waited = 0;
+    while (button() == 0 && waited < 500) ++waited;
+    EXPECT_LT(waited, 500) << "그 뒤에는 다시 누른다";
 }
 
 // CAN 묶음의 신선도는 꺼낸 시각으로 잰다: 그 시각보다 늦은 시각의 묶음은 버리므로, controlsd는 틱 시작 시각이

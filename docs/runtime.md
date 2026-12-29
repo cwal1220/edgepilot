@@ -86,7 +86,8 @@ Stop it with Ctrl-C or `SIGTERM`: children get `SIGTERM`, then `SIGKILL` after
   on the USB-C port is used and `pandad` runs
 
 `systemctl start launcher.service` switches back to the stock UI, and
-`install_autostart.sh --remove` undoes the install.
+`install_autostart.sh --remove` removes `edgepilot.service` and brings the stock
+UI back at boot. It leaves `wifi-dhcp-renew.service` and `maix_npu_ai_isp=1`.
 
 The script puts `maix_npu_ai_isp=1` in `/boot/configs`, which splits the NPU
 at boot. `camerad` refuses to start without it, so reboot the board once after

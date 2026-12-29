@@ -75,8 +75,9 @@ of the steering command the shake causes:
 
 Lane lines are fixed to the road, so the prediction stays right while the car
 moves. The filter only slows down the model changing its own estimate. It runs
-in Laneless mode too, so it is warm on a switch, but nothing there reads the
-lines' positions.
+in Laneless mode too, so it is warm on a switch. There the lines are read only
+beside a left pocket
+([Lateral control](lateral-control.md#left-pockets-in-laneless-mode)).
 
 What did not work:
 

@@ -33,6 +33,7 @@ std::string write_route(const std::string &root) {
     const uint64_t t0 = 5'000'000'000ULL;
     {
         RecordingWriter writer(root + "/recordings", root + "/params", 1280, 720, 20, 8000000);
+        writer.set_storage_check([](uint64_t) { return true; });  // 호스트의 여유 공간과 무관하게
         writer.set_enabled(true, t0);
         for (int tick = 0; tick < 300; ++tick) {
             const uint64_t t = t0 + static_cast<uint64_t>(tick) * 10'000'000ULL;

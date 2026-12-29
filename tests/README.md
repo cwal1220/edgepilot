@@ -117,7 +117,7 @@ are Python `unittest` files.
 | Check | Needs | What it checks |
 | --- | --- | --- |
 | `check_web_console.py` | stdlib only, no fastapi | The web console: its layouts, ranges and constants against the C++ headers, the parameter store, each card's rules, the texts in both languages, and the page's modules through the `check_*.mjs` files |
-| `check_manager.py` | stdlib only | `scripts/manager.py`: the start order, restarts, shutdown, log trimming, and the choice of the driving model |
+| `check_manager.py` | stdlib only | `scripts/manager.py`: its shared-memory layout against the C++ header, the start order, restarts, shutdown, log trimming, and the choice of the driving model |
 | `check_recording_reader.py` | numpy (skipped without it) | `tools/model/recording_reader.py` and `model_warp.py` against the C++ headers and golden values |
 | `check_drive_summary.py` | numpy (skipped without it) | `tools/model/drive_summary.py` on a short synthetic route |
 | `check_docs.py` | stdlib only | The documents (`docs/*.md` and the folder READMEs): the title matches the file name, the back link under the title, `## Related` as the last section, sentence-case headings, relative links and `#` anchors that exist, prose wrapped at 80 columns, English only (except `docs/style-guide.md`, which holds the Korean glossary), Mermaid `classDef` lines from the shared palette, image files that exist. The root README gets only the link and image checks |
@@ -140,8 +140,8 @@ all of them when given none. It does not draw the diagrams;
    `add_host_test(gtest_<name> <libraries...>)`. Choose the libraries from those
    that `src/<folder>/CMakeLists.txt` defines: `common`, `utils_json`,
    `build_version`, `car`, `control_core`, `planning`, `learners`, `controls`,
-   `localization`, `model`, `panda`, `recording`, `hud_state`, `hud`,
-   `alert_tones`.
+   `localization`, `model`, `panda`, `obd`, `gps`, `recording`, `hud_state`,
+   `hud`, `alert_tones`.
 3. Write it to these rules:
    - At the top of the file, a Korean `//` comment says what is checked and
      against what.

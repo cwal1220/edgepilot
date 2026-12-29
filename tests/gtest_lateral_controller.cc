@@ -1527,6 +1527,31 @@ TEST(LateralController, RequestAboveTheFaultAngleKeepsTheMeasuredTimes) {
     EXPECT_NEAR(hold(84.0f, -250).integrated, 0.0f, 1e-5f) << "운전자가 핸들을 쥔 동안에도 얼린다";
 }
 
+// 커브에 들어서면 토크는 틱당 3씩만 오른다. 그렇게 못 낸 동안에는 적분기를 얼린다: 쌓이면 커브 가운데에서 넘친다.
+TEST(LateralController, IntegratorRestsWhileTheTorqueRampsUp) {
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    const SteeringParams &sp = config.steering_params;
+    HeldTurnDrive drive(config, right_curvature_at(sp, 62.0f));  // 계획은 핸들보다 2도 더 돌리기를 원한다
+    int ramping = 0, settled = 0;
+    float previous = 0.0f, while_ramping = 0.0f, while_settled = 0.0f;
+    for (int i = 0; i < 200; ++i) {
+        const LateralControlOutput r = drive.step(-60.0f, 0);
+        // P와 적분항. 요청이 자리 잡고 비교 지연(0.3초)이 지나면(0.5초) 핸들과 계획이 그대로라 P는 같다
+        const float correction = kTorqueOutputSign * r.normalized_output * sp.torque_lat_accel_factor - r.feedforward;
+        const bool behind = std::fabs(r.normalized_output) * kHyundaiSteerMax - std::abs(r.apply_torque) > 6.0f;
+        if (i > 50) {
+            (behind ? while_ramping : while_settled) += std::fabs(correction - previous);
+            ++(behind ? ramping : settled);
+        }
+        previous = correction;
+    }
+    EXPECT_GT(ramping, 10);
+    EXPECT_GT(settled, 50);
+    EXPECT_LT(while_ramping, 1e-4f);
+    EXPECT_GT(while_settled, 0.005f);
+}
+
 // 85도 위에서도 조향을 이어가므로(120 ms 끊기) 운전자가 핸들을 잡지 않아도 목표 곡률을 고장 각도 아래로 묶지
 // 않는다(2026-12-04까지는 83도가 내는 곡률에서 멈췄다). 횡가속 한계(3 m/s²)만 남는다.
 TEST(LateralController, OwnSteeringGoesPastTheFaultAngle) {

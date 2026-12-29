@@ -41,7 +41,8 @@ output stages every 30 frames. The warp step waits for both views'
 The GDC engine itself is busy for only 2 × 0.3 ms of it
 ([Hardware engines](runtime.md#hardware-engines)).
 
-The AI-ISP denoiser always runs on the other NPU core, so the NPU boots split
+The other NPU core is kept for the AI-ISP denoiser, which runs at night (from a
+sensor gain of 8), so the NPU boots split
 (`/boot/configs` `maix_npu_ai_isp=1`, set by `install_autostart.sh`) and the
 model is compiled for one core.
 

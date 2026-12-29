@@ -405,8 +405,11 @@ int main(int argc, char **argv) {
         vehicle.scc11_time_s = sim_t;
         vehicle.gear = kGearDrive;
         vehicle.cluster_speed_raw = ex.v_kph;
-        vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = ex.v_kph;
-        vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = ex.v_kph;
+        // 바퀴 속도는 녹화한 CAN의 것이다: 컨트롤러가 스스로 거르므로 이미 거른 ControlState의 속도를 주면 두 번 거른다
+        vehicle.wheel_speed_fl_kph = recorded_vehicle.wheel_speed_fl_kph;
+        vehicle.wheel_speed_fr_kph = recorded_vehicle.wheel_speed_fr_kph;
+        vehicle.wheel_speed_rl_kph = recorded_vehicle.wheel_speed_rl_kph;
+        vehicle.wheel_speed_rr_kph = recorded_vehicle.wheel_speed_rr_kph;
         vehicle.steering_angle_deg = angle_sim;
         vehicle.driver_torque = ex.driver_torque;
         // 요레이트(ESP12): 녹화 값에 시뮬 차가 녹화 차보다 더 도는 만큼(직전 틱의 진행 곡률 차이)을 더한다. ESP12

@@ -132,8 +132,8 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
         return 0;
     }
     // 조향을 다시 시작한 뒤 비교 지연 동안 비교 대상은 쉬는 동안 버퍼에 넣은 요청(측정 곡률, LateralController)이라
-    // 조향의 응답이 아니다. 그 오차를 쓰면 회전에서 펴는 핸들을 다시 회전 쪽으로 밀므로 피드포워드만 낸다(P·I·마찰 0,
-    // docs/lateral-control.md의 Torque controller).
+    // 조향의 응답이 아니다. 그 오차를 쓰면 회전에서 펴는 핸들을 다시 회전 쪽으로 밀므로 피드포워드만 낸다(P·I와 오차의
+    // 마찰 보상 0, 저크의 마찰 보상은 남는다. docs/lateral-control.md의 Torque controller).
     if (active_ticks_ < kRequestBufferLen) ++active_ticks_;
     ignores_error_ = active_ticks_ <= compare_ticks;
     const float control_error = ignores_error_ ? 0.0f : error;

@@ -307,6 +307,12 @@ Libraries `control_core` and `controls`, process `controlsd`.
   `VehicleModel`, the single-track model (learned or manual steering ratio,
   stiffness, angle offset and roll) as a plain value that the controller and
   the replay tools build where they need it.
+- `drive_helpers.h`: openpilot's `drive_helpers` as plain functions: reading a
+  plan at the car's delay with its read lead, and limiting the curvature by
+  lateral jerk and acceleration. The controllers, the planner and the replay
+  tools share it.
+- `steering_pressed.h`: openpilot's counter that decides when the driver turns
+  the wheel, for the controller and the learners.
 - `engagement.*`: the engagement state machine the controller steps each
   tick: engage on SET released and disengage on CANCEL, then from the tick's
   block reason a disengagement, a refused engage request, the 1 s wait for
@@ -689,7 +695,7 @@ only in the board build, against `deps/ax630` from
 `maixcam2_jpeg` libraries.
 
 - `maix_camera.*`: opens the camera (VI) through `libmaixcam_lib`'s
-  `ax_middleware` classes, AI-ISP always on, sensor at the requested fps with
+  `ax_middleware` classes, AI-ISP enabled, sensor at the requested fps with
   auto exposure and a capped shutter, and copies each frame into a CMM block by
   IVPS TDP.
 - `maix_display.*`: the LCD.

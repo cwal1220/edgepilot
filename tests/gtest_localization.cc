@@ -111,6 +111,33 @@ TEST(Localization, LagdEstimatesDelayFromDriving) {
     EXPECT_NEAR(retuned.output().estimate, out.estimate, 1e-5);
 }
 
+// 조향이 쉬는 동안에는 60초 창에 쓸 수 있는 점이 아직 많아도 새로 추정하지 않는다: 같은 점으로 다시 재면 블록이
+// 거저 차서 측정이 끝난 것처럼 보인다.
+TEST(Localization, LagdNeedsNewPointsForEachEstimate) {
+    LateralLagConfig config;
+    config.min_confidence = 0.5;
+    LateralLagEstimator lag(config);
+    auto kappa = [](double t) { return 0.002 * std::sin(0.9 * t) + 0.001 * std::sin(2.3 * t + 0.5); };
+    int driving = 0, resting = 0;
+    size_t points_at_rest = 0;
+    for (int i = 0; i < 20 * 140; ++i) {
+        const bool steering = i < 20 * 120;
+        LateralLagInput in;
+        in.t = 100.0 + i * 0.05;
+        in.lat_active = steering;
+        in.v_ego = 20.0;
+        in.desired_curvature = kappa(in.t);
+        in.yaw_rate = kappa(in.t - 0.3) * in.v_ego;
+        in.pose_valid = in.calib_valid = true;
+        lag.update_points(in);
+        if (i % 5 == 0 && lag.update_estimate()) ++(steering ? driving : resting);
+        points_at_rest = lag.okay_points();
+    }
+    EXPECT_GT(driving, 100);
+    EXPECT_GE(points_at_rest, 500u) << "창에는 추정할 만큼 남아 있다";
+    EXPECT_LE(resting, 1) << "마지막 새 점까지만 추정한다";
+}
+
 // steering.json의 steer_actuator_delay가 lagd 초기값이 된다: controlsd 로더와 같은 범위로 자르고, 없으면 기본값을
 // 둔다
 TEST(Localization, InitialLagFromSteeringJson) {

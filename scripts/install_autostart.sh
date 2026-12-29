@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MaixCAM2에 부팅 자동 시작을 설치한다: edgepilot.service를 켜고 기본 UI 런처는 부팅 때
 # 뜨지 않게 하며, Wi-Fi 재연결 때 DHCP를 새로 받는 wifi-dhcp-renew.service도 켠다.
-# 되돌리기: scripts/install_autostart.sh --remove
+# 되돌리기: scripts/install_autostart.sh --remove (자동 시작과 런처만. wifi-dhcp-renew.service와 NPU 분할 설정은 남긴다)
 # 사용: scripts/install_autostart.sh [--remove] root@<보드 IP>   (또는 EDGEPILOT_BOARD=root@<보드 IP>,
 #   설치 디렉터리 EDGEPILOT_BOARD_DIR=/root/edgepilot)
 set -euo pipefail

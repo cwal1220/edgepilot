@@ -27,7 +27,7 @@ directories are generated output and are not tracked:
 | Directory | Build |
 | --- | --- |
 | `build-ax630/` | MaixCAM2 runtime (`tools/docker_ax630/build.sh`), the upload default |
-| `build-host/` | host tests and tools (`scripts/run_host_tests.sh`) |
+| `build-host/` | host tests and diagnostic tools (`scripts/run_host_tests.sh`) |
 | `build-linux-test/` | the same, built with the board's compiler in Docker (`scripts/run_host_tests.sh --linux`) |
 
 The runtime build produces `camerad`, `modeld`, `overlayd`, `controlsd`,

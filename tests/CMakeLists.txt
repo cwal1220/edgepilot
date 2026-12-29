@@ -65,6 +65,8 @@ add_host_test(gtest_utils utils_json)
 add_host_test(gtest_replay_tools recording)
 add_dependencies(gtest_replay_tools replay_controls replay_planner replay_closed_loop replay_localization
                  replay_lateral_learners)
+# 시험이 돌리지 않는 도구도 컴파일은 확인한다
+add_dependencies(host_tests hud_snapshot alert_sound_preview)
 target_compile_definitions(gtest_replay_tools PRIVATE REPLAY_TOOL_DIR="$<TARGET_FILE_DIR:replay_controls>")
 target_include_directories(gtest_replay_tools PRIVATE ${PROJECT_SOURCE_DIR}/diagnostics)  # cli_args.h
 

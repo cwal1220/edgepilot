@@ -134,15 +134,13 @@ def check_file(path: Path, root_readme: bool = False):
         problem(3, f"the line under the title must be {expected_back}")
 
     # 절 제목: 문장형, 마지막은 Related(색인은 빼고)
-    headings = [(i, line) for i, line in enumerate(lines, 1) if re.match(r"^#{2,4} ", line)]
     in_code = False
-    real = []
+    headings = []
     for i, line in enumerate(lines, 1):
         if line.lstrip().startswith("```"):
             in_code = not in_code
         elif not in_code and re.match(r"^#{2,4} ", line):
-            real.append((i, line))
-    headings = real
+            headings.append((i, line))
     for i, line in headings:
         words = re.sub(r"`[^`]*`", "", line.split(" ", 1)[1]).split()
         caps = [w for w in words[1:] if re.match(r"^[A-Z][a-z]{3,}$", w)]

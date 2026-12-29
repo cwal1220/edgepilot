@@ -326,7 +326,7 @@ bool service_rx(PandaClient &panda, std::vector<PandaCanFrame> *frames, BridgeSt
     return true;
 }
 
-// 송신 스레드. 상류 can_send_thread처럼 sendcan이 오면 바로 Panda로 보낸다(수신 루프는 빈 수신 뒤 5 ms씩 잔다).
+// 송신 스레드. 상류 can_send_thread처럼 sendcan이 오면 바로 Panda로 보낸다(수신 루프는 10 ms마다 돈다).
 // 보낼 수 있는지(접속 + safety 설정 확인)와 100 ms 신선도는 PandaClient::send가 USB 잠금을 얻은 뒤 다시 본다:
 // 메인 스레드의 USB 작업(수신, 하트비트, 상태 조회, 재접속)을 기다린 묶음이 낡았거나 재접속 직후 설정 전이면 보내지 않는다.
 void run_tx(CanQueue &sendcan_sub, CanQueue &sendcan_log_pub, PandaClient &panda, bool tx_enabled,

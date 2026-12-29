@@ -94,6 +94,7 @@ TEST(RecordingWriter, RouteMetadataReachesTheCardAtStart) {
     setenv("EDGEPILOT_RECORD_STAGING", (root + "/staging").c_str(), 1);
     {
         RecordingWriter writer(recordings, params, 1280, 720, 20, 8000000);
+        writer.set_storage_check([](uint64_t) { return true; });  // 호스트의 여유 공간과 무관하게
         writer.set_enabled(true, 5'000'000'000ULL);
         bool arrived = false;
         // 옮기기는 fdatasync를 거치므로 병렬 시험의 부하에서는 2초를 넘기도 했다. 도착하면 곧바로 나온다. 아직 없는
@@ -269,6 +270,7 @@ TEST(RecordingWriter, RouteOnDisk) {
     const uint64_t t0 = 5'000'000'000ULL;
     {
         RecordingWriter writer(recordings, params, 1280, 720, 20, 8000000);
+        writer.set_storage_check([](uint64_t) { return true; });  // 호스트의 여유 공간과 무관하게
         writer.set_enabled(true, t0);
         const uint8_t codec_config[] = {'C', 'F', 'G', 0x01};
         writer.set_codec_config(codec_config, sizeof(codec_config));
@@ -564,6 +566,7 @@ TEST(StateRecorder, ControlThreadKeepsEveryPublish) {
     constexpr int kPublishes = 50;
     {
         RecordingWriter writer(root + "/recordings", root + "/params", 1280, 720, 20, 8000000);
+        writer.set_storage_check([](uint64_t) { return true; });  // 호스트의 여유 공간과 무관하게
         writer.set_enabled(true, t0);
         StateRecorder recorder(suffix);
         LatestChannel pub;
@@ -625,6 +628,7 @@ TEST(StateRecorder, WritesEachNewSnapshotOnce) {
     GpsLocation gps;
     {
         RecordingWriter writer(root + "/recordings", root + "/params", 1280, 720, 20, 8000000);
+        writer.set_storage_check([](uint64_t) { return true; });  // 호스트의 여유 공간과 무관하게
         writer.set_enabled(true, t0);
         StateRecorder recorder(suffix);
         recorder.record(writer);  // 생산자가 아직 없다
@@ -711,6 +715,7 @@ TEST(ReplayRoute, ReadsTheWrittenRouteBack) {
                                {t0 + kMinute + 50'000'000ULL, false, 0xA4, 16}};
     {
         RecordingWriter writer(root + "/recordings", root + "/params", 1280, 720, 20, 8000000);
+        writer.set_storage_check([](uint64_t) { return true; });  // 호스트의 여유 공간과 무관하게
         writer.set_enabled(true, t0);
         writer.set_codec_config(config, sizeof(config));
         for (size_t i = 0; i < std::size(written); ++i) {

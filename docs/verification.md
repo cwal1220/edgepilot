@@ -188,7 +188,7 @@ is reported as the equivalent curvature error `dpsi / (v * delay)`:
 Cold start immediately after `reset()` is the same order (2.8e-6 at 3 m/s), so
 the failure-recovery path needs no extra iterations either. For scale, one
 iteration's residual suboptimality is about 2500 times smaller than the command
-range. `curvature_rates` are logged but never consumed by the controller.
+range. The solved curvature rates are neither logged nor read by the planner.
 
 ### Rejected: per-node speed profile
 
