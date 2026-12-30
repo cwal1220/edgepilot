@@ -11,6 +11,25 @@
   <link rel="stylesheet" href="/static/console.css">
   <!-- BEV 탭(bev.js)이 처음 열릴 때 불러오는 three.js -->
   <script type="importmap">{"imports": {"three": "/static/three/three.module.min.js"}}</script>
+  <!-- 첫 화면에 쓰는 모듈(console.js가 import하는 것 모두, check_web_console.py가 지킨다)과 파라미터를 한꺼번에 청한다.
+       없으면 파일을 하나 받아 읽은 뒤에야 다음 파일을 청해, 와이파이 왕복이 그만큼 쌓인다. importmap보다 뒤에 있어야
+       한다: 모듈을 청한 뒤의 importmap은 무시하는 브라우저가 있다. -->
+  <link rel="modulepreload" href="/static/i18n.js">
+  <link rel="modulepreload" href="/static/storage.js">
+  <link rel="modulepreload" href="/static/console.js">
+  <link rel="modulepreload" href="/static/ui.js">
+  <link rel="modulepreload" href="/static/param_state.js">
+  <link rel="modulepreload" href="/static/param_view.js">
+  <link rel="modulepreload" href="/static/param_editor.js">
+  <link rel="modulepreload" href="/static/lane_change_card.js">
+  <link rel="modulepreload" href="/static/driving_model_card.js">
+  <link rel="modulepreload" href="/static/vehicle_view.js">
+  <link rel="modulepreload" href="/static/recordings_card.js">
+  <link rel="modulepreload" href="/static/panda_card.js">
+  <link rel="modulepreload" href="/static/bev_view.js">
+  <link rel="preload" href="/api/params" as="fetch" crossorigin>
+  <!-- 문구 묶음을 받는 i18n.js를 먼저 실행해, 나머지 모듈을 받는 동안 문구도 받는다 -->
+  <script type="module" src="/static/i18n.js"></script>
   <script type="module" src="/static/console.js"></script>
 </head>
 <body>

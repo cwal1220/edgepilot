@@ -237,6 +237,8 @@ def main() -> None:
     config = uvicorn.Config(application, host=args.host, port=args.port, log_level="info", access_log=False)
     server = uvicorn.Server(config)
     listener = config.bind_socket()
-    # 받은 연결이 이 값을 물려받는다
+    # 받은 연결이 이 값들을 물려받는다. uvicorn은 응답의 머리와 본문을 따로 쓰므로, TCP_NODELAY가 없으면 본문이 머리의
+    # 수신 확인을 기다려 왕복 한 번만큼 늦다. asyncio가 켜 주는 것은 직접 연 소켓뿐이다(넘겨준 소켓은 건너뛴다).
+    listener.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     listener.setsockopt(socket.IPPROTO_TCP, socket.TCP_NOTSENT_LOWAT, UNSENT_LIMIT_BYTES)
     server.run(sockets=[listener])

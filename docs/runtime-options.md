@@ -228,9 +228,10 @@ changed since it started (a copied binary that needs a restart).
 
 There is one tab per parameter file, with Vehicle after Steering, and BEV. The
 address keeps the tab (`#steering`, `#vehicle`, `#bev`), so a reload stays on
-it, and only the tab on screen polls the board. Parameter tabs search, show
-only the changed items, mark each item's default and put it back with one
-press. A value is written as soon as it is changed.
+it, and only the tab on screen polls the board. Parameter tabs mark each
+item's default and put it back with one press; a tab with ten items or more
+(Steering) also searches, and shows only the changed items. A value is written
+as soon as it is changed.
 
 A page left open over an update reloads itself at the next tab change once it
 has seen that the new version's items or ranges differ; the header's reload

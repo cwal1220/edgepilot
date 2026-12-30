@@ -523,19 +523,19 @@ export function createVehicleView() {
   return {
     element: el("div.view",
       {},
-      el("p.group-note", {text: tab.note}),
+      helpText(tab.note, "group-note"),
       notice,
       groups.map(group => group.element),
       section(t("vehicle.trends"), trends.map(trend => trend.element)),
       section(t("calibration.section"), [calibration.element]),
       el("p.file-path", {text: t("params.file", {path: params().paths.steering})})),
-    start() {
+    start({fresh = false} = {}) {
       // 가려져 있던 동안의 추이는 서버에서 다시 받는다
       trendLoaded = false;
       groups.forEach(group => group.refresh());
       polling.start();
       // 파라미터 탭처럼 파일 값을 다시 읽는다(다른 기기에서 바꾼 수동값·자동 학습 스위치). 바뀐 카드는 다시 그린다.
-      reloadValues().catch(() => {});
+      if (!fresh) reloadValues().catch(() => {});
     },
     stop: polling.stop,
   };

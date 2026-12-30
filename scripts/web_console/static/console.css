@@ -93,7 +93,7 @@ code { font-family: var(--mono); }
 .language-button { font-size: 13px; font-weight: 650; letter-spacing: 0.02em; color: var(--text-soft); }
 .tabs {
   position: sticky; top: var(--header-h); z-index: 19;
-  display: flex; gap: 2px; height: var(--tabs-h); overflow-x: auto; scrollbar-width: none;
+  display: flex; gap: 2px; height: var(--tabs-h); overflow-x: auto; scrollbar-width: none; scroll-padding-right: 72px;
   padding: 0 var(--edge-right) 0 calc(var(--edge-left) - 13px);
   background: var(--bar); border-bottom: 1px solid var(--line);
 }
@@ -105,6 +105,12 @@ code { font-family: var(--mono); }
 }
 .tab:hover { color: var(--text); }
 .tab[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
+/* 탭이 화면보다 길면 마지막 탭(BEV)은 오른쪽 끝에 남고, 그 앞에서 흐려지는 탭이 옆으로 더 있음을 보인다 */
+.tab:last-child { position: sticky; right: 0; background: var(--bar); }
+.tab:last-child::before {
+  content: ""; position: absolute; top: 0; bottom: 0; right: 100%; width: 13px;
+  background: linear-gradient(to right, transparent, var(--bar)); pointer-events: none;
+}
 
 /* ------------------------------------------------------------ 본문 */
 main {
@@ -124,7 +130,7 @@ main {
   background: rgba(16, 18, 20, 0.94); backdrop-filter: blur(6px);
 }
 .search {
-  flex: 1 1 220px; max-width: 380px; height: 38px; padding: 0 12px;
+  flex: 1 1 220px; min-width: 0; max-width: 380px; height: 38px; padding: 0 12px;
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-sunken);
 }
 .search::placeholder { color: var(--faint); }
@@ -187,7 +193,7 @@ main {
 .help-more { margin-top: 2px; }
 .action-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .action {
-  display: flex; align-items: center; gap: 10px; flex: 1 1 170px;
+  display: flex; align-items: center; gap: 10px; flex: 1 1 120px;
   min-height: 50px; padding: 7px 12px;
   border: 1px solid var(--btn-border); border-radius: var(--radius); background: var(--btn-bg);
   color: #e5e9ec; text-align: left; font-size: 13px; font-weight: 750; cursor: pointer;
@@ -396,12 +402,12 @@ main {
 .stream-status[data-state="bad"] .dot { background: var(--bad); }
 
 /* BEV 탭(bev.js). HUD 색은 bev.js의 HUD·THEME이 --hud-<이름>, --bev-bg로 넘긴다(createBev). */
-.bev-layout { display: grid; grid-template-columns: minmax(0, 1fr) 252px; gap: 10px; align-items: start; }
-.bev-side { display: flex; flex-direction: column; gap: 10px; max-height: calc(100dvh - 230px); min-height: 340px;
-  overflow-y: auto; }
+.bev-layout { --bev-height: max(340px, calc(100dvh - 230px));
+  display: grid; grid-template-columns: minmax(0, 1fr) 252px; gap: 10px; align-items: start; }
+.bev-side { display: flex; flex-direction: column; gap: 10px; max-height: var(--bev-height); overflow-y: auto; }
 .bev-side-empty { padding: 12px; border: 1px dashed var(--line); border-radius: 7px; color: var(--faint);
   font: 500 12px/1.5 system-ui, sans-serif; }
-.bev-panel { position: relative; height: calc(100dvh - 230px); min-height: 340px; overflow: hidden;
+.bev-panel { position: relative; height: var(--bev-height); overflow: hidden;
   border: 1px solid var(--line); border-radius: 7px; background: var(--bev-bg); touch-action: none; }
 .bev-layout.offline canvas { filter: grayscale(1) brightness(0.6); }
 .bev-layout.offline .bev-hud, .bev-layout.offline .bev-labels, .bev-layout.offline .bev-side { opacity: 0.55; }
@@ -470,13 +476,18 @@ main {
 .bev-badge.alarm { background: var(--hud-red); color: #fff; }
 .bev-card-foot { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--faint); font-size: 10px; }
 .bev-card-foot i { display: inline-block; width: 10px; height: 2px; margin-right: 4px; vertical-align: middle; }
-@media (max-width: 900px) {
+@media (max-height: 480px) {
+  .bev-layout { grid-template-columns: minmax(0, 1fr) 210px; }
+}
+@media (max-width: 900px) and (min-height: 481px), (max-width: 600px) {
   .bev-layout { grid-template-columns: minmax(0, 1fr); }
-  .bev-side { max-height: none; min-height: 0; flex-direction: row; flex-wrap: wrap; overflow: visible; }
+  .bev-side { max-height: none; flex-direction: row; flex-wrap: wrap; overflow: visible; }
   .bev-side > * { flex: 1 1 260px; }
 }
 @media (max-width: 460px) {
-  .bev-panel { height: min(62dvh, calc(100dvh - 250px)); }  /* 패널 밑으로 페이지를 끌 자리를 둔다 */
+  .bev-layout { --bev-height: max(340px, min(62dvh, calc(100dvh - 250px))); }  /* 패널 밑으로 페이지를 끌 자리를 둔다 */
+}
+@media (max-width: 460px), (max-height: 480px) {
   .bev-tools { gap: 4px; }
   .bev-tools div { gap: 4px; }
   .bev-tools button { height: 28px; padding: 0 6px; font-size: 11px; }
@@ -484,7 +495,6 @@ main {
   .bev-card { padding: 7px 8px 8px; }
   .bev-row { grid-template-columns: 56px 1fr 38px; gap: 5px; }
 }
-
 
 /* ------------------------------------------------------------ 토스트 */
 .toasts {
@@ -509,12 +519,32 @@ main {
 @media (max-width: 460px) {
   .brand span { display: none; }
   .runtime summary { padding: 0 10px; }
-  .tab { font-size: 13px; }
+  .tabs { gap: 0; padding: 0 0 0 calc(var(--gutter) - 8px); }
+  .tab { padding: 0 8px; font-size: 13px; }
+  .tab:last-child::before { width: 8px; }  /* 옆 탭의 여백만큼: 다 보일 때는 글자를 덮지 않는다 */
+  .toolbar { gap: 6px; }  /* 검색, 버튼, 항목 수를 한 줄에 */
+  .search { flex-basis: 120px; padding: 0 10px; }
+  .chip { padding: 0 10px; }
+  .action:not(:only-child) { min-height: 64px; }  /* 막힌 이유가 두 줄이어도 높이가 그대로다 */
   .effects { grid-template-columns: 1fr; }
   .stepper { grid-template-columns: 56px minmax(0, 1fr) 56px; height: 54px; }
   .info-table { font-size: 12px; }
   .info-table td.note { font-size: 11px; overflow-wrap: normal; }
   .switch-control { height: 52px; }
+}
+/* 낮은 화면(가로로 든 폰): 머리 줄은 고정하지 않는다. BEV는 안내를 아래로 내려 패널이 스크롤 없이 다 보이게 한다 */
+@media (max-height: 480px) {
+  :root { --header-h: 44px; --tabs-h: 40px; }
+  .app-header { position: static; }
+  .app-header .icon-button { width: 36px; height: 36px; }
+  .tabs { top: 0; }
+  .toolbar { top: var(--tabs-h); }
+  main { padding-top: 8px; }
+  .bev-view { display: flex; flex-direction: column; }
+  .bev-view > .help { order: 1; margin-top: 12px; }
+  .bev-view > .stream-status { margin-bottom: 6px; }
+  .bev-layout { --bev-height: max(200px, calc(100dvh - var(--header-h) - var(--tabs-h) - 42px)); }
+  .bev-hud { right: auto; flex-direction: column; align-items: flex-start; gap: 4px; }  /* 가운데 아래의 자차를 덮지 않게 */
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::after { transition: none !important; animation: none !important; }

@@ -777,7 +777,8 @@ only in the board build, against `deps/ax630` from
     variables empty means unset) and the JSON and atomic file helpers the
     modules share.
 - `scripts/web_console/static/`: the page, plain ES modules with no build step.
-  - `index.html`, `console.css` (every style, the BEV's included),
+  - `index.html` (which asks for the first screen's modules and the parameters
+    at once), `console.css` (every style, the BEV's included),
     `console.js` (header, tabs, routing), `ui.js` (DOM helpers, cards and
     status cards, help texts, small time charts, toasts, requests from
     buttons, API calls, polling) and `storage.js` (choices this browser

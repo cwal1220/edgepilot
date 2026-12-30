@@ -4,7 +4,10 @@
 import {t} from "./i18n.js";
 import {metaFor, params, reloadValues, sectionName} from "./param_state.js";
 import {paramCard} from "./param_editor.js";
-import {el, section} from "./ui.js";
+import {el, helpText, section} from "./ui.js";
+
+// 항목이 이만큼은 있어야 검색 줄을 둔다. 적으면 줄이 자리만 차지한다.
+const SEARCH_FROM = 10;
 
 const tabLabel = tab => (tab === "vehicle" ? params().vehicle_tab.label : tab);
 
@@ -29,6 +32,10 @@ export function createParamView(group, {extras = []} = {}) {
   const placed = new Set(sections.map(({name}) => name));
   const extrasAfter = name => extras.filter(extra => extra.after === name).map(extra => extra.element);
   const total = sections.reduce((sum, {cards}) => sum + cards.length, 0);
+  // 검색에서 extras를 찾는 글자: 섹션과 카드의 이름
+  const namesOf = extra => [...extra.element.querySelectorAll(".section-title, .card-title")]
+    .map(node => node.textContent).join(" ").toLowerCase();
+  const extraNames = new Map(extras.map(extra => [extra, namesOf(extra)]));
 
   const count = el("span.toolbar-count");
   const search = el("input.search", {type: "search", placeholder: t("params.search"), "aria-label": t("params.search")});
@@ -51,6 +58,12 @@ export function createParamView(group, {extras = []} = {}) {
         ? t("common.count", {count: cards.length}) : t("common.count_shown", {shown: visible, count: cards.length});
       shown += visible;
     }
+    // 이름이 맞지 않는 extras는 숨긴다. 남겨 두면 찾은 항목이 그 카드들 밑으로 밀린다.
+    let extrasShown = false;
+    for (const [extra, names] of extraNames) {
+      extra.element.hidden = onlyModified || !words.every(word => names.includes(word));
+      extrasShown ||= !extra.element.hidden;
+    }
     count.textContent = shown === total ? t("params.items", {count: total}) : t("params.items_shown", {shown, count: total});
     const found = words.length ? elsewhere.filter(item => words.every(word => item.search.includes(word))) : [];
     moved.replaceChildren(...found.flatMap(({meta}, index) => [
@@ -58,7 +71,7 @@ export function createParamView(group, {extras = []} = {}) {
       el("a", {href: `#${meta.tab}`, text: `${meta.label} (${tabLabel(meta.tab)})`}),
     ]));
     moved.hidden = !found.length;
-    empty.hidden = shown > 0 || found.length > 0;
+    empty.hidden = shown > 0 || extrasShown || found.length > 0;
   };
   search.addEventListener("input", filter);
   modifiedOnly.addEventListener("click", () => {
@@ -69,8 +82,8 @@ export function createParamView(group, {extras = []} = {}) {
 
   const element = el("div.view",
     {},
-    spec.note ? el("p.group-note", {text: spec.note}) : null,
-    el("div.toolbar", {}, search, modifiedOnly, count),
+    spec.note ? helpText(spec.note, "group-note") : null,
+    total >= SEARCH_FROM ? el("div.toolbar", {}, search, modifiedOnly, count) : null,
     moved,
     extrasAfter(""),
     sections.map(({name, element: node}) => [node, ...extrasAfter(name)]),
@@ -79,12 +92,12 @@ export function createParamView(group, {extras = []} = {}) {
     el("p.file-path", {text: t("params.file", {path: params().paths[group]})}));
   return {
     element,
-    start() {
+    start({fresh = false} = {}) {
       for (const {cards} of sections) cards.forEach(card => card.refresh());
       filter();
       extras.forEach(extra => extra.start());
       // 탭을 열 때 파일 값을 다시 읽는다(HUD 길게 누르기로 바뀐 녹화 등). 바뀐 항목은 카드가 다시 그린다.
-      reloadValues().then(filter, () => {});
+      if (!fresh) reloadValues().then(filter, () => {});
     },
     stop: () => extras.forEach(extra => extra.stop()),
   };

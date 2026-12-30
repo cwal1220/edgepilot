@@ -53,14 +53,15 @@ function view(tab) {
   return views.get(tab.id);
 }
 
-function show(id) {
+// fresh: 파라미터를 방금 읽었다(탭이 다시 읽지 않는다)
+function show(id, fresh) {
   const tab = tabs.find(item => item.id === id) || tabs[0];
   if (current && current.id !== tab.id) view(current).stop();
   const changed = !current || current.id !== tab.id;
   current = tab;
   const next = view(tab);
   main.replaceChildren(next.element);
-  if (!document.hidden) next.start();
+  if (!document.hidden) next.start({fresh});
   for (const link of nav.children) {
     if (link.dataset.tab === tab.id) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -71,9 +72,9 @@ function show(id) {
   if (changed) window.scrollTo(0, 0);
 }
 
-function route() {
+function route({fresh = false} = {}) {
   const id = decodeURIComponent(window.location.hash.slice(1));
-  show(id);
+  show(id, fresh);
 }
 
 // 파라미터를 (다시) 읽고 탭을 만든다. 다시 읽을 때는 파라미터를 쓰는 화면을 버리고 새로 만든다. 페이지를 연 뒤 새
@@ -89,7 +90,7 @@ async function load() {
   tabs = tabSpecs();
   nav.replaceChildren(...tabs.map(tab => el("a.tab", {href: `#${tab.id}`, dataset: {tab: tab.id}, text: tab.label})));
   current = null;
-  route();
+  route({fresh: true});
 }
 
 async function start() {
@@ -196,7 +197,7 @@ document.getElementById("reload").addEventListener("click", async () => {
 // 스크롤이 맨 위로 돌아가, 설정을 누르려던 손가락이 조향 탭 맨 위의 차선 변경 버튼을 누를 수 있다.
 window.addEventListener("hashchange", () => {
   if (!tabs.length) return;
-  if (isOutdated()) load().catch(route);
+  if (isOutdated()) load().catch(() => route());
   else route();
 });
 

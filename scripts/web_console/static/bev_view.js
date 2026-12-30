@@ -40,7 +40,7 @@ export function createBevView() {
   };
 
   return {
-    element: el("div.view", {}, helpText(t("bev.note"), "group-note"), status, body),
+    element: el("div.view.bev-view", {}, helpText(t("bev.note"), "group-note"), status, body),
     start() {
       shown = true;
       if (bev) follow();

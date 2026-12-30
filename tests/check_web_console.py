@@ -1899,6 +1899,23 @@ class StaticPageTest(unittest.TestCase):
         for element_id in ("main", "tabs", "runtime", "runtime-panel", "reload", "toasts"):
             self.assertIn(f'id="{element_id}"', page)
 
+    def test_page_asks_for_the_first_screen_at_once(self):
+        """index.html은 console.js가 import하는 모듈을 모두 미리 청한다. 하나라도 빠지면 그 파일만 왕복 한 번 늦게 오고, 남는
+        것이 있으면 쓰지 않는 파일을 받는다. three.js의 importmap은 그보다 앞에 있다(뒤에 있으면 무시하는 브라우저가 있다)."""
+        page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        needed, queue = set(), ["console.js"]
+        while queue:
+            name = queue.pop()
+            if name not in needed:
+                needed.add(name)
+                text = (STATIC_DIR / name).read_text(encoding="utf-8")
+                queue += re.findall(r"""^(?:import|\})[^;"']*from\s*["']\./([^"']+)["']""", text, re.M)
+        preloads = re.findall(r'<link rel="modulepreload" href="/static/([^"]+)">', page)
+        self.assertEqual(sorted(preloads), sorted(needed))
+        self.assertLess(page.index('type="importmap"'), page.index('rel="modulepreload"'))
+        self.assertLess(page.index('<script type="module" src="/static/i18n.js">'),
+                        page.index('<script type="module" src="/static/console.js">'))
+
     def test_page_calls_only_routes_the_server_has(self):
         server = (ROOT / "scripts" / "web_console" / "console_server.py").read_text(encoding="utf-8")
         routes = []
