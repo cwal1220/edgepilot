@@ -40,6 +40,7 @@ void fill_send_batch(CanBatch *batch, const std::vector<CanFrame> &frames) {
         dst->address = src.address;
         dst->src = src.bus;
         dst->data_len = src.length;
+        dst->flags = src.repeat ? kCanFrameRepeat : 0U;
         std::copy_n(src.data.begin(), src.length, dst->data);
     });
 }

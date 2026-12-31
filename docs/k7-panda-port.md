@@ -168,6 +168,51 @@ main switch off, which starts the steering only. Vision cruise then waited for a
 car that could not respond, and with only the main switch on, its `SET-` could
 engage the stock cruise. A car without this message keeps the estimate alone.
 
+## Cruise buttons
+
+The cluster sends the steering wheel's cruise buttons in `CLU11` (0x4F1) on bus
+0 every 20 ms. Vision cruise presses by sending the same message with a button
+set. It cannot replace the cluster's own frames, which go on saying that nothing
+is pressed.
+
+One press counts as 2 km/h. The driver's presses count once when they last two
+frames (40 ms) or more, and not at all when they last one. The motor torque in
+0x372 (bits 40-49, signed) moves within 0.1 s, so the recordings show for every
+press whether the car counted it:
+
+| | Presses | Counted |
+| --- | ---: | ---: |
+| Driver, December drives | 11 | 100% |
+| edgepilot, one frame every 10 ms for 50 ms (until 2026-12-31) | 442 | 63% |
+
+The rest was lost in runs of up to a minute, whatever the alive counter said.
+What fits: the hybrid controller reads the last `CLU11` it got every 10 ms and
+wants the button in two reads in a row. If the cluster's frame comes after ours
+and just before a read, every second read says "not pressed". The clocks of the
+three units drift slowly against each other, so this holds on for a while.
+
+```mermaid
+flowchart LR
+    ours["ours<br>SET-"] --> cluster["cluster<br>nothing pressed"]
+    cluster --> read["controller reads<br>the last frame"]
+    read --> lost["press lost"]
+    cluster -. "repeated 1 ms later" .-> again["ours again<br>SET-"]
+    again -.-> read2["controller reads<br>the last frame"]
+    read2 -.-> counted["press counted"]
+    classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
+    classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
+    class ours,again compute
+    class cluster,read,read2,lost,counted proc
+```
+
+So `pandad` repeats a button frame every millisecond until the next batch, for
+15 ms at most (`kCanFrameRepeat`), and a press lasts 40 ms. openpilot sends its
+resume button 25 times in a row for the same reason. The real `pandad` was run
+on a fake Panda made from the firmware sources, and the frames that left it were
+read by this rule and three like it: 28-42% of the presses are lost the old way
+and 3-7% the new way, with about 1% counted twice. The repeats add 13 points to
+the bus load of 30% during a press. This has not been measured on the road yet.
+
 ## Body signals
 
 CGW1's two-bit B-CAN signals use 3 for a B-CAN signal timeout

@@ -357,6 +357,10 @@ struct IpcCanFrame {
 // IpcCanFrame.flags(녹화된 RecordedCanFrame.flags도 같다). USB 와이어 형식(panda_can_codec)과 비트 순서가 다르다.
 constexpr uint32_t kCanFrameReturned = 1U << 0;  // Panda가 돌려준 송신 에코. pandad가 버리므로 지금은 싣지 않는다
 constexpr uint32_t kCanFrameRejected = 1U << 1;  // Panda safety가 거부한 송신
+// 송신 프레임: pandad가 다음 묶음이 올 때까지 되풀이해 보낸다. 크루즈 버튼이 쓴다: 클러스터도 같은 ID로 "안 눌림"을 20 ms마다
+// 보내고 순정 제어기는 마지막에 받은 값만 읽으므로, 10 ms에 한 번 보내면 셋 중 하나는 세지 않았다(docs/k7-panda-port.md의
+// Cruise buttons).
+constexpr uint32_t kCanFrameRepeat = 1U << 2;
 
 struct CanBatch {
     uint64_t timestamp_ns = 0;

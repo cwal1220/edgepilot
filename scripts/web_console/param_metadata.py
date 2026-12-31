@@ -55,7 +55,7 @@ PARAM_GROUPS: Dict[str, Dict[str, Any]] = {
     },
     "adaptive_cruise": {
         "file": "adaptive_cruise.json", "reader": "controlsd",
-        "sections": ["cruise", "gap"],
+        "sections": ["cruise", "gap", "strength"],
     },
     "recording": {"file": "recording.json", "reader": "", "sections": ["recording"]},
     "display": {"file": "display.json", "reader": "", "sections": ["backlight", "sound", "camera_mount", "obd"]},
@@ -118,7 +118,8 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
         "enabled": toggle("cruise", unused=CRUISE_OFF[1:]),
         "following_time_s": number("gap", "s", 0.1, 0.8, 4.0, unused=CRUISE_OFF),
         "standstill_gap_m": number("gap", "m", 0.5, 2.0, 20.0, unused=CRUISE_OFF),
-        "deceleration_rate_kph_per_s": number("gap", "km/h/s", 0.1, 0.2, 5.0, unused=CRUISE_OFF),
+        "max_acceleration_kph_per_s": number("strength", "km/h/s", 0.1, 0.5, 5.0, unused=CRUISE_OFF),
+        "max_deceleration_kph_per_s": number("strength", "km/h/s", 0.1, 0.5, 5.0, unused=CRUISE_OFF),
     },
     "recording": {
         "enabled": toggle("recording"),

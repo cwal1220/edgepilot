@@ -34,23 +34,27 @@ TEST(K7Can, LkasFramesMatchOpendbc) {
         for (int bus = 0; bus < 2; ++bus) {
             EXPECT_EQ(frames[bus].address, kHyundaiLkas11Address);
             EXPECT_EQ(frames[bus].data, g.expected) << "토크 " << g.apply_steer << " 횟수 " << g.lkas_msg_count;
+            EXPECT_FALSE(frames[bus].repeat);
         }
     }
 }
 
-// 크루즈 버튼 CLU11은 상류 create_clu11과, MDPS12 오류 회피 프레임은 커뮤니티 create_mdps12와 같다
+// 크루즈 버튼 CLU11은 상류 create_clu11과, MDPS12 오류 회피 프레임은 커뮤니티 create_mdps12와 같다. pandad가 되풀이해
+// 보내는 것은 버튼뿐이다.
 TEST(K7Can, Clu11AndMdps12MatchOpendbc) {
     for (const Clu11Golden &g : kClu11Golden) {
         const CanFrame frame = create_cruise_button_frame(decode_clu11(g.seed), g.button, g.frame);
         EXPECT_EQ(frame.length, 4);
         EXPECT_TRUE(std::equal(g.expected.begin(), g.expected.end(), frame.data.begin()))
             << "버튼 " << g.button << " 프레임 " << g.frame;
+        EXPECT_TRUE(frame.repeat);
     }
     for (const Mdps12Golden &g : kMdps12Golden) {
         const std::vector<CanFrame> frames = build_lateral_can_frames(HyundaiLkas11Values{}, HyundaiClu11Values{},
                                                                       g.seed, HyundaiLkasCommand{}, false, g.frame);
         EXPECT_EQ(frames.back().address, kHyundaiMdps12Address);
         EXPECT_EQ(frames.back().data, g.expected) << "프레임 " << g.frame;
+        for (const CanFrame &frame : frames) EXPECT_FALSE(frame.repeat) << "0x" << std::hex << frame.address;
     }
 }
 

@@ -200,7 +200,9 @@ CanFrame create_cruise_button_frame(const HyundaiClu11Values &clu_seed, int butt
     command.button = button;
     command.speed = clu_seed.speed;
     command.frame = frame;
-    return create_clu11_frame(clu_seed, command, kPowertrainBus);
+    CanFrame button_frame = create_clu11_frame(clu_seed, command, kPowertrainBus);
+    button_frame.repeat = true;
+    return button_frame;
 }
 
 int apply_hyundai_steer_torque_limits(int desired_torque, int last_torque, int driver_torque) {

@@ -299,22 +299,40 @@ the vision cruise had pressed buttons behind a lead (2026-10-10 18:34: 042, 066,
   each lead with the same ego speed and parameters.
 - The reference target jitters 0.83 km/h per frame.
 
-### Road test
+### How the stock cruise answers
 
-On the drive 2026-10-12--22-37-07-989, the first with the vision cruise on the
-track, the cruise was on for only 54 s. The lead sat 80-100 m away and its
-probability flickered. `modeld` starts the track again whenever the lead's
-probability dips below 0.5, so the track restarted on every dropout, more often
-the farther the lead:
+On 2026-12-31 the driver tapped `SET-` and `RES+` every 0.2 s with the vision
+cruise off, to see how hard the stock cruise pulls. It pulls harder the further
+its set speed is from the current speed, and it slows by regenerative braking:
 
-| Lead distance | 8-40 m | 40-60 m | 60-80 m | beyond 80 m |
-| --- | ---: | ---: | ---: | ---: |
-| Track restarts per minute | 22 | 50 | 116 | 287 |
+| Set speed away from the current speed | 2 km/h | 5 | 10 | 15 | 20 | 30 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Change of speed, km/h per second | 0.6 | 1.4 | 2.4 | 3.1 | 3.5 | 3.8 |
+| In m/s² | 0.16 | 0.38 | 0.68 | 0.86 | 0.97 | 1.05 |
 
-Beyond 80 m there is no flow either, since the flow covers leads up to 80 m.
-Two fixes were tried in replay of this drive and of the vision cruise cases
-above: the track coasting through short dropouts, and a slower drop of the
-cruise target. Neither gave a clear gain, so neither was adopted.
+- **The formula.** 3.85 · tanh(0.288 · distance / 3.85) km/h per second, both
+  ways. The answer comes 1.4 s late, and a speed-up builds at only 0.3 m/s³. For
+  moments the car slowed at 1.4 m/s².
+- **Fit.** Fed with nothing but the presses, this model follows the recorded
+  speed within 0.4 to 1.5 km/h (RMS) over 12 to 60 s in 9 of 11 stretches. On a
+  hill of 6% it was 2.0 km/h off. In one stretch the car slowed from 86 to
+  68 km/h and came back without any button, pedal or brake (4.3 km/h off). That
+  one is unexplained.
+- **A held speed is the set speed.** In 27 minutes of stock cruise with only the
+  driver's buttons, the speed held still for 2 s in 72% of the time, and 98% of
+  that was within 1.8 km/h of the set speed. The vision cruise reads the set
+  speed this way.
+- **The acceleration gives the set speed away, too.** In 26 minutes with a
+  certain set speed, the car's acceleration (1 s average) stayed within
+  0.26 m/s² of the model 98% of the time. An estimate that is 8 to 20 km/h wrong
+  shows after 3 to 5 s, and the set speed read from the acceleration is then
+  right within 1.7 km/h 9 times out of 10, if the car was steady. The only false
+  alarms were in the test itself, with the set speed jumping by 30 to 45 km/h.
+- **What was believed before.** Until then edgepilot took the stock cruise for a
+  car that only coasts, at 0.5 km/h per second however low the set speed. Its
+  `SET-` presses had seemed to do little because the car [did not count a third
+  of them](k7-panda-port.md#cruise-buttons), and it kept the set speed within
+  6 km/h of the current speed.
 
 ### Coming back to the driver's speed
 
@@ -328,44 +346,86 @@ The recordings show why:
 - **Far detections restarted the return.** Above 40 km/h, 88% of the model's
   lead detections last less than 1 s. In the 20 s after one longer than 2 s
   ended, a median of 7 more appeared, and each started the 2 s wait again.
-- **The return itself was slow.** The target rose at 1 km/h/s even with no lead,
-  which is one `RES+` every 2 s.
-- **The estimate of the set speed drifted.** One press really changes it by 1 to
-  4 km/h, from one session to the next, and the code counts 2 km/h. The car
+- **The return itself was slow.** One `RES+` every 1 to 2 s, and at most two
+  ahead of the car.
+- **The estimate of the set speed drifted**, because presses were lost. The car
   stopped short of the driver's speed or settled above it.
 - **The driver's own `RES+` made it worse.** It set the maximum to the lowered
   speed, so the car stayed there. So did `RES` after braking behind a lead.
 
-On 2026-12-06 03:14 the first four came together, with a driver's speed of
-59 km/h: the car slowed to 36 km/h, was at 39 km/h 20 s after the lead had gone,
-and after the driver turned the main switch off and pressed `SET` it coasted
-from 58 to 48 km/h.
+[The rules](../params/README.md#adaptive_cruisejson) answer each of these.
 
-[The rules](../params/README.md#adaptive_cruisejson) now answer each of these.
-Before and after, with the real controller in simulation:
+### Road test
 
-| | Before | After |
-| --- | ---: | ---: |
-| Back within 30 s | 37% | 47% |
-| Back within 60 s | 85% | 93% |
-| Back within 60 s, if the driver helps with one `RES+` | 47% | 93% |
-| Time more than 5 km/h over the driver's speed | 2.3% | 0.1% |
-| Time closer than 1 s to the lead | 6.9% | 6.2% |
-| Button presses per hour | 1240 | 1320 |
+The drives of 2026-12-30 18:06 and 2026-12-31 03:15 were the first with the
+vision cruise on the track for more than a minute: 7 minutes, 128 presses. It
+did not work well, and the recordings show two causes:
 
+- **Lost presses.** In the first stretch all 18 presses were lost. The estimate
+  went from 64 down to 40 km/h while the car held 64 and closed in on the lead
+  until the driver braked. Later 6 `RES+` in a row were lost, and the car stayed
+  at 50 km/h while the lead drove off.
+- **A weak hand.** With one press a second and the set speed never more than
+  6 km/h below the car, even the presses that arrived gave half of what the
+  stock cruise can do.
+
+Now a press is [repeated until the car must have read
+it](k7-panda-port.md#cruise-buttons), and the set speed goes as far from the
+current speed as the wanted strength needs. The real controller against the
+stock cruise model above, with the leads recorded in 58 drives (13.7 h, 8 runs):
+
+| | Before | Presses arrive | New rules only | Both |
+| --- | ---: | ---: | ---: | ---: |
+| The driver has to brake, times per hour | 220 | 165 | 75 | 37 |
+| Time closer than 1 s to the lead | 20% | 15% | 7% | 4% |
+| Time under 4 s to contact while closing | 6.1% | 4.7% | 2.9% | 1.7% |
+| Back within 30 s | 58% | 78% | 62% | 90% |
+| Back within 60 s | 67% | 92% | 78% | 96% |
+| Set speed estimate more than 6 km/h wrong | 17% | 2% | 17% | 2% |
+| Time more than 5 km/h over the driver's speed | 0.1% | 0% | 0% | 0% |
+| Slowing with no lead there, seconds per hour | 9 | 15 | 24 | 38 |
+| Button presses per hour | 1870 | 1720 | 3980 | 3370 |
+
+- **The driver has to brake** when the gap falls under 0.6 s or 4 m, or the time
+  to contact under 2.5 s, and the cruise put the car there. City traffic that
+  stops is in the recordings, and the cruise does not go below 30 km/h.
 - **Back** means within 3 km/h of the driver's speed, counting the returns that
   no new lead cut short.
-- **The simulation** plays the leads recorded over 20.7 h against a model of the
-  stock cruise, with presses of 1.5, 2, 3 and 4 km/h (20 runs). The model fits
-  the sessions in which the stock cruise was engaged: it gains 0.8 km/h/s and
-  coasts at 0.6 km/h/s, and its speed wanders as in the recordings.
-- **The driver's buttons** were tested apart, in 1000 random drives of a few
-  minutes with `SET-`, `RES+`, pedal, brake and leads mixed. The car ended more
-  than 3 km/h from the speed the driver had set in 26% of them before and in 4%
-  after (29% and 7% on a bumpy road).
-- **The car sets the limit.** From 60 to 100 km/h it needs about 45 s at best.
-- **Not driven yet.** Too few real returns are recorded to check the gain on the
-  road.
+- **Lost presses** in the simulation: 40% before, in runs of 5 to 25 s as in the
+  recordings, and 5% after, in runs of 3 to 8 s, as the model of the reading
+  gives.
+- **The driver as a yardstick.** In the same recordings the driver was closer
+  than 1 s 11% of the time and under 4 s to contact 1.1% of it. The driver
+  slowed harder than 0.6 m/s² for 83 s per hour, and the new cruise does for
+  222 s.
+- **On a slope** of 5 to 6% all the way, up or down, the driver has to brake 160
+  to 280 times per hour before and 22 to 63 times after. The car stays within
+  8 km/h over the driver's speed.
+- **The price** is that stronger hand, nearly twice as many presses, and more
+  slowing with no lead there, three quarters of it in the 5 s after a real lead
+  has left.
+- **If the car counted every press twice**, it would swing about 5 km/h around
+  the driver's speed. Nothing in the recordings suggests that it does.
+- **If the car answered differently**, 40% weaker or 50% stronger or 60% later
+  than measured, the figures would stay about the same (31 to 38 times per hour
+  in the first row).
+- **Not driven yet.**
+
+An earlier drive, 2026-10-12--22-37-07-989, had the cruise on for only 54 s. The
+lead sat 80-100 m away and its probability flickered. `modeld` starts the track
+again whenever the lead's probability dips below 0.5, so the track restarted on
+every dropout, more often the farther the lead:
+
+| Lead distance | 8-40 m | 40-60 m | 60-80 m | beyond 80 m |
+| --- | ---: | ---: | ---: | ---: |
+| Track restarts per minute | 22 | 50 | 116 | 287 |
+
+Beyond 80 m there is no flow either, since the flow covers leads up to 80 m.
+Two fixes were tried in replay of this drive and of the vision cruise cases
+above: the track coasting through short dropouts, and a slower drop of the
+cruise target. Neither gave a clear gain, so neither was adopted. For the first
+1 to 2 s after the track starts on a lead beyond 60 m, its relative speed is
+wrong by about 6 m/s (RMS), so such a lead counts only after 1.5 s.
 
 ## Limits
 
@@ -383,16 +443,16 @@ Before and after, with the real controller in simulation:
   track, and the next lead starts it again. A far lead whose probability
   flickers restarts it many times a minute ([Road test](#road-test)).
 - **Far cut-ins.** Beyond 60 m the vision cruise starts to slow for a new lead
-  half a second after the model first sees it.
+  1.5 s after the model first sees it.
+- **Strength.** The stock cruise slows by at most about 0.1 g and not below
+  30 km/h. A lead that brakes hard or stops is the driver's.
 
 ## Next
 
-The 2026-10-12 drive gave less than a minute of vision cruise, all behind far
-leads. Drive more with the cruise on and recording on, behind leads within
-60 m, and check `lead_flow` and `lead_track` live and how the vision cruise
-follows slower leads. Far, flickering leads need more such data before the
-track or the cruise is tuned for them. A time-to-collision warning could
-follow.
+Drive with the cruise and recording on, behind leads within 60 m, and check
+first that every press moves the motor torque (0x372), then how the car follows
+and returns. Far, flickering leads need more such data before the track or the
+cruise is tuned for them. A time-to-collision warning could follow.
 
 ## Related
 

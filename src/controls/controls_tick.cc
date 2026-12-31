@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -104,6 +105,7 @@ AdaptiveCruiseInput make_adaptive_input(double now_s, const VehicleCanState &veh
     input.driver_main_button = vehicle.clu_main_button;
     input.ego_speed_kph = ego_speed_kph;
     input.cluster_speed_kph = result.cluster_speed_kph;
+    input.body_accel_mps2 = result.esp12_fresh ? vehicle.long_accel_mps2 : std::numeric_limits<float>::quiet_NaN();
     input.driver_set_speed_kph = cruise_set_speed_kph(vehicle);
     input.vision_lead_updated = model_updated;
     input.vision_lead_valid = lead.valid;

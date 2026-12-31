@@ -85,5 +85,5 @@ std::vector<CanFrame> build_lateral_can_frames(const HyundaiLkas11Values &lkas_s
                                                const std::array<uint8_t, 8> &mdps12_seed,
                                                const HyundaiLkasCommand &lkas_command, bool lkas_active, int frame);
 
-// 비전 크루즈의 버튼 펄스: 운전자 CLU11 seed에 버튼만 바꿔 파워트레인 버스로 보낸다.
+// 비전 크루즈의 버튼 펄스: 운전자 CLU11 seed에 버튼만 바꿔 파워트레인 버스로 되풀이해 보낸다(CanFrame::repeat).
 CanFrame create_cruise_button_frame(const HyundaiClu11Values &clu_seed, int button, int frame);

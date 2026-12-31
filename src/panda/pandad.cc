@@ -36,6 +36,10 @@ constexpr auto kRxCycle = std::chrono::milliseconds(10);
 constexpr uint64_t kMaxSendCanAgeNs = 100'000'000ULL;
 // 송신 스레드가 sendcan을 기다리는 최대 시간(멈춤 확인 간격). 상류 can_send_thread의 100 ms와 같다.
 constexpr uint64_t kTxWaitNs = 100'000'000ULL;
+// 되풀이할 프레임(kCanFrameRepeat)을 다시 보내는 간격과, 묶음을 만든 뒤 되풀이하는 시간. 다음 묶음은 10 ms 뒤에 온다.
+// controlsd가 멈추거나 USB가 막혀도 버튼이 그보다 오래 눌려 있지 않다.
+constexpr uint64_t kRepeatIntervalNs = 1'000'000ULL;
+constexpr uint64_t kRepeatForNs = 15'000'000ULL;
 constexpr uint64_t kFirmwareIntervalNs = 1'000'000'000ULL;
 constexpr uint64_t kHeartbeatIntervalNs = 500'000'000ULL;  // 상류 pandad 하트비트 0.5초
 constexpr uint64_t kHealthIntervalNs = 500'000'000ULL;     // 상태 조회(USB 제어 전송)
@@ -56,12 +60,13 @@ void fill_rx_batch(CanBatch *batch, const PandaCanFrame *frames, size_t size) {
 }
 
 // 보낼 묶음은 controlsd가 만든 LKAS11·CLU11·MDPS12뿐이다(버스 0~2, 4·8바이트). 길이는 복사할 버퍼를 넘지 않게만 본다.
-std::vector<PandaCanFrame> frames_from_batch(const CanBatch &batch) {
+// flags를 주면 그 비트가 있는 프레임만 고른다.
+std::vector<PandaCanFrame> frames_from_batch(const CanBatch &batch, uint32_t flags = 0) {
     std::vector<PandaCanFrame> frames;
     frames.reserve(batch.count);
     for (uint32_t i = 0; i < batch.count; ++i) {
         const IpcCanFrame &src = batch.frames[i];
-        if (src.data_len > kPandaCanMaxDataLen) continue;
+        if (src.data_len > kPandaCanMaxDataLen || (src.flags & flags) != flags) continue;
         PandaCanFrame frame;
         frame.address = src.address;
         frame.bus = static_cast<uint8_t>(src.src);
@@ -116,6 +121,7 @@ bool publish_health(LatestChannel &state_pub, PandaClient &panda, bool tx_enable
 // 송신 스레드의 1초 창 통계. 메인 스레드가 로그를 찍으며 비운다.
 struct TxStats {
     std::atomic<unsigned> frames{0};
+    std::atomic<unsigned> repeats{0};  // 되풀이해 보낸 프레임(kCanFrameRepeat)
     std::atomic<unsigned> batches{0};
     std::atomic<unsigned> stale{0};
     std::atomic<unsigned> blocked{0};  // EDGEPILOT_PANDA_TX가 꺼져 보내지 않은 프레임
@@ -152,22 +158,22 @@ struct BridgeStats {
         const PandaHealthPacket health = last_health ? *last_health : PandaHealthPacket{};  // 없으면 0
         const unsigned lag_n = tx.lag_n.exchange(0);
         const uint64_t lag_sum = tx.lag_sum_us.exchange(0);
-        std::fprintf(stderr,
-                     "pandad: rx=%u tx=%u batches=%u stale=%u unsent=%u txLag=%llu/%uus rxLate=%u "
-                     "queue=%llu/%llu rxFull=%u logFull=%u/%u "
-                     "blocked=%u rejected=%u errors=%u/%u "
-                     "canerr=%u/%u/%u pandaBlocked=%u "
-                     "heartbeatLost=%u controls=%u usb=%u/%u malformed=%u "
-                     "safety=%u:%u ign=%u/%u voltage=%umV current=%umA faults=0x%x\n",
-                     rx_frames, tx.frames.exchange(0), tx.batches.exchange(0), tx.stale.exchange(0),
-                     tx.unsent.exchange(0), static_cast<unsigned long long>(lag_n ? lag_sum / lag_n : 0),
-                     tx.lag_max_us.exchange(0), rx_late, tx_depth, rx_depth, rx_queue_full, rx_log_queue_full,
-                     tx.log_full.exchange(0), tx.blocked.exchange(0), rx_rejected, errors, tx.errors.exchange(0),
-                     health.can_rx_errs_pkt, health.can_send_errs_pkt, health.can_fwd_errs_pkt,
-                     health.blocked_msg_cnt_pkt, health.heartbeat_lost_pkt, health.controls_allowed_pkt,
-                     panda.usb_tx_timeouts(), panda.usb_tx_retries(), panda.malformed_rx_batches(),
-                     health.safety_mode_pkt, health.safety_param_pkt, health.ignition_line_pkt, health.ignition_can_pkt,
-                     health.voltage_pkt, health.current_pkt, health.faults_pkt);
+        std::fprintf(
+            stderr,
+            "pandad: rx=%u tx=%u repeat=%u batches=%u stale=%u unsent=%u txLag=%llu/%uus "
+            "rxLate=%u queue=%llu/%llu rxFull=%u logFull=%u/%u "
+            "blocked=%u rejected=%u errors=%u/%u "
+            "canerr=%u/%u/%u pandaBlocked=%u "
+            "heartbeatLost=%u controls=%u usb=%u/%u malformed=%u "
+            "safety=%u:%u ign=%u/%u voltage=%umV current=%umA faults=0x%x\n",
+            rx_frames, tx.frames.exchange(0), tx.repeats.exchange(0), tx.batches.exchange(0), tx.stale.exchange(0),
+            tx.unsent.exchange(0), static_cast<unsigned long long>(lag_n ? lag_sum / lag_n : 0),
+            tx.lag_max_us.exchange(0), rx_late, tx_depth, rx_depth, rx_queue_full, rx_log_queue_full,
+            tx.log_full.exchange(0), tx.blocked.exchange(0), rx_rejected, errors, tx.errors.exchange(0),
+            health.can_rx_errs_pkt, health.can_send_errs_pkt, health.can_fwd_errs_pkt, health.blocked_msg_cnt_pkt,
+            health.heartbeat_lost_pkt, health.controls_allowed_pkt, panda.usb_tx_timeouts(), panda.usb_tx_retries(),
+            panda.malformed_rx_batches(), health.safety_mode_pkt, health.safety_param_pkt, health.ignition_line_pkt,
+            health.ignition_can_pkt, health.voltage_pkt, health.current_pkt, health.faults_pkt);
         for (const auto &[key, count] : rejected_frames) {
             std::fprintf(stderr, "pandad: rejected addr=0x%x bus=%u count=%u\n", key.first, key.second, count);
         }
@@ -334,8 +340,17 @@ void run_tx(CanQueue &sendcan_sub, CanQueue &sendcan_log_pub, PandaClient &panda
     pthread_setname_np(pthread_self(), "pandad_tx");
     // 묶음 하나가 21.5 KB라 한 번만 잡는다. pop은 count까지 채우고 그 뒤는 읽지 않는다.
     const std::unique_ptr<CanBatch> batch(new CanBatch);
+    std::vector<PandaCanFrame> repeat;  // 마지막 묶음에서 되풀이할 프레임
     while (!stop.load()) {
-        if (!sendcan_sub.pop_wait(batch.get(), kTxWaitNs)) continue;
+        if (!sendcan_sub.pop_wait(batch.get(), repeat.empty() ? kTxWaitNs : kRepeatIntervalNs)) {
+            // 실패한 전송을 되풀이하면 수신이 그만큼 밀리므로 그만둔다. 다음 묶음이 다시 해 본다.
+            if (!repeat.empty() && panda.send(repeat, batch->timestamp_ns + kRepeatForNs) == PandaSendResult::Sent)
+                stats->repeats += static_cast<unsigned>(repeat.size());
+            else
+                repeat.clear();
+            continue;
+        }
+        repeat.clear();
         ++stats->batches;
         // 생산자는 이 스레드가 시계를 읽은 뒤에 발행할 수 있다. 꺼낸 뒤 시각을 새로 읽어, 새 묶음을 미래나 낡은
         // 묶음으로 잘못 보고 건너뛰는 일이 없게 한다.
@@ -364,6 +379,7 @@ void run_tx(CanQueue &sendcan_sub, CanQueue &sendcan_log_pub, PandaClient &panda
             case PandaSendResult::Sent:
                 stats->frames += static_cast<unsigned>(tx.size());
                 stats->add_lag(started_ns - batch->timestamp_ns);
+                repeat = frames_from_batch(*batch, kCanFrameRepeat);
                 break;
             case PandaSendResult::Failed:
                 ++stats->errors;

@@ -112,7 +112,7 @@ Esp12Values decode_esp12(const std::array<uint8_t, 8> &data) {
     // ESP12 LAT_ACCEL도 YAW_RATE처럼 제어 관례와 부호가 반대라 반전해 저장한다.
     values.lat_accel_mps2 = -(static_cast<float>(get_signal_le(data.data(), 0, 11)) * 0.01f - 10.23f);
     values.lat_accel_valid = get_signal_le(data.data(), 12, 1) == 0;
-    // 주행 로그만 쓴다. 물리 부호(가속이 +인지)는 실측하지 않았다.
+    // 가속이 +이고 중력 성분이 들어 있다(오르막에서 +). 속도 변화와의 상관 0.85로 확인했다(2026-12-27 녹화).
     values.long_accel_mps2 = static_cast<float>(get_signal_le(data.data(), 13, 11)) * 0.01f - 10.23f;
     return values;
 }

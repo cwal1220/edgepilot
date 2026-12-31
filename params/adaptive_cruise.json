@@ -2,5 +2,6 @@
   "enabled": false,
   "standstill_gap_m": 5.0,
   "following_time_s": 1.8,
-  "deceleration_rate_kph_per_s": 0.5
+  "max_acceleration_kph_per_s": 2.0,
+  "max_deceleration_kph_per_s": 3.5
 }

@@ -53,6 +53,7 @@ struct CanFrame {
     uint8_t bus = 0;
     uint8_t length = 0;
     std::array<uint8_t, 8> data = {};
+    bool repeat = false;  // 다음 묶음까지 pandad가 되풀이해 보낸다(kCanFrameRepeat)
 };
 
 // 리틀엔디언 비트 필드 읽기/쓰기. 디코더와 인코더가 같은 비트 규약을 쓴다.
