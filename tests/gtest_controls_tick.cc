@@ -30,6 +30,7 @@ struct K7Inputs {
     bool door_open = false;
     float brake_stroke_mm = 0.0f;
     bool wheel_speed = true;          // WHL_SPD11을 보낼지
+    bool pedal = true;                // AHB1을 보낼지
     int driver_torque = 0;            // MDPS12 CR_Mdps_StrColTq
     int blinker = 0;                  // CGW1 방향지시등(-1 왼쪽, 1 오른쪽)
     float steering_angle_deg = 0.0f;  // SAS11 SAS_Angle(왼쪽이 +)
@@ -87,8 +88,9 @@ CanBatch k7_batch(const K7Inputs &in, uint64_t now_ns) {
     if (in.blinker > 0) set_signal_le(&d, 62, 2, 1);
     add_frame(&batch, kHyundaiCgw1Address, kPowertrainBus, d);
     d = {};
+    if (in.brake_stroke_mm > 5.0f) set_signal_le(&d, 4, 2, 2);  // 차가 제동으로 보는 깊이(K7 실측 중앙값)
     set_signal_le(&d, 8, 16, static_cast<uint32_t>(std::lround(in.brake_stroke_mm * 10.0f)));
-    add_frame(&batch, kHyundaiAhb1Address, kPowertrainBus, d);
+    if (in.pedal) add_frame(&batch, kHyundaiAhb1Address, kPowertrainBus, d);
     if (in.stock_cruise >= 0) {
         d = {};
         d[6] = static_cast<uint8_t>(in.stock_cruise);
@@ -421,6 +423,21 @@ TEST(ControlsTick, BrakePedalCancelsTheCruiseEstimate) {
     ASSERT_EQ(state.engaged, 1) << "브레이크는 횡제어를 해제하지 않는다";
 }
 
+// 페달에 발이 닿은 채 AHB1이 끊기면 그 값을 0.5초까지만 믿는다. 그 뒤로도 믿으면 비전 크루즈가 영영 속도를 올리지 않는다.
+TEST(ControlsTick, AStalePedalTouchIsForgotten) {
+    Drive drive;
+    K7Inputs in;
+    in.brake_stroke_mm = 3.2f;
+    drive.run(1.0, in);
+    ASSERT_TRUE(drive.tick().cruise_input().brake_touched);
+    ASSERT_FALSE(drive.tick().cruise_input().brake_pressed);
+    in.pedal = false;
+    drive.run(0.4, in);
+    EXPECT_TRUE(drive.tick().cruise_input().brake_touched);
+    drive.run(0.3, in);
+    EXPECT_FALSE(drive.tick().cruise_input().brake_touched);
+}
+
 // 비전 크루즈의 버튼은 CLU11로 버스 0에 나간다. 순정 크루즈가 걸려 있을 때만(0x595) 누르고, 누르는 도중에 브레이크를
 // 밟았다가 RES로 다시 걸어도 끊긴 버튼의 남은 프레임을 보내지 않는다.
 TEST(ControlsTick, VisionCruisePressesOnlyWhileTheStockCruiseIsEngaged) {
@@ -457,6 +474,11 @@ TEST(ControlsTick, VisionCruisePressesOnlyWhileTheStockCruiseIsEngaged) {
     while (button() == 0 && waited < 500) ++waited;
     ASSERT_LT(waited, 500) << "앞차가 느리면 SET-를 누른다";
     EXPECT_EQ(button(), kCruiseButtonSet);
+
+    in.brake_stroke_mm = 3.2f;
+    int slowed = 0;
+    for (int i = 0; i < 100; ++i) slowed += button() == kCruiseButtonSet;
+    EXPECT_GT(slowed, 4) << "페달에 발만 닿으면 이어서 줄인다";
 
     in.brake_stroke_mm = 15.0f;
     in.stock_cruise = 0x04;
@@ -547,12 +569,14 @@ TEST(ControlsTick, CruiseTakesTheLeadTrackAndTheAlertTheModelLead) {
     model.lead.x = 30.0f;
     model.lead.velocity = 15.0f;
     model.lead.probability = 0.9f;
+    model.lead.acceleration = -0.7f;
     model.lead_track.valid = 1;
     model.lead_track.distance_m = 32.0f;
     model.lead_track.relative_speed_mps = -2.0f;
     tick.on_model(model);
     tick.update(2.0, now_ns);
     ASSERT_TRUE(tick.cruise_input().vision_lead_valid);
+    EXPECT_FLOAT_EQ(tick.cruise_input().vision_lead_accel_mps2, -0.7f) << "앞차 가속은 늘 모델 것이다";
     EXPECT_FLOAT_EQ(tick.cruise_input().vision_lead_distance_m, 32.0f - kRadarToCameraDistanceM);
     EXPECT_FLOAT_EQ(tick.cruise_input().vision_lead_relative_speed_mps, -2.0f);
     ASSERT_TRUE(tick.alert_input().lead_valid);
@@ -568,6 +592,36 @@ TEST(ControlsTick, CruiseTakesTheLeadTrackAndTheAlertTheModelLead) {
     tick.on_model(model);
     tick.update(2.0, now_ns);
     EXPECT_FALSE(tick.cruise_input().vision_lead_valid);
+}
+
+// 추적의 상대 속도는 모델 거리를 미분한 값이라 먼 앞차에서 크게 흔들린다. 50 m 너머에서는 모델이 직접 본 속도와의 평균을
+// 쓴다. 거리는 멀어도 추적 것이다.
+TEST(ControlsTick, CruiseAveragesTheTwoSpeedsOfAFarLead) {
+    ControlParams params;
+    ControlsTick tick(params, false, std::string(), std::string());
+    const uint64_t now_ns = 2'000'000'000ULL;
+    K7Inputs in;
+    in.speed_kph = 72.0f;
+    tick.on_can_batch(k7_batch(in, now_ns), now_ns, 2.0);
+    ModelState model = straight_model(now_ns);
+    model.lead.valid = 1;
+    model.lead.velocity = 22.0f;  // 자차보다 2 m/s 빠르다
+    model.lead.probability = 0.9f;
+    model.lead_track.valid = 1;
+    model.lead_track.relative_speed_mps = -10.0f;
+    const auto speed_at = [&](float distance_m) {
+        model.lead.x = distance_m + 3.0f;
+        model.lead_track.distance_m = distance_m;
+        tick.on_model(model);
+        tick.update(2.0, now_ns);
+        EXPECT_FLOAT_EQ(tick.cruise_input().vision_lead_distance_m, distance_m - kRadarToCameraDistanceM);
+        return tick.cruise_input().vision_lead_relative_speed_mps;
+    };
+    EXPECT_FLOAT_EQ(speed_at(20.0f), -10.0f);
+    EXPECT_FLOAT_EQ(speed_at(40.0f), -10.0f) << "여기까지는 추적만 쓴다";
+    EXPECT_NEAR(speed_at(45.0f), -7.0f, 0.05f);
+    EXPECT_NEAR(speed_at(50.0f), -4.0f, 0.05f) << "여기부터 평균이다";
+    EXPECT_NEAR(speed_at(95.0f), -4.0f, 0.05f);
 }
 
 // Lane 모드 모델: 차 양옆 1.75 m의 차선 둘과 직진 plan.

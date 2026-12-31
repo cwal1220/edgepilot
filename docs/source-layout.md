@@ -337,10 +337,9 @@ Libraries `control_core` and `controls`, process `controlsd`.
     from the car's movement, continues the last session after `RES`, and
     paces SET-/RES+ pulses from the vision lead (`modeld`'s lead track when it
     has one) and the learned cluster/wheel speed ratio.
-  - The approach to a lead is capped by the fixed cruise's weak coasting
-    deceleration, few buttons are added while the car already responds, and
-    behind a lead the button target rises slowly so lead noise does not
-    alternate SET-/RES+.
+  - Behind a lead it looks 2 s ahead with a model of the stock cruise, which
+    answers late, and puts the set speed as far from the car's speed as the
+    wanted strength needs ([Lead flow](lead-flow.md#how-it-follows)).
   - The departure detector runs three trackers per stop: close lead, lead
     departure and green light.
 - `control_block.h`: the engage/steer block reasons as one table: enum, wire

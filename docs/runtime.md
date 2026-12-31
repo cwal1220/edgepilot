@@ -316,13 +316,11 @@ The processes are described in the order data passes through them.
   - only while the stock cruise is engaged
     ([Stock cruise state](k7-panda-port.md#stock-cruise-state))
   - the driver's SET speed is the maximum; a later SET- lowers it, RES+ does not
-  - a lower set speed only makes the car coast (about 0.5 km/h/s, no braking),
-    so the speed at which it closes in on a lead is capped to what that coast
-    can take off before the desired gap
-  - few buttons are added while the car already responds: `SET-` stops 6 km/h
-    below the actual speed, `RES+` goes at most twice ahead
-  - behind a lead, the target the buttons follow drops at once but rises at
-    only 1 km/h/s, so lead noise does not alternate `SET-` and `RES+`
+  - behind a lead it looks 2 s ahead, because the stock cruise answers late, and
+    puts the set speed as far from the current speed as the wanted strength
+    needs ([How it follows](lead-flow.md#how-it-follows))
+  - small corrections wait until they last, so lead noise does not alternate
+    `SET-` and `RES+`
   - with the lead gone for 2 s, the set speed goes back up to the maximum
     ([Coming back](lead-flow.md#coming-back-to-the-drivers-speed))
 - publishes generated raw `sendcan` batches for `pandad`

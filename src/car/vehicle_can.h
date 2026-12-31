@@ -54,6 +54,7 @@ struct Tcs15Values {
 };
 
 struct Ahb1Values {
+    bool braking = false;
     float pedal_stroke_mm = 0.0f;
 };
 
@@ -140,10 +141,13 @@ struct VehicleCanState {
     bool steer_fault_temporary = false;
 
     int gear = 0;
-    // 운전자가 브레이크 페달을 밟고 있다: TCS13 DriverBraking 또는 AHB1 페달 스트로크 3 mm 초과.
+    // 운전자가 브레이크를 밟았다고 차가 본다: TCS13 DriverBraking 또는 AHB1 CF_Ahb_Act. 순정 크루즈가 풀리는 때와 같다.
     // K7 HEV는 TCS13 비트가 늘 0이라 AHB1이 실제 신호다. 고정형 크루즈 추정과 비전 크루즈가 쓴다.
     bool brake_pressed = false;
+    // 페달에 발이 닿았다(스트로크 3 mm 초과). brake_pressed가 아니면 순정 크루즈는 걸려 있다.
+    bool brake_touched = false;
     bool tcs13_driver_braking = false;
+    bool ahb1_braking = false;
     bool brake_light = false;
     bool brake_error = false;
     bool park_brake = false;

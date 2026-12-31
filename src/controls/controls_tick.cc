@@ -2,6 +2,7 @@
 
 #include "car/hyundai_can.h"
 #include "common/model_output.h"
+#include "common/utils_math.h"
 #include "common/utils_time.h"
 #include "learners/localizer_inputs.h"
 
@@ -18,6 +19,11 @@ namespace {
 constexpr uint64_t kAlertModelTimeoutNs = 500'000'000ULL;
 constexpr uint64_t kMaxCanRxAgeNs = 100'000'000ULL;
 constexpr double kRadarLeadTimeoutS = 0.5;  // SCC11 레이더 앞차
+// 앞차 추적의 상대 속도는 모델 거리를 미분한 값이라 먼 앞차에서 크게 흔들린다: 60 m 너머에서는 모델 거리가 몇 초에 걸쳐
+// 10 m씩 오간다. 거기서는 모델이 직접 본 속도와의 평균이 가장 맞는다(docs/lead-flow.md의 Far leads). 이 거리(m)부터 섞어
+// kTrackHalfM 너머에서는 반씩 쓴다.
+constexpr float kTrackOnlyM = 40.0f;
+constexpr float kTrackHalfM = 50.0f;
 
 // 배치는 신선함(valid 포함)을 본 뒤에 들어오고, 프레임 수는 큐에서 꺼낼 때 이미 묶였다.
 void apply_can_batch(const CanBatch &batch, double now_s, VehicleCanState *vehicle) {
@@ -40,6 +46,7 @@ struct VisionLead {
     bool valid = false;
     float distance_m = 0.0f;
     float relative_speed_mps = 0.0f;
+    float accel_mps2 = 0.0f;
 };
 
 VisionLead observe_vision_lead(const ModelState &model, uint64_t now_ns, float ego_speed_mps) {
@@ -50,6 +57,7 @@ VisionLead observe_vision_lead(const ModelState &model, uint64_t now_ns, float e
     lead.valid = lead.model_fresh && lead_usable(model.lead);
     lead.distance_m = lead.signal_valid ? model.lead.x - kRadarToCameraDistanceM : 0.0f;
     lead.relative_speed_mps = lead.signal_valid ? model.lead.velocity - ego_speed_mps : 0.0f;
+    lead.accel_mps2 = lead.signal_valid ? model.lead.acceleration : 0.0f;
     return lead;
 }
 
@@ -62,7 +70,13 @@ VisionLead observe_cruise_lead(VisionLead lead, const LeadTrackState &track) {
     if (lead.signal_valid && track.valid != 0 && std::isfinite(track.distance_m) &&
         std::isfinite(track.relative_speed_mps)) {
         lead.distance_m = track.distance_m - kRadarToCameraDistanceM;
-        lead.relative_speed_mps = track.relative_speed_mps;
+        float relative_speed_mps = track.relative_speed_mps;
+        if (std::isfinite(lead.relative_speed_mps)) {  // 자차 속도를 모르면 모델 쪽은 NaN이다
+            const float model_share =
+                0.5f * clamp_float((track.distance_m - kTrackOnlyM) / (kTrackHalfM - kTrackOnlyM), 0.0f, 1.0f);
+            relative_speed_mps += model_share * (lead.relative_speed_mps - relative_speed_mps);
+        }
+        lead.relative_speed_mps = relative_speed_mps;
     }
     return lead;
 }
@@ -98,6 +112,9 @@ AdaptiveCruiseInput make_adaptive_input(double now_s, const VehicleCanState &veh
     input.controls_ready = controls && panda.ready && panda.controls_allowed && vehicle.has_clu11_seed;
     input.cruise_active = vehicle.cruise_active;
     input.brake_pressed = vehicle.brake_pressed;
+    // 페달 메시지가 끊기면 마지막 값을 믿지 않는다: 닿은 채 끊기면 영영 올리지 않는다
+    input.brake_touched = vehicle.brake_pressed ||
+                          (vehicle.brake_touched && signal_time_fresh(vehicle.ahb1_time_s, now_s, kVehicleStateTimeoutS));
     input.gas_pressed = vehicle.gas_pressed;
     input.driver_accelerator_override = vehicle.driver_override != 0;
     input.speed_unit_mph = vehicle.speed_unit_mph;
@@ -111,6 +128,7 @@ AdaptiveCruiseInput make_adaptive_input(double now_s, const VehicleCanState &veh
     input.vision_lead_valid = lead.valid;
     input.vision_lead_distance_m = lead.distance_m;
     input.vision_lead_relative_speed_mps = lead.relative_speed_mps;
+    input.vision_lead_accel_mps2 = lead.accel_mps2;
     return input;
 }
 

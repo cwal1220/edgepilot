@@ -14,7 +14,7 @@ namespace {
 constexpr double kBlinkerHoldS = 0.5;
 // opendbc hyundai carstate의 STANDSTILL_THRESHOLD(12 × 0.03125 km/h)
 constexpr float kStandstillWheelSpeedKph = 12.0f * 0.03125f;
-// 이보다 깊으면 페달을 밟은 것이다(docs/k7-panda-port.md의 Brake signals)
+// 이보다 깊으면 페달에 발이 닿은 것이다(docs/k7-panda-port.md의 Brake signals)
 constexpr float kBrakePedalStrokeMm = 3.0f;
 constexpr float kWheelSpeedScaleKph = 0.03125f;
 
@@ -76,11 +76,13 @@ void update_fixed_cruise_estimate(VehicleCanState *state, const HyundaiClu11Valu
     update_cruise_active(state);
 }
 
-// 제동은 TCS13 DriverBraking이나 AHB1 페달 스트로크로 본다. K7 HEV는 TCS13 비트가 늘 0이라
+// 제동은 TCS13 DriverBraking이나 AHB1 CF_Ahb_Act로 본다. K7 HEV는 TCS13 비트가 늘 0이라
 // AHB1만 실제로 보인다. 둘을 따로 두고 합쳐야 0만 보내는 TCS13이 AHB1의 제동을 덮어쓰지 않는다.
 // 제동은 순정 크루즈를 끄므로 고정형 크루즈 추정도 끈다: 남기면 비전 크루즈가 누른 버튼이 순정 크루즈를 다시 켠다.
+// 페달에 발만 닿은 것은 제동이 아니다: 순정 크루즈가 걸린 채 비전 크루즈만 꺼지면 차가 줄지 않고 앞차에 다가간다.
 void update_brake_pressed(VehicleCanState *state) {
-    state->brake_pressed = state->tcs13_driver_braking || state->brake_pedal_stroke_mm > kBrakePedalStrokeMm;
+    state->brake_pressed = state->tcs13_driver_braking || state->ahb1_braking;
+    state->brake_touched = state->brake_pressed || state->brake_pedal_stroke_mm > kBrakePedalStrokeMm;
     if (state->brake_pressed) {
         state->estimated_cruise_active = false;
         update_cruise_active(state);
@@ -155,6 +157,8 @@ Tcs15Values decode_tcs15(const std::array<uint8_t, 8> &data) {
 
 Ahb1Values decode_ahb1(const std::array<uint8_t, 8> &data) {
     Ahb1Values values;
+    // CF_Ahb_Act(4|2)의 윗비트: 2와 3이 제동 중이다
+    values.braking = get_signal_le(data.data(), 5, 1) != 0;
     // CR_Ahb_StDep_mm: 8|16 부호 있음, 0.1 mm
     values.pedal_stroke_mm = static_cast<float>(sign_extend(get_signal_le(data.data(), 8, 16), 16)) * 0.1f;
     return values;
@@ -301,7 +305,9 @@ void apply_tcs15(VehicleCanState *state, const std::array<uint8_t, 8> &data, dou
 }
 
 void apply_ahb1(VehicleCanState *state, const std::array<uint8_t, 8> &data, double now_s) {
-    state->brake_pedal_stroke_mm = decode_ahb1(data).pedal_stroke_mm;
+    const Ahb1Values ahb = decode_ahb1(data);
+    state->ahb1_braking = ahb.braking;
+    state->brake_pedal_stroke_mm = ahb.pedal_stroke_mm;
     state->ahb1_time_s = now_s;
     update_brake_pressed(state);
 }

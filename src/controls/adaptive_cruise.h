@@ -12,7 +12,7 @@ struct AdaptiveCruiseParams {
     float standstill_gap_m = 5.0f;
     float following_time_s = 1.8f;
     // 가장 세게 올리고 줄이는 정도(km/h/s). 순정 크루즈는 설정 속도와 지금 속도의 차이만큼 세게 답하므로(K7 실측 최대
-    // 약 3.9) 설정 속도를 지금 속도에서 이만큼에 맞는 거리까지만 벌린다.
+    // 약 4.3) 설정 속도를 지금 속도에서 이만큼에 맞는 거리까지만 벌린다.
     float max_acceleration_kph_per_s = 2.0f;
     float max_deceleration_kph_per_s = 3.5f;
 };
@@ -24,6 +24,8 @@ struct AdaptiveCruiseInput {
     bool controls_ready = false;
     bool cruise_active = false;
     bool brake_pressed = false;
+    // 페달에 발이 닿았다. 순정 크루즈는 걸려 있으므로 앞차를 따라 줄이는 것은 이어 가고 올리지만 않는다.
+    bool brake_touched = false;
     bool gas_pressed = false;
     bool driver_accelerator_override = false;
     bool speed_unit_mph = false;
@@ -41,6 +43,7 @@ struct AdaptiveCruiseInput {
     bool vision_lead_valid = false;
     float vision_lead_distance_m = 0.0f;
     float vision_lead_relative_speed_mps = 0.0f;
+    float vision_lead_accel_mps2 = 0.0f;  // 모델이 본 앞차의 가속. 실제보다 작게 나오지만 부호가 맞는다
 };
 
 struct AdaptiveCruiseOutput {
@@ -85,9 +88,6 @@ private:
         float retried_kph = 0.0f;
         int retried_button = 0;
         int retries = 0;
-        // 버튼 판단에 쓰는 목표 속도. 내려갈 때는 바로, 앞차를 따라 올라갈 때는 천천히 따라간다(smooth_target).
-        // 음수면 없음.
-        float smoothed_target_kph = -1.0f;
         double driver_press_s = -1.0;  // 운전자가 마지막으로 누른 시각. 그 뒤 kDriverSettleS는 자동 명령을 쉰다
         int reanchor_button = 0;       // 실측을 기다리는 운전자 버튼. 0이면 없다
         // 누르고 있는 버튼과 남은 프레임
@@ -98,11 +98,12 @@ private:
         void driver_set(int button, float speed_kph);
     };
 
-    // 비전 앞차 거리·상대속도 필터. 가까워지는 거리는 빨리, 멀어지는 거리는 천천히 따라가고,
+    // 비전 앞차의 거리·속도·가속 필터. 가까워지는 거리와 느려지는 속도는 빨리, 반대는 천천히 따라가고,
     // kLeadHoldS보다 오래 끊겼다가 다시 보이면 새 값에서 시작한다. 먼 앞차는 kLeadConfirmS 동안 보여야 앞차로 친다.
     struct LeadFilter {
         float distance_m = 0.0f;
-        float relative_speed_mps = 0.0f;
+        float speed_mps = 0.0f;
+        float accel_mps2 = 0.0f;
         double first_valid_s = -1.0;  // 이어서 보이기 시작한 시각
         double last_valid_s = -1.0;   // 유효한 앞차를 마지막으로 본 시각
         double confirmed_s = -1.0;    // 앞차로 친 뒤 마지막으로 본 시각
@@ -137,12 +138,12 @@ private:
     // 추정한 설정 속도라면 순정 크루즈가 내고 있을 가감속(K7 실측 모델)과 실제의 차이. 버튼이 안 닿았거나 두 번 세인 것이
     // 멎기를 기다리지 않아도 드러난다.
     struct StockModel {
-        float ask_kph_per_s = 0.0f;      // 순정이 요청하는 세기: 가속은 천천히만 세진다
         float pull_kph_per_s = 0.0f;     // 늦게 따라가는 실제 힘
         float grade_mps2 = 0.0f;         // 순정이 메운 노면 기울기
         float seen_kph_per_s = 0.0f;     // SpeedTrend와 같은 필터로 본 가감속
         float differs_kph_per_s = 0.0f;  // 실제 - 모델
         float unexplained_kph = 0.0f;    // 문턱을 넘는 차이가 같은 쪽으로 쌓인 속도
+        float rest_kph_per_s = 0.0f;     // 이어지는 차이(kRestTauS)
         void restart(const SpeedTrend &trend);
         void update(float distance_kph, const SpeedTrend &trend, double dt_s);
     };
@@ -153,8 +154,9 @@ private:
     float read_set_speed(const AdaptiveCruiseInput &input, const Tick &tick) const;
     void reanchor_after_driver(const AdaptiveCruiseInput &input, const Tick &tick);
     void correct_estimate(const AdaptiveCruiseInput &input, const Tick &tick);
-    float target_speed(const AdaptiveCruiseInput &input, const Tick &tick) const;
-    float smooth_target(const Tick &tick, float target_speed_kph, double dt_s);
+    void follow_strength(const AdaptiveCruiseInput &input, Tick *tick) const;
+    float hidden_offset_kph() const;
+    float target_speed(const AdaptiveCruiseInput &input, Tick *tick) const;
     int pace_buttons(const AdaptiveCruiseInput &input, const Tick &tick, float target_speed_kph, bool active);
 
     AdaptiveCruiseParams params_;

@@ -106,29 +106,41 @@ car. This was checked against the drives of 2026-10-04:
 - `BrakeLight` (bit 11) lights only while the car stands, almost always during
   AUTO HOLD.
 
-The pedal comes from `AHB1` (0x160), the hybrid's brake booster.
-`CR_Ahb_StDep_mm` (bits 8–23, signed, 0.1 mm) is the pedal stroke:
+The pedal comes from `AHB1` (0x160), the hybrid's brake booster:
 
-- about 16 mm median while braking;
-- 3 mm or less in 99% of driving without braking;
-- above 3 mm, it agrees with the booster's active state 98% of the time while
-  moving.
+| Signal | Bits | Meaning |
+| --- | --- | --- |
+| `CF_Ahb_Act` | 4-5 | 2 and 3 while the car counts the brake as pressed |
+| `CR_Ahb_StDep_mm` | 8-23, signed, 0.1 mm | pedal stroke |
+
+Checked against 66 drives of 2026-10-10 to 12-31:
+
+- `CF_Ahb_Act` goes to 2 at a stroke of 5.1 mm (median of 3121 presses, 90% of
+  them between 3.9 and 7.5 mm) and back at 0.9 mm.
+- The stock cruise lets go 0.06 to 0.22 s after it. This was so all 32 times the
+  driver braked out of the cruise (two of them on 2027-01-01).
+- The released pedal reads 1 mm, and 3 mm or less in 99% of driving without
+  braking. A foot resting on it reads about 3.2 mm with `CF_Ahb_Act` at 0, and
+  the stock cruise stays on.
 
 Where each brake signal comes from and what it drives:
 
 ```mermaid
 flowchart LR
     braking["TCS13<br>DriverBraking<br>always 0 on K7"] -.-> pressed["brake_pressed"]
-    stroke["AHB1<br>pedal stroke<br>above 3 mm"] --> pressed
+    act["AHB1<br>CF_Ahb_Act<br>2 or 3"] --> pressed
+    stroke["AHB1<br>pedal stroke<br>above 3 mm"] --> touched["brake_touched"]
+    pressed --> touched
     stroke --> lights["brake_lights_on()"]
     light["TCS13<br>BrakeLight<br>AUTO HOLD"] --> lights
     pressed --> cruise["cruise estimate<br>cancelled, no<br>cruise buttons"]
+    touched --> hold["vision cruise<br>does not<br>speed up"]
     lights --> hud["kHudFlagBrakeLights"]
     classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
     classDef proc fill:#f6f8fa,stroke:#8b949e,color:#1f2328
     classDef external fill:#fff3e8,stroke:#f0883e,color:#1f2328
-    class braking,stroke,light external
-    class pressed,lights,cruise compute
+    class braking,act,stroke,light external
+    class pressed,touched,lights,cruise,hold compute
     class hud proc
 ```
 
@@ -136,10 +148,18 @@ flowchart LR
   is above 3 mm or TCS13 `BrakeLight` is set, that is, while the pedal is
   pressed or AUTO HOLD holds the car. `controlsd` publishes it as
   `kHudFlagBrakeLights`.
-- **Brake pressed.** `VehicleCanState::brake_pressed` is `DriverBraking` or a
-  stroke above 3 mm, so on this car it comes from AHB1. A press cancels the
-  fixed-cruise estimate, as the brake cancels the stock cruise, and vision
-  cruise sends no button while the pedal is down.
+- **Brake pressed.** `VehicleCanState::brake_pressed` is `DriverBraking` or
+  `CF_Ahb_Act` 2 or 3, so on this car it comes from AHB1, at the moment the
+  stock cruise sees the brake. A press cancels the fixed-cruise estimate, as the
+  brake cancels the stock cruise, and vision cruise sends no button while the
+  pedal is down.
+- **Brake touched.** `brake_touched` is a stroke above 3 mm. The stock cruise
+  goes on, so vision cruise still slows for a lead and only does not speed up.
+
+A touch counted as a press until 2027-01-01. On 2026-12-31 a foot resting on the
+pedal stopped the vision cruise but not the stock cruise. That held 69 km/h for
+another 15 s, and the gap to the lead went from 46 to 17 m until the driver
+braked.
 
 Until 2026-10-06 `brake_pressed` read only `DriverBraking`. The estimate
 survived the brake, and vision cruise kept pressing `SET-`/`RES+`, which
@@ -158,7 +178,8 @@ no DBC; it was found in the recordings of 61 drives:
 
 - All 36 presses of the main button toggled 0x04.
 - 0x08 rises about 0.2 s after `SET` and falls with the brake or the main
-  switch.
+  switch. It also falls by itself when the car has slowed to 28.6 km/h, as it
+  did twice on 2026-12-31.
 - With 0x08 and no button or pedal, the car holds its speed (a median change of
   0.0 km/h in 2 s). Without it, the car coasts down (-2.0 km/h).
 
@@ -184,8 +205,12 @@ press whether the car counted it:
 | --- | ---: | ---: |
 | Driver, December drives | 11 | 100% |
 | edgepilot, one frame every 10 ms for 50 ms (until 2026-12-31) | 442 | 63% |
+| edgepilot, repeated every millisecond for 40 ms (since 2026-12-31) | 892 | 70-80% |
 
-The rest was lost in runs of up to a minute, whatever the alive counter said.
+The last row is an estimate from how the car slowed and sped up in two drives,
+because the torque does not show single presses 0.2 s apart.
+
+The 37% were lost in runs of up to a minute, whatever the alive counter said.
 What fits: the hybrid controller reads the last `CLU11` it got every 10 ms and
 wants the button in two reads in a row. If the cluster's frame comes after ours
 and just before a read, every second read says "not pressed". The clocks of the
@@ -211,7 +236,16 @@ resume button 25 times in a row for the same reason. The real `pandad` was run
 on a fake Panda made from the firmware sources, and the frames that left it were
 read by this rule and three like it: 28-42% of the presses are lost the old way
 and 3-7% the new way, with about 1% counted twice. The repeats add 13 points to
-the bus load of 30% during a press. This has not been measured on the road yet.
+the bus load of 30% during a press.
+
+On the road 20 to 30% are still lost, and no longer in runs: each press by
+chance, whatever the alive counter or the time since the press before. So the
+rule above does not explain everything. The repeats do leave: during a press 2%
+of the cluster's own `CLU11` go missing, because two frames with the same id
+collide. That is four times as often as the old way, and between presses none
+do. The recordings cannot tell more, since they stamp what arrives only every
+10 ms. The vision cruise is built to live with the loss
+([Lead flow](lead-flow.md#road-test)).
 
 ## Body signals
 

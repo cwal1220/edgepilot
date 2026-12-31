@@ -475,7 +475,7 @@ TEST(K7Can, FixedCruiseSpeedEstimate) {
         << "유효한 SCC 설정 속도가 고정형 추정보다 우선한다";
 }
 
-// K7 HEV는 TCS13 DriverBraking이 늘 0이라 페달은 AHB1 스트로크로만 보인다. 예전에는 추정이 꺼지지 않아
+// K7 HEV는 TCS13 DriverBraking이 늘 0이라 제동은 AHB1 CF_Ahb_Act로만 보인다. 예전에는 추정이 꺼지지 않아
 // 비전 크루즈가 브레이크 뒤에도 SET-/RES+를 눌러 순정 크루즈를 다시 켰다.
 TEST(K7Can, Ahb1PedalCancelsFixedCruiseEstimate) {
     VehicleCanState vehicle;
@@ -484,9 +484,11 @@ TEST(K7Can, Ahb1PedalCancelsFixedCruiseEstimate) {
     ASSERT_TRUE(vehicle.cruise_active);
 
     std::array<uint8_t, 8> ahb1{};
+    set_signal_le(&ahb1, 4, 2, 2);     // CF_Ahb_Act 2
     set_signal_le(&ahb1, 8, 16, 165);  // 16.5 mm
     update_vehicle_can_state(&vehicle, kHyundaiAhb1Address, ahb1, ahb1.size(), kPowertrainBus, 2.0);
-    ASSERT_TRUE(vehicle.brake_pressed) << "AHB1 페달 16.5 mm는 제동이다";
+    ASSERT_TRUE(vehicle.brake_pressed) << "AHB1이 제동 중이라고 한다";
+    ASSERT_TRUE(vehicle.brake_touched);
     ASSERT_FALSE(vehicle.cruise_active) << "페달은 추정한 크루즈 작동을 끈다";
 
     const std::array<uint8_t, 8> tcs13{};  // DriverBraking 0
@@ -497,6 +499,7 @@ TEST(K7Can, Ahb1PedalCancelsFixedCruiseEstimate) {
     ASSERT_FALSE(vehicle.cruise_active) << "밟은 채 누른 RES는 크루즈를 켜지 않는다";
     release_cruise_button(&vehicle, 60.0f, false, 2.2);
 
+    set_signal_le(&ahb1, 4, 2, 1);
     set_signal_le(&ahb1, 8, 16, 20);  // 2 mm: 놓은 페달
     update_vehicle_can_state(&vehicle, kHyundaiAhb1Address, ahb1, ahb1.size(), kPowertrainBus, 2.3);
     ASSERT_FALSE(vehicle.brake_pressed);
@@ -504,6 +507,33 @@ TEST(K7Can, Ahb1PedalCancelsFixedCruiseEstimate) {
     update_clu11(&vehicle, 60.0f, 1, false, 2.4);
     ASSERT_TRUE(vehicle.cruise_active) << "놓은 뒤 RES는 다시 켠다";
     ASSERT_NEAR(cruise_set_speed_kph(vehicle), 64.0f, 0.001f) << "RES는 이전 목표 속도로 돌아간다";
+}
+
+// 페달에 발만 닿으면(2026-12-31 녹화의 3.2 mm) 순정 크루즈는 걸린 채다. 그때 우리만 끄면 차가 속도를 지킨 채 앞차에
+// 다가간다. 차가 제동으로 보면(CF_Ahb_Act 2·3) 끈다.
+TEST(K7Can, ATouchedPedalDoesNotCancelTheCruise) {
+    for (const uint32_t braking : {2U, 3U}) {
+        VehicleCanState vehicle;
+        update_clu11(&vehicle, 72.0f, 2, false, 1.0);
+        release_cruise_button(&vehicle, 72.0f, false, 1.1);
+        std::array<uint8_t, 8> ahb1{};
+        const auto pedal = [&](uint32_t act, uint32_t stroke_tenth_mm, double now_s) {
+            set_signal_le(&ahb1, 4, 2, act);
+            set_signal_le(&ahb1, 8, 16, stroke_tenth_mm);
+            update_vehicle_can_state(&vehicle, kHyundaiAhb1Address, ahb1, ahb1.size(), kPowertrainBus, now_s);
+        };
+        pedal(0, 9, 2.0);
+        ASSERT_FALSE(vehicle.brake_touched);
+        pedal(0, 32, 2.1);
+        ASSERT_TRUE(vehicle.brake_touched);
+        ASSERT_FALSE(vehicle.brake_pressed);
+        ASSERT_TRUE(vehicle.cruise_active) << "발만 닿으면 크루즈는 그대로다";
+        pedal(1, 32, 2.2);
+        ASSERT_TRUE(vehicle.cruise_active) << "CF_Ahb_Act 1은 제동이 아니다";
+        pedal(braking, 50, 2.3);
+        ASSERT_TRUE(vehicle.brake_pressed);
+        ASSERT_FALSE(vehicle.cruise_active) << braking;
+    }
 }
 
 // 메인 스위치가 꺼진 채 누른 SET은 조향만 켠다. 순정 크루즈가 걸렸는지는 0x595가 알린다: 꺼져 있는데 작동 중으로 보면
