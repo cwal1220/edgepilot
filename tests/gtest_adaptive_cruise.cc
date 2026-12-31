@@ -63,9 +63,28 @@ struct Vehicle {
         previous_driver_button = button;
     }
     // K7 HEV의 순정 크루즈(2026-12-31 실측, docs/lead-flow.md의 How the stock cruise answers): 설정과의 차이에 비례해 최대 초당
-    // 3.85 km/h로 답한다. 가속은 천천히만 세지고 힘은 1.38초 늦게 따라간다. strength가 1보다 작으면 그만큼 약한 차다.
+    // 3.85 km/h로 답한다. 설정보다 조금 빠를 때는 거의 타력으로만 준다. 가속은 천천히만 세지고 힘은 1.38초 늦게 따라간다.
+    // strength가 1보다 작으면 그만큼 약한 차다.
+    static float answer_kph_s(float distance_kph) {
+        if (distance_kph >= 0.0f) return 3.85f * std::tanh(0.288f * distance_kph / 3.85f);
+        constexpr std::array<std::array<float, 2>, 11> kSlow = {{{0.0f, 0.0f},
+                                                                 {1.0f, 0.11f},
+                                                                 {2.0f, 0.25f},
+                                                                 {3.0f, 0.43f},
+                                                                 {4.5f, 0.5f},
+                                                                 {6.0f, 1.19f},
+                                                                 {8.5f, 1.66f},
+                                                                 {12.5f, 2.74f},
+                                                                 {20.0f, 3.49f},
+                                                                 {30.0f, 3.78f},
+                                                                 {200.0f, 3.85f}}};
+        size_t i = 1;
+        while (i + 1 < kSlow.size() && -distance_kph > kSlow[i][0]) ++i;
+        const float part = (-distance_kph - kSlow[i - 1][0]) / (kSlow[i][0] - kSlow[i - 1][0]);
+        return -(kSlow[i - 1][1] + part * (kSlow[i][1] - kSlow[i - 1][1]));
+    }
     void pull(float dt_s, float strength = 1.0f) {
-        const float wanted_kph_s = strength * 3.85f * std::tanh(0.288f * (set_speed_kph - cluster_speed_kph) / 3.85f);
+        const float wanted_kph_s = strength * answer_kph_s(set_speed_kph - cluster_speed_kph);
         ask_kph_s += std::fmin(1.13f * dt_s, std::fmax(-7.2f * dt_s, wanted_kph_s - ask_kph_s));
         accel_kph_s += (ask_kph_s - accel_kph_s) * dt_s / 1.38f;
         filled_mps2 += (downhill_mps2 - filled_mps2) * dt_s / 1.4f;
@@ -634,7 +653,7 @@ TEST(AdaptiveCruise, ADriverSetWhileSlowingLowersTheMaximumFromTheCurrentSpeed) 
     road.driver_button = 2;
     road.run(0.12);
     road.driver_button = 0;
-    EXPECT_NEAR(road.output.maximum_speed_kph, std::fmin(98.0f, speed_kph - 2.0f), 0.5f);
+    EXPECT_NEAR(road.output.maximum_speed_kph, std::fmin(98.0f, speed_kph - 2.0f), 1.1f);  // 버튼 칸 단위
     road.run(3.0);
     road.lead_kph = 0.0f;
     road.run(60.0);
@@ -705,6 +724,27 @@ TEST(AdaptiveCruise, AWeakCarStaysUnderControl) {
     EXPECT_LE(highest_kph, 110.0f);
     EXPECT_LE(highest_set, 160.0f);
     EXPECT_NEAR(vehicle.cluster_speed_kph, 100.0f, 4.0f);
+}
+
+// 앞차 뒤에서 줄였다가 앞차가 떠나면 운전자가 정한 바로 그 속도로 돌아온다. 추정에 버튼 한 칸보다 작은 끝수가 남으면
+// 천장보다 2 km/h 느린 채 멈춘다.
+TEST(AdaptiveCruise, TheReturnEndsAtTheDriversSpeed) {
+    for (const auto &[maximum_kph, slow_kph] :
+         {std::array<float, 2>{60.0f, 40.0f}, {80.0f, 40.0f}, {80.7f, 57.0f}, {96.3f, 40.0f}, {100.0f, 63.0f}}) {
+        Road road(maximum_kph);
+        road.gap_m = 50.0f;
+        road.lead_kph = maximum_kph / 1.066f;
+        while (road.lead_kph > slow_kph / 1.066f) {  // 앞차가 초당 1.5 km/h씩 줄인다
+            road.lead_kph -= 0.15f;
+            road.run(0.1);
+        }
+        road.run(25.0);
+        ASSERT_LT(road.vehicle.cluster_speed_kph, slow_kph + 5.0f) << maximum_kph << " " << slow_kph;
+        road.lead_kph = 0.0f;
+        road.run(75.0);
+        EXPECT_NEAR(road.vehicle.set_speed_kph, maximum_kph, 0.1f) << maximum_kph << " " << slow_kph;
+        EXPECT_NEAR(road.vehicle.cluster_speed_kph, maximum_kph, 0.6f) << maximum_kph << " " << slow_kph;
+    }
 }
 
 // 앞차가 떠난 뒤 RES+가 15초 동안 하나도 안 닿아도, 닿기 시작하면 천장으로 돌아간다.
@@ -973,8 +1013,8 @@ TEST(AdaptiveCruise, DriverResumeKeepsTheMaximumAndSetLowersIt) {
             vehicle.pull(0.01f);
         }
         const float expected_kph = buttons[0] == 1 ? 100.0f : slowed_kph;
-        EXPECT_NEAR(output.maximum_speed_kph, expected_kph, 4.0f) << buttons[0] << buttons[1] << buttons[2];
-        EXPECT_NEAR(vehicle.cluster_speed_kph, expected_kph, 4.0f) << buttons[0] << buttons[1] << buttons[2];
+        EXPECT_NEAR(output.maximum_speed_kph, expected_kph, 4.5f) << buttons[0] << buttons[1] << buttons[2];
+        EXPECT_NEAR(vehicle.cluster_speed_kph, expected_kph, 4.5f) << buttons[0] << buttons[1] << buttons[2];
     }
 }
 
@@ -1451,7 +1491,7 @@ TEST(AdaptiveCruise, TheSetSpeedStaysAsFarAsTheStrengthAllows) {
             slowest_kph_s = std::fmin(slowest_kph_s, vehicle.accel_kph_s);
             fastest_kph_s = std::fmax(fastest_kph_s, vehicle.accel_kph_s);
         }
-        EXPECT_LE(farthest_below, distance_kph + 2.1f) << strength;
+        EXPECT_LE(farthest_below, distance_kph + 3.1f) << strength;  // 타력으로 가는 1 km/h를 더 벌린다
         EXPECT_LE(farthest_above, distance_kph + 2.1f) << strength;
         EXPECT_NEAR(-slowest_kph_s, strength, 0.35f * strength) << strength;
         EXPECT_NEAR(fastest_kph_s, strength, 0.35f * strength) << strength;
@@ -1516,7 +1556,7 @@ TEST(AdaptiveCruise, AHillDoesNotPileUpResumePresses) {
         }
         highest_kph = std::fmax(highest_kph, vehicle.cluster_speed_kph);
     }
-    EXPECT_LE(highest_kph, 113.0f);
+    EXPECT_LE(highest_kph, 114.0f);
     EXPECT_NEAR(vehicle.cluster_speed_kph, 100.0f, 3.0f);
 }
 

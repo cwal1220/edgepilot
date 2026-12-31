@@ -313,11 +313,17 @@ its set speed is from the current speed, and it slows by regenerative braking:
 - **The formula.** 3.85 · tanh(0.288 · distance / 3.85) km/h per second, both
   ways. The answer comes 1.4 s late, and a speed-up builds at only 0.3 m/s³. For
   moments the car slowed at 1.4 m/s².
+- **A little too fast, it only coasts.** On a level road the car loses just 0.1
+  to 0.15 m/s² while it is 2 to 5 km/h over the set speed. From 6 km/h over, the
+  motor brakes about as the table says.
 - **Fit.** Fed with nothing but the presses, this model follows the recorded
   speed within 0.4 to 1.5 km/h (RMS) over 12 to 60 s in 9 of 11 stretches. On a
-  hill of 6% it was 2.0 km/h off. In one stretch the car slowed from 86 to
-  68 km/h and came back without any button, pedal or brake (4.3 km/h off). That
-  one is unexplained.
+  hill of 6% it was 2.0 km/h off.
+- **It can overdo it.** In the last stretch (4.3 km/h off) a speed-up from 35 to
+  80 km/h ran past the set speed. The moment the car was 5 km/h over, the motor
+  began to brake, and it let go so slowly that the car sank to 12 km/h under the
+  set speed and came back by itself 15 s later. Nobody touched a button or a
+  pedal. This happened once.
 - **A held speed is the set speed.** In 27 minutes of stock cruise with only the
   driver's buttons, the speed held still for 2 s in 72% of the time, and 98% of
   that was within 1.8 km/h of the set speed. The vision cruise reads the set
@@ -376,15 +382,16 @@ stock cruise model above, with the leads recorded in 58 drives (13.7 h, 8 runs):
 
 | | Before | Presses arrive | New rules only | Both |
 | --- | ---: | ---: | ---: | ---: |
-| The driver has to brake, times per hour | 220 | 165 | 75 | 37 |
-| Time closer than 1 s to the lead | 20% | 15% | 7% | 4% |
-| Time under 4 s to contact while closing | 6.1% | 4.7% | 2.9% | 1.7% |
-| Back within 30 s | 58% | 78% | 62% | 90% |
-| Back within 60 s | 67% | 92% | 78% | 96% |
-| Set speed estimate more than 6 km/h wrong | 17% | 2% | 17% | 2% |
-| Time more than 5 km/h over the driver's speed | 0.1% | 0% | 0% | 0% |
-| Slowing with no lead there, seconds per hour | 9 | 15 | 24 | 38 |
-| Button presses per hour | 1870 | 1720 | 3980 | 3370 |
+| The driver has to brake, times per hour | 251 | 190 | 76 | 41 |
+| Time closer than 1 s to the lead | 22% | 17% | 7% | 4% |
+| Time under 4 s to contact while closing | 6.6% | 5.3% | 3.1% | 1.8% |
+| Back within 30 s | 61% | 82% | 66% | 88% |
+| Back within 60 s | 71% | 94% | 79% | 96% |
+| Within 1 km/h of the driver's speed, 40 s after a lead | 65% | 77% | 82% | 93% |
+| Set speed estimate more than 6 km/h wrong | 16% | 2% | 16% | 2% |
+| Time more than 5 km/h over the driver's speed | 0% | 0% | 0.1% | 0% |
+| Slowing with no lead there, seconds per hour | 5 | 8 | 21 | 32 |
+| Button presses per hour | 1930 | 1750 | 4010 | 3460 |
 
 - **The driver has to brake** when the gap falls under 0.6 s or 4 m, or the time
   to contact under 2.5 s, and the cruise put the car there. City traffic that
@@ -397,9 +404,9 @@ stock cruise model above, with the leads recorded in 58 drives (13.7 h, 8 runs):
 - **The driver as a yardstick.** In the same recordings the driver was closer
   than 1 s 11% of the time and under 4 s to contact 1.1% of it. The driver
   slowed harder than 0.6 m/s² for 83 s per hour, and the new cruise does for
-  222 s.
-- **On a slope** of 5 to 6% all the way, up or down, the driver has to brake 160
-  to 280 times per hour before and 22 to 63 times after. The car stays within
+  212 s.
+- **On a slope** of 5 to 6% all the way, up or down, the driver has to brake 175
+  to 333 times per hour before and 23 to 67 times after. The car stays within
   8 km/h over the driver's speed.
 - **The price** is that stronger hand, nearly twice as many presses, and more
   slowing with no lead there, three quarters of it in the 5 s after a real lead
@@ -407,7 +414,7 @@ stock cruise model above, with the leads recorded in 58 drives (13.7 h, 8 runs):
 - **If the car counted every press twice**, it would swing about 5 km/h around
   the driver's speed. Nothing in the recordings suggests that it does.
 - **If the car answered differently**, 40% weaker or 50% stronger or 60% later
-  than measured, the figures would stay about the same (31 to 38 times per hour
+  than measured, the figures would stay about the same (33 to 44 times per hour
   in the first row).
 - **Not driven yet.**
 

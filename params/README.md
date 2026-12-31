@@ -159,6 +159,9 @@ The rules of the button decision are code constants (`adaptive_cruise.cc`):
   - An acceleration that the estimate cannot explain gives the set speed away
     sooner, while the car still speeds up or slows down
     ([how exactly](../docs/lead-flow.md#how-the-stock-cruise-answers)).
+  - The estimate moves by whole presses only, so that the car ends exactly at
+    the driver's speed. Once a settled speed has confirmed it and no button has
+    been pressed since, it takes 2.5 km/h, not 1.5, to change it.
   - Presses that did not reach the car show up this way, and are repeated:
     `SET-` at once, `RES+` after 5 s, 10 s and then every 30 s, but at most
     three times on a climb. Without a lead, a descent makes `SET-` wait like
