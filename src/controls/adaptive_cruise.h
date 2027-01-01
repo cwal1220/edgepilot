@@ -88,6 +88,7 @@ private:
         float retried_kph = 0.0f;
         int retried_button = 0;
         int retries = 0;
+        float slope_kph = 0.0f;  // 비탈에서 그렇게 고친 폭의 합(kMostOnSlopeKph까지)
         double driver_press_s = -1.0;  // 운전자가 마지막으로 누른 시각. 그 뒤 kDriverSettleS는 자동 명령을 쉰다
         int reanchor_button = 0;       // 실측을 기다리는 운전자 버튼. 0이면 없다
         // 누르고 있는 버튼과 남은 프레임

@@ -510,6 +510,7 @@ struct Road {
     float lead_accel_mps2 = 0.0f;  // 모델이 말하는 앞차 가속
     int driver_button = 0;
     bool brake_touched = false;
+    float strength = 1.0f;  // 순정이 모델보다 약하거나 센 정도
     int camera_delay = 0;  // 카메라가 차간과 우리 속도를 이만큼(틱) 늦게 본다
     int speed_missing_ticks = 0;  // 이만큼 휠 속도가 없다(NaN)
     std::array<std::array<float, 2>, 100> seen{};
@@ -539,7 +540,7 @@ struct Road {
             if (speed_missing_ticks > 0) vehicle.over_read = std::nanf(""), --speed_missing_ticks;
             output = tick(&controller, input, &vehicle);
             vehicle.over_read = over_read;
-            vehicle.pull(0.01f);
+            vehicle.pull(0.01f, strength);
             gap_m += (lead_kph - vehicle.wheel_kph()) / 3.6f * 0.01f;
             if (lead_kph > 0.0f) smallest_gap_m = std::fmin(smallest_gap_m, gap_m);
             highest_kph = std::fmax(highest_kph, vehicle.cluster_speed_kph);
@@ -759,26 +760,28 @@ TEST(AdaptiveCruise, ATouchedBrakeStillSlowsButDoesNotSpeedUp) {
     EXPECT_NEAR(road.vehicle.cluster_speed_kph, 80.0f, 2.1f) << "발을 떼면 원래 속도로 돌아간다";
 }
 
-// 세게 줄이는 도중 변속으로 모터 제동이 1.3초 끊겨도, 그만큼 SET-가 안 세인 것으로 보지 않는다. 그러면 설정이 더 내려가
-// 앞차와 맞춘 뒤에도 한참 더 느려진다. 추정은 버튼 네 개(8 km/h)까지만 올라간다.
-TEST(AdaptiveCruise, AGearChangeWhileBrakingIsNotALostPress) {
-    Road road(100.0f);
-    road.gap_m = 70.0f;
-    road.lead_kph = 60.0f;
-    road.run(6.0);
-    ASSERT_LT(road.vehicle.accel_kph_s, -3.0f);
-    float raised_kph = 0.0f;
-    for (int i = 0; i < 600; ++i) {
-        const float estimate_kph = road.output.commanded_speed_kph;
-        if (i < 130) road.vehicle.accel_kph_s = std::fmax(road.vehicle.accel_kph_s, -1.8f);
-        road.run(0.01);
-        raised_kph = std::fmax(raised_kph, road.output.commanded_speed_kph - estimate_kph);
+// 세게 줄이는 도중 변속으로 모터 제동이 1.3초 끊기면 SET- 몇 개가 안 세인 것으로 보고 더 누르므로, 변속이 없을 때보다 더
+// 느려진다. 그 폭은 8 km/h까지고, 곧 앞차 속도로 돌아온다.
+TEST(AdaptiveCruise, AGearChangeWhileBrakingCostsAFewKph) {
+    float lowest_kph[2] = {100.0f, 100.0f};
+    for (const bool shift : {false, true}) {
+        Road road(100.0f);
+        road.gap_m = 80.0f;
+        road.lead_kph = 65.0f;
+        road.run(5.0);
+        ASSERT_LT(road.vehicle.accel_kph_s, -2.5f);
+        for (int i = 0; i < 3000; ++i) {
+            if (shift && i < 130) road.vehicle.accel_kph_s = std::fmax(road.vehicle.accel_kph_s, -1.8f);
+            road.run(0.01);
+            lowest_kph[shift] = std::fmin(lowest_kph[shift], road.vehicle.wheel_kph());
+        }
+        EXPECT_GT(road.smallest_gap_m, 8.0f) << shift;
+        EXPECT_NEAR(road.vehicle.wheel_kph(), 65.0f, 3.0f) << shift;
     }
-    EXPECT_LE(raised_kph, 8.1f);
+    EXPECT_GT(lowest_kph[1], lowest_kph[0] - 8.0f);
 }
 
-// 줄이는 도중 SET- 열 개가 한꺼번에 안 세여도 다시 눌러 계속 줄인다. 차가 요구보다 약하게 줄고 있으면 추정이 낮아도 RES+를
-// 누르지 않는다.
+// 줄이는 도중 SET- 열 개가 한꺼번에 안 세여도 다시 눌러 계속 줄인다.
 TEST(AdaptiveCruise, ManyLostPressesWhileBrakingDoNotStopTheBraking) {
     Road road(100.0f);
     road.gap_m = 75.0f;
@@ -796,6 +799,25 @@ TEST(AdaptiveCruise, ManyLostPressesWhileBrakingDoNotStopTheBraking) {
     }
     road.run(20.0);
     EXPECT_GT(road.smallest_gap_m, 8.0f);
+}
+
+// 줄이는 도중 SET- 일곱 개가 안 세여 추정이 실제보다 낮으면, 목표가 추정 위로 올라와도 차가 아직 덜 줄고 있는 동안에는 RES+를
+// 누르지 않는다.
+TEST(AdaptiveCruise, TheSetSpeedIsNotRaisedWhileTheCarSlowsTooLittle) {
+    Road road(80.0f);
+    road.gap_m = 55.0f;
+    road.lead_kph = 50.0f;
+    road.run(5.0);
+    road.vehicle.set_speed_kph += 14.0f;
+    for (int i = 0; i < 1000; ++i) {
+        const float set_kph = road.vehicle.set_speed_kph;
+        road.run(0.01);
+        const bool near = road.gap_m < 5.0f + 1.8f * road.vehicle.wheel_kph() / 3.6f;
+        if (near && road.vehicle.wheel_kph() > 56.0f) {
+            ASSERT_LE(road.vehicle.set_speed_kph, set_kph) << i;
+        }
+    }
+    EXPECT_GT(road.smallest_gap_m, 15.0f);
 }
 
 // 버튼 두 개가 안 세여도(4 km/h) 가감속만으로는 드러나지 않는다. 그 차이가 이어지면 세기에서 빼 원하는 차간을 지킨다.
@@ -849,7 +871,7 @@ TEST(AdaptiveCruise, AMissingWheelSpeedIsNotAStandingLead) {
     }
 }
 
-// 순정이 우리 버튼을 넷 중 하나꼴로 안 세면 길게 줄이는 동안 추정이 실제 설정보다 한참 낮아진다. 추정으로는 이미 한계만큼
+// 순정이 우리 버튼을 셋 중 하나꼴로 안 세면 길게 줄이는 동안 추정이 실제 설정보다 한참 낮아진다. 추정으로는 이미 한계만큼
 // 벌렸어도 차가 요구보다 약하게 줄면 더 누른다.
 TEST(AdaptiveCruise, PressesGoOnWhenTheEstimateIsAtTheStrengthLimit) {
     Road road(110.0f);
@@ -863,6 +885,24 @@ TEST(AdaptiveCruise, PressesGoOnWhenTheEstimateIsAtTheStrengthLimit) {
     }
     road.run(15.0);
     EXPECT_GT(road.smallest_gap_m, 20.0f);
+}
+
+// 버튼은 다 세였는데 차가 모델보다 약한 것이면, 누를수록 실제 설정만 낮아져 앞차보다 한참 느려진다. 끼어든 앞차와 벌어지기
+// 시작하면 더 누르지 않는다.
+TEST(AdaptiveCruise, AWeakStockCruiseIsNotPushedFarUnderTheLead) {
+    Road road(100.0f);
+    road.strength = 0.8f;
+    road.gap_m = 20.0f;
+    road.lead_kph = 95.0f / 1.066f;
+    float lowest_kph = 100.0f, farthest_below_kph = 0.0f;
+    for (int i = 0; i < 4000; ++i) {
+        road.run(0.01);
+        lowest_kph = std::fmin(lowest_kph, road.vehicle.cluster_speed_kph);
+        farthest_below_kph =
+            std::fmax(farthest_below_kph, road.output.commanded_speed_kph - road.vehicle.set_speed_kph);
+    }
+    EXPECT_GT(lowest_kph, 78.0f);
+    EXPECT_LE(farthest_below_kph, 6.1f) << "추정에 없는 SET-";
 }
 
 // 추정이 바닥(30 km/h)에 닿은 채 SET-가 여러 개 안 세이면, 추정을 더 내릴 수 없어도 계속 눌러 앞차를 따른다.
@@ -1770,6 +1810,22 @@ TEST(AdaptiveCruise, AHillDoesNotPileUpResumePresses) {
     }
     EXPECT_LE(highest_kph, 118.0f);
     EXPECT_NEAR(vehicle.cluster_speed_kph, 100.0f, 3.0f);
+}
+
+// 앞차가 오르막에서 사라지고 RES+가 한동안 안 세여도, 세 번 고친 뒤에 멈추지 않고 비탈 위에서 원래 속도로 돌아온다.
+TEST(AdaptiveCruise, LostPressesOnAClimbDoNotKeepTheCarSlow) {
+    Road road(100.0f);
+    road.gap_m = 50.0f;
+    road.lead_kph = 70.0f;
+    road.vehicle.downhill_mps2 = -0.5f;
+    road.run(40.0);
+    road.lead_kph = 0.0f;
+    road.run(2.0);
+    road.vehicle.drop_every = 1;
+    road.run(18.0);
+    road.vehicle.drop_every = 0;
+    road.run(120.0);
+    EXPECT_NEAR(road.vehicle.cluster_speed_kph, 100.0f, 3.0f);
 }
 
 // RES+ 한 번이 1.2 km/h인 차는 추정이 앞서가 천장 아래에 멈춘다. 멈춘 속도로 추정을 고쳐 한 스텝 안쪽까지 올라가고,

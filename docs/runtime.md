@@ -312,7 +312,8 @@ The processes are described in the order data passes through them.
   use it
 - adjusts the stock fixed-speed cruise setting with rate-limited
   `SET-`/`RES+` CLU11 pulses from the vision lead distance and relative speed
-  (`modeld`'s lead track when it has one, see [Lead flow](lead-flow.md)):
+  (`modeld`'s lead track and the model's lead speed, see
+  [Lead flow](lead-flow.md#which-lead-to-trust)):
   - only while the stock cruise is engaged
     ([Stock cruise state](k7-panda-port.md#stock-cruise-state))
   - the driver's SET speed is the maximum; a later SET- lowers it, RES+ does not

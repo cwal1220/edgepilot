@@ -211,6 +211,10 @@ function readControl(at, flags, bytes) {
 
 const ageOf = (now, stamp) => stamp ? Number(now - stamp) / 1e9 : Infinity;
 
+// 모델이 본 앞차의 상대 속도(m/s). 모델은 자차 속도도 영상으로 짐작하므로 앞차 속도를 휠 속도(wheel)가 아니라 모델이 짐작한
+// 자차 속도(ego, planNow)와 견준다. 비전 크루즈와 같은 식이다(controls_tick.cc model_relative_speed_mps).
+export const modelRelative = (lead, ego, wheel) => ego > 3 ? wheel * (lead / ego - 1) : lead - wheel;
+
 // controlsd가 없거나 낡았을 때 scene()이 쓰는 제어 상태(readControl의 꼴)
 const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false, laneless: false, paused: false,
                     braking: false, output: 0, speedKph: NaN, desired: NaN, actual: NaN, alert: 0,
@@ -250,7 +254,7 @@ function scene(model, control, now, history = []) {
   const seen = lead && lead.probability >= LEAD_PROBABILITY && Number.isFinite(lead.x) && Number.isFinite(lead.speed);
   const flow = seen && shown.flow && Number.isFinite(shown.flow.rate) && Number.isFinite(shown.flow.x) ? shown.flow : null;
   const track = seen && shown.track && Number.isFinite(shown.track.x) && Number.isFinite(shown.track.relative) ? shown.track : null;
-  const raw = seen ? {x: lead.x - RADAR_TO_CAMERA, relative: Number.isFinite(speed) ? lead.speed - speed : null} : null;
+  const raw = seen ? {x: lead.x - RADAR_TO_CAMERA, relative: Number.isFinite(speed) ? modelRelative(lead.speed, shown.planNow, speed) : null} : null;
   const x = track ? track.x - RADAR_TO_CAMERA : raw && raw.x, relative = track ? track.relative : raw && raw.relative;
   return {
     modelAge, controlAge, stale: modelAge > MODEL_STALE_S,

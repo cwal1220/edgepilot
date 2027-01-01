@@ -69,14 +69,15 @@ constexpr float kConfirmedErrorKph = 2.5f;
 constexpr double kEngageDipS = 2.5;
 // 추정이 속도에서 이보다 떨어져 있는데도 차가 멎어 있으면 버튼이 닿지 않은 것이라, 새로 눌러도 처음부터 다시 세지 않는다.
 constexpr float kAwayKph = 3.0f;
-// 버튼이 안 닿은 것으로 보고 다시 누르기까지 기다리는 시간: 두 번째는 5초, 세 번째는 10초, 그 뒤는 30초마다. 몇십 초씩
-// 이어서 안 세이기도 하지만, 차가 못 따라오는 것이면 실제 설정만 한없이 멀어진다. 중력이 막는 비탈에서는 세 번까지만
-// 한다. 차가 추정한 속도나 지난번보다 빠른 속도에 멎거나, 반대쪽으로 고치거나, 1분이 지나면 처음부터 다시 센다. SET-는
-// 앞차 없이 가는 내리막에서만 기다린다.
+// 버튼이 안 닿은 것으로 보고 다시 누르기까지 기다리는 시간: 두 번째는 5초, 세 번째는 10초, 그 뒤는 30초마다. 차가 못
+// 따라오는 것이면 누를수록 실제 설정만 멀어지기 때문이다. 그래서 중력이 막는 비탈에서는 모두 합쳐 kMostOnSlopeKph(km/h)까지만
+// 고친다. 평지에서 차가 추정한 속도나 지난번보다 빠른 속도에 멎거나 1분이 지나면 처음부터 다시 센다. 횟수는 반대쪽으로 고쳐도
+// 다시 센다. SET-는 앞차 없이 가는 내리막에서만 기다린다.
 constexpr int kQuickRetries = 2;
 constexpr double kQuickRetryS = 5.0;
 constexpr double kSlowRetryS = 30.0;
 constexpr double kForgetRetriesS = 60.0;
+constexpr float kMostOnSlopeKph = 38.0f;
 // 노면 기울기(중력 성분, m/s²)가 이보다 크면 멎은 속도를 이만큼 더 오래 본 뒤에 믿는다: 순정이 못 버티는 것이면 그사이
 // 속도가 흘러간다.
 constexpr float kFlatRoadMps2 = 0.35f;
@@ -105,11 +106,13 @@ constexpr float kMostHiddenKph = 8.0f;
 constexpr float kStartSteps = 3.0f;
 constexpr double kSmallErrorS = 3.0;
 constexpr float kFirmKphPerS = 1.5f;
-// 추정을 더 내릴 수 없는데 차가 덜 줄면, 안 세인 SET-가 있어 실제 설정이 더 높은 것이다. 추정은 두고 이 간격(s)으로 SET-를
-// 더 누른다. 바닥(30 km/h)에서는 요구보다 이만큼(km/h/s) 약할 때 누른다: 바닥에 있는 순정은 SET-를 흘려버린다(2026-12-31
-// 운전자 시험 23번). 세기의 한계만큼 벌렸을 때는 그 설정에서 나올 힘보다 이만큼 약할 때 누른다.
+// 추정을 더 내릴 수 없는데 차가 덜 줄면 안 세인 SET-가 있는 것으로 보고, 추정은 둔 채 이 간격(s)으로 SET-를 더 누른다.
+// 바닥(30 km/h)에서는 요구보다 이만큼(km/h/s) 약할 때 누른다: 바닥에 있는 순정은 SET-를 흘려버린다(2026-12-31 운전자 시험
+// 23번). 세기의 한계만큼 벌렸을 때는 그 설정에서 나올 힘보다 이만큼 약하고 아직 앞차보다 kClosingMps(m/s) 넘게 빠를 때만
+// 누른다: 다 세였는데 차가 약한 것이면 누를수록 앞차보다 한참 느려진다.
 constexpr double kExtraIntervalS = 0.5;
 constexpr float kTooWeakKphPerS = 0.5f;
+constexpr float kClosingMps = 1.0f;
 
 float minimum_speed_kph(bool speed_unit_mph) {
     return speed_unit_mph ? kMinimumCruiseSpeedMph * kMphToKph : kMinimumCruiseSpeedKph;
@@ -387,7 +390,10 @@ void AdaptiveCruiseController::correct_estimate(const AdaptiveCruiseInput &input
         s.confirmed_s = input.now_s;
     const bool answered = s.confirmed_s > s.retried_s || (flat && tick.holding && input.cluster_speed_kph >
                                                                                   s.retried_kph + 0.5f * tick.step_kph);
-    if (answered || (flat && input.now_s - s.retried_s > kForgetRetriesS)) s.retries = 0;
+    if (answered || (flat && input.now_s - s.retried_s > kForgetRetriesS)) {
+        s.retries = 0;
+        s.slope_kph = 0.0f;
+    }
     if (real_kph < 0.0f) return;
     if (s.confirmed_s > s.last_press_s && !(flat && tick.holding)) {
         stock_.restart(speed_trend_);
@@ -401,10 +407,11 @@ void AdaptiveCruiseController::correct_estimate(const AdaptiveCruiseInput &input
     // 지난번에 고친 뒤 아직 누르지 않았으면 되풀이가 아니라 같은 어긋남을 마저 읽는 것이다
     const bool pressed_since = s.last_press_s > s.retried_s;
     if (pressed_since && (button == kCruiseButtonResume || (gravity && !tick.lead_valid))) {
-        if (gravity && s.retries > kQuickRetries) return;
+        if (gravity && s.slope_kph + std::fabs(off_kph) > kMostOnSlopeKph) return;
         const double wait_s = s.retries > kQuickRetries ? kSlowRetryS : kQuickRetryS * s.retries;
         if (input.now_s - s.retried_s < wait_s) return;
         ++s.retries;
+        if (gravity) s.slope_kph += std::fabs(off_kph);
     }
     s.retried_button = button;
     s.retried_s = input.now_s;
@@ -502,7 +509,8 @@ int AdaptiveCruiseController::pace_buttons(const AdaptiveCruiseInput &input, con
         const bool at_floor = s.commanded_speed_kph < tick.minimum_kph + band_kph &&
                               input.cluster_speed_kph > tick.minimum_kph + 2.0f * tick.step_kph &&
                               accel_kph_per_s > wanted_kph_per_s + kTooWeakKphPerS;
-        const bool at_limit = above_kph < tick.step_kph - down_kph && stock_.differs_kph_per_s > kTooWeakKphPerS;
+        const bool at_limit = above_kph < tick.step_kph - down_kph && stock_.differs_kph_per_s > kTooWeakKphPerS &&
+                              input.ego_speed_kph / 3.6f > lead_.speed_mps + kClosingMps;
         const bool extra_set = too_weak && (at_floor || at_limit) && since_press_s >= kExtraIntervalS;
         const bool wants_set = extra_set || (error_kph <= -band_kph && above_kph > -down_kph &&
                                              accel_kph_per_s > -tick.slowdown_limit_kph_per_s);

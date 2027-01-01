@@ -335,8 +335,8 @@ Libraries `control_core` and `controls`, process `controlsd`.
   - The cruise controller dead-reckons the car's set speed per session (this
     car does not report it), counts the driver's buttons, corrects the estimate
     from the car's movement, continues the last session after `RES`, and
-    paces SET-/RES+ pulses from the vision lead (`modeld`'s lead track when it
-    has one) and the learned cluster/wheel speed ratio.
+    paces SET-/RES+ pulses from the vision lead (`modeld`'s lead track and the
+    model's lead speed) and the learned cluster/wheel speed ratio.
   - Behind a lead it looks 2 s ahead with a model of the stock cruise, which
     answers late, and puts the set speed as far from the car's speed as the
     wanted strength needs ([Lead flow](lead-flow.md#how-it-follows)).

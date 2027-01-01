@@ -40,6 +40,10 @@ reference here is a linear fit of the model's own lead distance over ±2 s:
 - Its slope is 0.3-0.5, so it reports about half the closing speed.
 - The vision cruise therefore slows down late for a slower lead.
 
+That was the driving model of October 2026, set against the wheel speed. The
+models since 2026-12-26 do better ([Which lead to
+trust](#which-lead-to-trust)).
+
 The image expansion of the lead's rear is a direct measurement:
 
 - a scale ratio s over a window of T seconds gives the expansion rate
@@ -167,50 +171,77 @@ flowchart TB
   distance as a grey bar across the lane, and a card of both over time
   ([BEV tab](runtime-options.md#bev-tab)).
 
-### The vision cruise takes the track
+### Which lead to trust
 
-`controlsd` gives the vision cruise the track's distance and relative speed
-whenever the track has a value (`observe_cruise_lead`), mixed with the model's
-own speed for [far leads](#far-leads). Whether there is a lead
-at all is still the model's call, through its 0.5 probability threshold. The
-departure alert keeps the model's lead: it has to be quick, and at a standstill
-the model's lead is already steady (about 3 cm per frame).
+Three things measure the lead, and the `LEAD` card of the
+[BEV tab](runtime-options.md#bev-tab) shows all of them:
+
+- **The model** gives a distance and the lead's own speed.
+- **The flow** gives only a relative speed, for leads up to 80 m.
+- **The track** fuses the model's distance with the flow.
+
+The vision cruise takes the track's distance and the average of two relative
+speeds, the track's and the model's (`observe_cruise_lead`). Whether there is a
+lead at all is still the model's call, through its 0.5 probability threshold.
+The departure alert keeps the model's lead: it has to be quick, and at a
+standstill the model's lead is already steady (about 3 cm per frame).
 
 ```mermaid
 flowchart LR
     lead["ModelState.lead<br>probability ≥ 0.5"] --> observe["observe_cruise_lead"]
+    plan["ModelState.plan<br>the model's own<br>ego speed"] --> observe
     track["ModelState.lead_track"] --> observe
     observe --> cruise["vision cruise<br>distance, relative speed"]
     lead --> alert["departure alert<br>model's own lead"]
     classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
-    class lead,track,observe,cruise,alert compute
+    class lead,plan,track,observe,cruise,alert compute
 ```
 
-### Far leads
+**Behind a standing lead the truth is known.** The way that is still to go, by
+the wheels, plus the gap at the end is the distance, and the car's own speed is
+the closing speed. In 30 such approaches (drives of 2026-12-26 to 2027-01-01,
+the wheel speed raised by 1.8% to match GPS):
 
-The model's lead distance wanders by 10 m and more within a few seconds when the
-lead is far away. The track takes that for movement. On 2027-01-01 a truck drove
-about 90 km/h some 90 m ahead; the track's speed fell to 14 km/h, and the car
-slowed from 100 to 87 km/h for nothing. The model's own lead speed stayed at
-86 km/h. But it tells only a part of a real closing speed, and less the farther
-the lead.
-
-Against the slope of the lead's place on the road over 6 s (59 drives, 8000
-samples):
-
-| Lead distance | 20-30 m | 30-40 m | 40-50 m | 50-60 m | 60-80 m | 80-110 m |
+| Distance to a standing lead | 5-10 m | 10-20 m | 20-30 m | 30-40 m | 40-50 m | 50-80 m |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Error of the track's speed (RMS), m/s | 0.7 | 0.8 | 1.1 | 1.5 | 2.0 | 2.5 |
-| Of the model's own | 1.1 | 1.4 | 1.8 | 2.2 | 2.4 | 2.4 |
-| Of the average of the two | 0.7 | 0.9 | 1.1 | 1.4 | 1.6 | 1.6 |
-| Closing speed the track tells | 90% | 93% | 100% | 102% | 108% | 98% |
-| The model | 81% | 81% | 81% | 62% | 52% | 39% |
+| Model's distance, error (RMS), m | 0.5 | 1.1 | 1.8 | 2.1 | 2.2 | 2.6 |
+| Track's distance | 0.5 | 1.0 | 1.4 | 1.9 | 1.6 | 2.4 |
+| Track's speed, error (RMS), m/s | 0.5 | 0.7 | 0.7 | 1.1 | 1.4 | 2.1 |
+| Flow's speed | 0.7 | 0.9 | 1.0 | 1.5 | 1.7 | 2.0 |
+| Model's speed | 0.1 | 0.3 | 0.4 | 0.7 | 0.8 | 0.7 |
+| Average of track and model | 0.3 | 0.4 | 0.5 | 0.8 | 0.9 | 1.3 |
 
-So the vision cruise takes the average of the two from 50 m on, the track alone
-up to 40 m, and a mix in between. In the [simulation](#road-test) it then
-presses 5% less and comes within 4 s of contact a fifth less often. The model's
-speed alone brought no more. A slower filter for far leads took away the
-needless slowing, too, but the driver had to brake more often.
+Both distances read 3 to 4% short on average, on the safe side.
+
+**Behind a moving lead** the reference is the slope of its place on the road
+over 6 s (27 000 moments in 9 of these drives). It is made from the model's
+distance, so it favours the track:
+
+| Relative speed, error (RMS), m/s | 5-15 m | 15-25 m | 25-40 m | 40-60 m | 60-80 m | 80-110 m |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Track | 0.6 | 0.5 | 0.8 | 1.1 | 2.0 | 3.0 |
+| Flow | 0.6 | 0.7 | 1.3 | 2.2 | 4.4 | |
+| Model, against the wheel speed | 1.1 | 0.9 | 1.3 | 1.9 | 2.4 | 2.9 |
+| Model, against its own ego speed | 0.6 | 0.5 | 0.9 | 1.4 | 2.2 | 2.8 |
+| Average of track and model | 0.5 | 0.4 | 0.6 | 1.0 | 1.6 | 1.9 |
+
+- **The model's own ego speed.** The model is not told how fast the car goes. It
+  guesses that from the pictures and is off by up to 2 m/s, and its lead speed
+  is off by the same. So its lead speed is set against its own guess, read from
+  the first 0.35 s of the plan: relative speed = wheel speed · (lead speed /
+  guess - 1). openpilot does nearly the same for a lead without radar. Until
+  2027-01-01 edgepilot subtracted the wheel speed, which doubled the error close
+  by.
+- **Why both.** The track tells 85-96% of a real closing speed but is 0.6 s late
+  and shakes: the model's distance wanders by 10 m within seconds when the lead
+  is far, and the track takes that for movement. The model is 0.25 s late and
+  steady but tells only 58-83%. The average tells 74-89%.
+- **What it is worth.** In the [simulation](#road-test) the car presses 11% less
+  than with the track's speed alone, slows harder than 0.6 m/s² 10% less often
+  and swings 4% less. The driver has to brake as often.
+- **An example.** On 2027-01-01 a truck drove about 90 km/h some 90 m ahead. The
+  track's speed fell to 14 km/h, and the car slowed from 100 to 87 km/h for
+  nothing. With the average it slows to 95.
 
 ## Evidence
 
@@ -420,7 +451,10 @@ flowchart LR
   add up, and the estimate ends up 20 km/h under the real set speed. Then it
   says that the car is already told to slow as hard as allowed, or to 30 km/h,
   while the car slows too little. It keeps the estimate and goes on pressing
-  `SET-` every 0.5 s until the car answers.
+  `SET-` every 0.5 s until the car answers. At the strength limit it does so
+  only while the car is still more than 1 m/s faster than the lead: if the
+  presses did count and the car is just weak, more of them would only make it
+  sink far under the lead.
 
 A search over set speeds with a cost for gap, speed and acceleration over the
 next 4 to 14 s was tried instead. It swung more and pressed more.
@@ -488,30 +522,31 @@ version of that day swings like the real car:
 | Speed swing (standard deviation), km/h | Real car | Simulated, then | Simulated, now |
 | --- | ---: | ---: | ---: |
 | 14:54 to 16:00 in the recording | 6.5 | 5.3 | 3.4 |
-| 1:02 to 2:02 | 3.7 | 3.5 | 3.0 |
-| 12:48 to 13:31 | 3.9 | 3.6 | 1.9 |
+| 1:02 to 2:02 | 3.7 | 3.5 | 2.7 |
+| 12:48 to 13:31 | 3.9 | 3.6 | 1.8 |
 
 With the leads recorded in 59 drives (14.1 h, average of the seven models):
 
 | | Driver | 2026-12-30 | 2026-12-31 | Now |
 | --- | ---: | ---: | ---: | ---: |
-| The driver has to brake, times per hour | | 52 | 18 | 14 |
-| Time closer than 1 s to the lead | 11% | 6.3% | 1.9% | 1.5% |
-| Time under 4 s to contact while closing | 1.2% | 3.1% | 1.4% | 0.9% |
+| The driver has to brake, times per hour | | 50 | 16 | 13 |
+| Time closer than 1 s to the lead | 11% | 6.6% | 1.9% | 1.6% |
+| Time under 4 s to contact while closing | 1.2% | 3.4% | 1.6% | 1.3% |
 | Speed swing behind a lead (RMS), km/h | 2.1 | 1.0 | 2.2 | 1.7 |
-| Speed swing behind a steady lead, km/h | 1.3 | 0.8 | 1.9 | 1.3 |
-| Time slowing harder than 0.6 m/s² | 2.4% | 0% | 4.1% | 3.4% |
+| Speed swing behind a steady lead, km/h | 1.3 | 0.9 | 2.0 | 1.5 |
+| Time slowing harder than 0.6 m/s² | 2.4% | 0% | 4.2% | 3.3% |
 | Gap to the lead (median) | 1.8 s | 2.6 s | 2.6 s | 3.0 s |
-| Back within 30 s | 38% | 18% | 53% | 64% |
-| Set speed estimate more than 4.5 km/h wrong | | 27% | 15% | 13% |
-| Time more than 5 km/h over the driver's speed | 0% | 0.2% | 0.3% | 0% |
-| Slowing with no lead there, seconds per hour | 149 | 2 | 21 | 26 |
-| Button presses per hour | | 1260 | 3140 | 3180 |
+| Back within 30 s | 38% | 17% | 55% | 61% |
+| Set speed estimate more than 4.5 km/h wrong | | 27% | 15% | 12% |
+| Time more than 5 km/h over the driver's speed | 0% | 0% | 0.3% | 0% |
+| Slowing with no lead there, seconds per hour | 149 | 2 | 22 | 25 |
+| Button presses per hour | | 1260 | 3150 | 3000 |
 
 - **The driver has to brake** when the gap falls under 0.6 s or 4 m, or the time
-  to contact under 2.5 s, and the cruise put the car there. The driver then
-  drives as recorded and switches the cruise on again once there is room. City
-  traffic that stops is in the recordings.
+  to contact under 2.5 s, and the cruise put the car there. This is judged by
+  how the lead's place on the road moves, not by the speed the cruise is given.
+  The driver then drives as recorded and switches the cruise on again once there
+  is room. City traffic that stops is in the recordings.
 - **Swing** is the part of the speed with periods of 3 to 28 s. A steady lead
   swings less than 1.3 km/h itself.
 - **Back** means within 3 km/h of the driver's speed, counting the returns that
@@ -521,7 +556,7 @@ With the leads recorded in 59 drives (14.1 h, average of the seven models):
 - **The price** is a gap that is 0.4 s longer in the median, because the car
   does not hurry after a lead that speeds up.
 - **A lead that brakes** from steady following by 20 to 50 km/h, at 2 to
-  5 km/h per second: the driver has to step in 20% of the time, not 59%.
+  5 km/h per second: the driver has to step in 21% of the time, not 57%.
 - **Random approaches.** From the same start behind 4000 made-up leads, the
   driver has to brake in 14% of them, not 26%.
 - **If the world differs.** With no presses lost, 10% or 45%, with a quarter or
@@ -530,7 +565,10 @@ With the leads recorded in 59 drives (14.1 h, average of the seven models):
   the speed swings less, in all 17 cases. Not everything improves in all of
   them: with 45% lost the estimate is more than 8.5 km/h off 8% of the time, not
   5%, and with every press counted twice the car is more than 2 km/h too fast
-  14% of the time, not 11%.
+  14% of the time, not 10%.
+- **A weak stock cruise.** If it slows by only 0.7 m/s², as with a full battery
+  on a descent, the car sinks up to 22 km/h under the lead (90% of the
+  approaches), not 17, and falls farther behind.
 - **Not driven yet.**
 
 The version of 2026-12-31 drove once more on 2027-01-01 01:10, at night, with
@@ -539,9 +577,9 @@ to this drive, so it tests the simulation and what is new:
 
 | The 12 minutes | Real car | Simulated, then | Simulated, now |
 | --- | ---: | ---: | ---: |
-| Speed swing behind leads (RMS, 4 minutes), km/h | 2.5 | 2.3 | 1.7 |
+| Speed swing behind leads (RMS, 4 minutes), km/h | 2.5 | 2.3 | 1.5 |
 | Mean speed behind them, km/h | 80.7 | 82.8 | 83.4 |
-| Time slowing harder than 0.6 m/s² | 2.1% | 2.0% | 0.9% |
+| Time slowing harder than 0.6 m/s² | 2.1% | 2.0% | 0.6% |
 
 - **The formula** for the stock cruise explains this drive better than the one
   of 2026-12-31 in each of the four stretches with our presses.
@@ -549,10 +587,10 @@ to this drive, so it tests the simulation and what is new:
   1.6 km/h off (RMS), not 1.8.
 - **The brake.** The driver pressed it twice, and both times the stock cruise
   let go 0.1 s after the car's own brake signal.
-- **Two new faults** showed: slowing for the noise of [far
-  leads](#far-leads), and a quarter of the presses lost, not a tenth. In a long
-  slow-down that made the car stop pressing too early
-  ([How it follows](#how-it-follows)).
+- **Two new faults** showed: slowing for the noise in the speed of a far lead
+  ([Which lead to trust](#which-lead-to-trust)), and a quarter of the presses
+  lost, not a tenth. In a long slow-down that made the car stop pressing too
+  early ([How it follows](#how-it-follows)).
 
 An earlier drive, 2026-10-12--22-37-07-989, had the cruise on for only 54 s. The
 lead sat 80-100 m away and its probability flickered. `modeld` starts the track
@@ -579,8 +617,8 @@ wrong by about 6 m/s (RMS), so such a lead counts only after 1.5 s.
   - A constant-acceleration variant that placed the flow at its window's centre
     overshot.
 - **Far leads.** At 40-60 m the board's rate still correlates only 0.42 at night
-  and 0.38 in the day. Beyond 80 m the vision cruise sees two thirds of a real
-  closing speed.
+  and 0.38 in the day. Beyond 60 m the vision cruise sees three quarters of a
+  real closing speed.
 - **Near leads.** The lead track does not use the flow rate while its distance
   is under 5 m.
 - **Dropouts.** A single frame with the lead probability under 0.5 ends the

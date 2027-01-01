@@ -2,7 +2,6 @@
 
 #include "car/hyundai_can.h"
 #include "common/model_output.h"
-#include "common/utils_math.h"
 #include "common/utils_time.h"
 #include "learners/localizer_inputs.h"
 
@@ -19,11 +18,9 @@ namespace {
 constexpr uint64_t kAlertModelTimeoutNs = 500'000'000ULL;
 constexpr uint64_t kMaxCanRxAgeNs = 100'000'000ULL;
 constexpr double kRadarLeadTimeoutS = 0.5;  // SCC11 레이더 앞차
-// 앞차 추적의 상대 속도는 모델 거리를 미분한 값이라 먼 앞차에서 크게 흔들린다: 60 m 너머에서는 모델 거리가 몇 초에 걸쳐
-// 10 m씩 오간다. 거기서는 모델이 직접 본 속도와의 평균이 가장 맞는다(docs/lead-flow.md의 Far leads). 이 거리(m)부터 섞어
-// kTrackHalfM 너머에서는 반씩 쓴다.
-constexpr float kTrackOnlyM = 40.0f;
-constexpr float kTrackHalfM = 50.0f;
+// 모델이 짐작한 자차 속도는 plan의 처음 0.35초(kEgoPlanIdx까지)에서 읽는다. 이보다(m/s) 느리면 앞차 속도와의 비를 믿지 않는다.
+constexpr int kEgoPlanIdx = 6;
+constexpr float kMinModelEgoMps = 3.0f;
 
 // 배치는 신선함(valid 포함)을 본 뒤에 들어오고, 프레임 수는 큐에서 꺼낼 때 이미 묶였다.
 void apply_can_batch(const CanBatch &batch, double now_s, VehicleCanState *vehicle) {
@@ -61,23 +58,29 @@ VisionLead observe_vision_lead(const ModelState &model, uint64_t now_ns, float e
     return lead;
 }
 
-// 비전 크루즈의 앞차. modeld의 앞차 추적(model/lead_tracker: 모델 거리와 광류 확대율을 섞은 값)이 있으면
-// 거리와 상대 속도를 그것으로 바꾼다. 모델 거리는 프레임마다 0.6~1.6 m 흔들리고 상대 속도는 25 m 밖에서
-// 실제의 절반쯤만 읽는데, 추적은 흔들림을 1/4 안팎으로 줄이고 접근 속도를 기울기 0.8로 읽는다(대신 0.35초
-// 늦다, docs/lead-flow.md). 쓸지 말지(확률 문턱)는 모델 앞차 그대로 정한다. 출발 알림은 늦으면 안
-// 되고 정차 중 모델 앞차가 이미 고르므로 observe_vision_lead를 그대로 쓴다.
-VisionLead observe_cruise_lead(VisionLead lead, const LeadTrackState &track) {
-    if (lead.signal_valid && track.valid != 0 && std::isfinite(track.distance_m) &&
-        std::isfinite(track.relative_speed_mps)) {
-        lead.distance_m = track.distance_m - kRadarToCameraDistanceM;
-        float relative_speed_mps = track.relative_speed_mps;
-        if (std::isfinite(lead.relative_speed_mps)) {  // 자차 속도를 모르면 모델 쪽은 NaN이다
-            const float model_share =
-                0.5f * clamp_float((track.distance_m - kTrackOnlyM) / (kTrackHalfM - kTrackOnlyM), 0.0f, 1.0f);
-            relative_speed_mps += model_share * (lead.relative_speed_mps - relative_speed_mps);
-        }
-        lead.relative_speed_mps = relative_speed_mps;
-    }
+// 모델이 본 앞차의 상대 속도(m/s). 모델은 속도를 받지 않고 영상으로 짐작하므로 자차 속도를 1~2 m/s씩 틀리고, 모델 앞차
+// 속도도 같은 만큼 틀린다. 그래서 휠 속도를 빼지 않고 모델이 짐작한 자차 속도와의 비를 휠 속도에 곱한다(서 있는 앞차는 비가
+// 0이라 어느 쪽이 틀려도 맞는다).
+float model_relative_speed_mps(const ModelState &model, float ego_speed_mps) {
+    const IpcPoint &from = model.plan[0], &to = model.plan[kEgoPlanIdx];
+    const float model_ego_mps = std::hypot(to.x - from.x, to.y - from.y) / (model_t_idx(kEgoPlanIdx) - model_t_idx(0));
+    if (!(model_ego_mps > kMinModelEgoMps)) return model.lead.velocity - ego_speed_mps;
+    return ego_speed_mps * (model.lead.velocity / model_ego_mps - 1.0f);
+}
+
+// 비전 크루즈의 앞차. 거리는 modeld의 앞차 추적(model/lead_tracker: 모델 거리와 광류 확대율을 섞은 값)이고, 추적이 없으면
+// 모델 거리다. 상대 속도는 추적과 모델의 평균이다: 추적은 크기가 맞지만 0.6초 늦고 멀수록 흔들리며, 모델은 빠르고 고르지만
+// 다가가는 속도를 덜 말한다(docs/lead-flow.md의 Which lead to trust). 쓸지 말지(확률 문턱)는 모델 앞차 그대로 정한다. 출발
+// 알림은 늦으면 안 되고 정차 중 모델 앞차가 이미 고르므로 observe_vision_lead를 그대로 쓴다.
+VisionLead observe_cruise_lead(VisionLead lead, const ModelState &model, float ego_speed_mps) {
+    if (!lead.signal_valid) return lead;
+    lead.relative_speed_mps = model_relative_speed_mps(model, ego_speed_mps);
+    const LeadTrackState &track = model.lead_track;
+    if (track.valid == 0 || !std::isfinite(track.distance_m) || !std::isfinite(track.relative_speed_mps)) return lead;
+    lead.distance_m = track.distance_m - kRadarToCameraDistanceM;
+    lead.relative_speed_mps = std::isfinite(lead.relative_speed_mps)
+                                  ? 0.5f * (lead.relative_speed_mps + track.relative_speed_mps)
+                                  : track.relative_speed_mps;  // 자차 속도를 모른다
     return lead;
 }
 
@@ -390,7 +393,7 @@ ControlState ControlsTick::update(double now_s, uint64_t now_ns) {
     const VisionLead lead = observe_vision_lead(model_, now_ns, ego_speed_mps);
     alert_input_ = make_alert_input(now_s, vehicle_, last_result_, model_, model_updated_, lead, ego_speed_mps);
     cruise_input_ = make_adaptive_input(now_s, vehicle_, last_result_, panda_, model_updated_,
-                                        observe_cruise_lead(lead, model_.lead_track), ego_speed_kph);
+                                        observe_cruise_lead(lead, model_, ego_speed_mps), ego_speed_kph);
     adaptive_cruise_ = adaptive_cruise_controller_.update(cruise_input_);
 
     if (adaptive_cruise_.command_button != 0) {

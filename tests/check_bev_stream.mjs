@@ -19,7 +19,7 @@ const browser = {
 for (const [name, value] of Object.entries(browser)) {
   Object.defineProperty(globalThis, name, {value, configurable: true});
 }
-const {BevStream} = await import("../scripts/web_console/static/bev_data.js");
+const {BevStream, modelRelative} = await import("../scripts/web_console/static/bev_data.js");
 
 const S = 1_000_000_000n, NOTHING = new Uint8Array(0);
 let shown = null, said = null;
@@ -33,6 +33,11 @@ stream.frame(NOTHING, NOTHING, 1010n * S);
 check(shown.stale && said.text.startsWith("bev.model_stalled"), "until it is old");
 stream.frame(NOTHING, NOTHING, 5n * S);
 check(stream.model === null && shown.camera === null && said.text.startsWith("bev.no_model"), "a reboot drops the last boot's model");
+
+// 모델은 자차 속도도 짐작한다: 앞차와 자차를 둘 다 10 % 빠르게 보아도 상대 속도는 휠 속도로 -2 m/s다
+check(Math.abs(modelRelative(19.8, 22, 20) + 2) < 1e-6, "the model's lead speed is compared with the model's own ego speed");
+check(modelRelative(0, 22, 20) === -20, "a standing lead comes at the wheel speed");
+check(modelRelative(18, NaN, 20) === -2 && modelRelative(1, 0, 2) === -1, "without a plan speed it is compared with the wheel speed");
 
 if (failures) throw new Error(`${failures} failed`);
 say("all passed");

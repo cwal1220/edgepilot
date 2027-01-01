@@ -594,9 +594,9 @@ TEST(ControlsTick, CruiseTakesTheLeadTrackAndTheAlertTheModelLead) {
     EXPECT_FALSE(tick.cruise_input().vision_lead_valid);
 }
 
-// 추적의 상대 속도는 모델 거리를 미분한 값이라 먼 앞차에서 크게 흔들린다. 50 m 너머에서는 모델이 직접 본 속도와의 평균을
-// 쓴다. 거리는 멀어도 추적 것이다.
-TEST(ControlsTick, CruiseAveragesTheTwoSpeedsOfAFarLead) {
+// 비전 크루즈가 받는 상대 속도는 추적과 모델의 평균이다. 모델은 자차 속도도 짐작하므로 모델 앞차 속도는 휠 속도가 아니라
+// 모델이 짐작한 자차 속도(plan의 처음)와 견준다: 모델이 둘 다 10 % 빠르게 보아도 상대 속도는 맞다. 거리는 추적 것이다.
+TEST(ControlsTick, CruiseAveragesTheTrackedAndTheModelledSpeed) {
     ControlParams params;
     ControlsTick tick(params, false, std::string(), std::string());
     const uint64_t now_ns = 2'000'000'000ULL;
@@ -605,23 +605,33 @@ TEST(ControlsTick, CruiseAveragesTheTwoSpeedsOfAFarLead) {
     tick.on_can_batch(k7_batch(in, now_ns), now_ns, 2.0);
     ModelState model = straight_model(now_ns);
     model.lead.valid = 1;
-    model.lead.velocity = 22.0f;  // 자차보다 2 m/s 빠르다
+    model.lead.x = 63.0f;
     model.lead.probability = 0.9f;
     model.lead_track.valid = 1;
-    model.lead_track.relative_speed_mps = -10.0f;
-    const auto speed_at = [&](float distance_m) {
-        model.lead.x = distance_m + 3.0f;
-        model.lead_track.distance_m = distance_m;
+    model.lead_track.distance_m = 60.0f;
+    const auto relative_speed = [&](float model_ego_mps, float lead_mps, float track_mps) {
+        for (int i = 0; i < kTrajectorySize; ++i) model.plan[i].x = model_ego_mps * model_t_idx(i);
+        model.lead.velocity = lead_mps;
+        model.lead_track.relative_speed_mps = track_mps;
         tick.on_model(model);
         tick.update(2.0, now_ns);
-        EXPECT_FLOAT_EQ(tick.cruise_input().vision_lead_distance_m, distance_m - kRadarToCameraDistanceM);
+        EXPECT_FLOAT_EQ(tick.cruise_input().vision_lead_distance_m, 60.0f - kRadarToCameraDistanceM);
         return tick.cruise_input().vision_lead_relative_speed_mps;
     };
-    EXPECT_FLOAT_EQ(speed_at(20.0f), -10.0f);
-    EXPECT_FLOAT_EQ(speed_at(40.0f), -10.0f) << "여기까지는 추적만 쓴다";
-    EXPECT_NEAR(speed_at(45.0f), -7.0f, 0.05f);
-    EXPECT_NEAR(speed_at(50.0f), -4.0f, 0.05f) << "여기부터 평균이다";
-    EXPECT_NEAR(speed_at(95.0f), -4.0f, 0.05f);
+    EXPECT_NEAR(relative_speed(20.0f, 18.0f, -2.0f), -2.0f, 0.05f);
+    EXPECT_NEAR(relative_speed(22.0f, 19.8f, -2.0f), -2.0f, 0.05f) << "둘 다 10 % 빠르게 본다";
+    EXPECT_NEAR(relative_speed(22.0f, 0.0f, -20.0f), -20.0f, 0.05f) << "서 있는 앞차";
+    EXPECT_NEAR(relative_speed(20.0f, 18.0f, -10.0f), -6.0f, 0.05f) << "추적과 모델의 평균";
+    EXPECT_NEAR(relative_speed(0.0f, 18.0f, -4.0f), -3.0f, 0.05f) << "plan이 서 있으면 휠 속도를 뺀다";
+    EXPECT_NEAR(relative_speed(std::nanf(""), 18.0f, -4.0f), -3.0f, 0.05f);
+
+    model.lead_track.valid = 0;  // 추적이 없으면 모델 것만
+    for (int i = 0; i < kTrajectorySize; ++i) model.plan[i].x = 22.0f * model_t_idx(i);
+    model.lead.velocity = 19.8f;
+    tick.on_model(model);
+    tick.update(2.0, now_ns);
+    EXPECT_FLOAT_EQ(tick.cruise_input().vision_lead_distance_m, 63.0f - kRadarToCameraDistanceM);
+    EXPECT_NEAR(tick.cruise_input().vision_lead_relative_speed_mps, -2.0f, 0.05f);
 }
 
 // Lane 모드 모델: 차 양옆 1.75 m의 차선 둘과 직진 plan.

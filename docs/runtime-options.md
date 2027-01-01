@@ -433,12 +433,15 @@ the bottom.
   - A `LEAD` card shows, over the last 20 s (its title folds the charts away,
     remembered in that browser):
     - the distance and the relative speed of the track (green), the model's
-      own (grey) and the flow's (cyan, speed only);
+      own (grey, its speed against the model's own idea of the car's speed) and
+      the flow's (cyan, speed only);
     - the trend of the model's distance (amber): a straight line over ±2 s,
       so it ends 2 s back;
     - its badge, the time to contact.
 
-  The vision cruise takes the track. The departure alert keeps the model's lead.
+  The vision cruise takes the track's distance and the average of the track's
+  and the model's speed ([why](lead-flow.md#which-lead-to-trust)). The departure
+  alert keeps the model's lead.
 - **Departure card.** While the car stands in D, a card shows the departure
   alert's inputs (`departure_alert.cc`):
   - the 2 s gas press probability against the 0.3 that fires it, with its last

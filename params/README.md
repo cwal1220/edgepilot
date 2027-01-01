@@ -165,9 +165,9 @@ The rules of the button decision are code constants (`adaptive_cruise.cc`):
     the driver's speed. Once a settled speed has confirmed it and no button has
     been pressed since, it takes 2.5 km/h, not 1.5, to change it.
   - Presses that did not reach the car show up this way, and are repeated:
-    `SET-` at once, `RES+` after 5 s, 10 s and then every 30 s, but at most
-    three times on a climb. Without a lead, a descent makes `SET-` wait like
-    this, too.
+    `SET-` at once, `RES+` after 5 s, 10 s and then every 30 s, but on a climb
+    by 38 km/h in total at most: a car that cannot hold its speed there must not
+    pile up presses. Without a lead, a descent makes `SET-` wait like this, too.
   - None of it counts until 3 s after the accelerator is released: the driver's
     pedal is not the set speed.
 - If the steering or the vision cruise stops in the middle of a slow-down, the
@@ -177,8 +177,9 @@ The rules of the button decision are code constants (`adaptive_cruise.cc`):
   driver's.
 - The set speed cannot go under 30 km/h, nor farther under the car than the
   strength allows. If the car slows less than it should while the estimate is
-  there, presses were lost, and `SET-` goes on every 0.5 s. At 30 the stock
-  cruise ignored it 23 times in the driver's test of 2026-12-31.
+  there, and still closes in on the lead, presses were lost, and `SET-` goes on
+  every 0.5 s. At 30 the stock cruise ignored it 23 times in the driver's test
+  of 2026-12-31.
 - The driver's speed is the speed at `SET`, also when `SET` is pressed while on
   the accelerator. `SET-` lowers it to one step below the car's speed or the
   current set speed, whichever is higher,
