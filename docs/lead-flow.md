@@ -496,17 +496,22 @@ flowchart LR
   sideways at the speed before the slow-down, or the model wants to lose 15 km/h
   within 10 s beyond its own slowing. In a bend the car follows the plan,
   otherwise it goes as slow as the model meant to go while it showed the cause.
-  Without a cause it slows by 2 km/h per second and by 10 km/h at most.
+  Without a cause it slows by 2 km/h per second and to about 10 km/h below the
+  speed at which it began, at most. A slow-down on the way back counts from the
+  same speed, so that passing wishes do not add up.
   In 176 minutes without a curve the path showed such a bend 0.01% of the time,
   and in 55 minutes of calm driving the model wanted to lose 15 km/h 1% of it.
 - **In a curve** the car keeps its speed until the road straightens or the model
   wants to go faster.
-- **Coming back.** The set speed stays within 3 km/h of the fastest speed the
-  model plans, and 1 km/h more for every second in which the model does not want
-  to slow down. Without that the speed went up and down where the model wants to
-  go a little slower than the driver.
+- **Coming back.** Until the car is back at the driver's speed, the set speed
+  stays within 3 km/h of the fastest speed the model plans, and 1 km/h more for
+  every second in which the model does not want to slow down. Without that the
+  speed went up and down where the model wants to go a little slower than the
+  driver. `RES+` on the way back ends it: the driver wants to be there sooner.
 - **The driver decides.** The plan is ignored while the accelerator is pressed,
-  and for 10 s after `RES+` in the middle of a slow-down.
+  and for 10 s after `RES+` in the middle of a slow-down, unless `SET-` follows.
+  A `RES+` before the car has lost 2 km/h is no refusal: the driver cannot have
+  felt the slow-down yet.
 - **At a red light the car does not stop.** It slows to 30 km/h; the driver does
   the rest.
 
@@ -526,7 +531,7 @@ seven models of the stock cruise and 25% of the presses lost (medians):
 | Sideways acceleration in 12 sharp curves, m/s² | 3.5 | 4.7 | 3.8 |
 | The same, 35 curves of earlier drives | 2.5 | 3.2 | 2.7 |
 | The driver has to brake behind leads, times per hour | | 12 | 8 |
-| Back within 30 s after a lead has left | 22% | 76% | 42% |
+| Back within 30 s after a lead has left | 22% | 76% | 38% |
 
 - **The drives.** The rules were made with the drives since 2026-12-26 (5.5 h,
   the current models). The earlier ones, 2026-12-02 to 12-25, ran older models

@@ -525,7 +525,8 @@ struct Road {
     std::vector<Slow> slows;
     float way_m = 0.0f, usual_kph = 0.0f, lowest_kph = 1000.0f;
     float carry_on = 1.0f;  // 까닭이 없어도 지금 줄고 있는 대로 더 줄이려는 정도(1 = 잰 것)
-    bool model_silent = false, gas = false;
+    bool model_silent = false, gas = false, braking = false;
+    bool cruise = true;  // 순정 크루즈가 걸려 있다
     std::function<float(float)> plan_error;  // 시각(s) -> 계획 속도의 오차(m/s)
     RoadPlan plan;
     AdaptiveCruiseOutput output;
@@ -565,6 +566,37 @@ struct Road {
         }
         return road;
     }
+    void press(int button, double seconds = 0.15) {
+        driver_button = button;
+        run(seconds);
+        driver_button = 0;
+        run(0.01);
+    }
+    // 길게 누르면 그동안 차가 계속 줄거나 빨라지고, 뗀 순간의 속도가 설정 속도가 된다.
+    void hold(int button, float end_kph) {
+        driver_button = button;
+        for (int i = 0; i < 3000 && (button == 1) == (vehicle.cluster_speed_kph < end_kph); ++i) {
+            run(0.01);
+            vehicle.set_speed_kph = vehicle.cluster_speed_kph + (button == 1 ? 20.0f : -20.0f);
+        }
+        driver_button = 0;
+        vehicle.set_speed_kph = vehicle.cluster_speed_kph;
+        run(0.01);
+    }
+    // 브레이크를 밟아 줄인 뒤 RES로 다시 건다. 순정은 누르고 0.15초 뒤에 걸리므로 그때도 버튼은 눌려 있다.
+    void brake_and_resume(float end_kph, double press_s) {
+        braking = true;
+        cruise = vehicle.cruise_on = false;
+        for (int i = 0; i < 3000 && vehicle.cluster_speed_kph > end_kph; ++i) run(0.01);
+        braking = false;
+        run(0.5);
+        driver_button = 1;
+        run(0.15);
+        cruise = true;
+        run(press_s - 0.15);
+        driver_button = 0;
+        run(0.01);
+    }
     void run_to(float place_m) {
         for (int i = 0; i < 12000 && way_m < place_m; ++i) run(0.01);
     }
@@ -585,11 +617,15 @@ struct Road {
             if (input.vision_lead_updated) plan = make_plan();
             input.road = plan;
             input.gas_pressed = gas;
+            input.cruise_active = cruise;
+            input.brake_pressed = braking;
             const float over_read = vehicle.over_read;
             if (speed_missing_ticks > 0) vehicle.over_read = std::nanf(""), --speed_missing_ticks;
             output = tick(&controller, input, &vehicle);
             vehicle.over_read = over_read;
-            vehicle.pull(0.01f, strength);
+            if (cruise) vehicle.pull(0.01f, strength);
+            if (!cruise) vehicle.accel_kph_s = 0.0f;
+            if (braking) vehicle.cluster_speed_kph -= 0.08f;
             gap_m += (lead_kph - vehicle.wheel_kph()) / 3.6f * 0.01f;
             way_m += vehicle.wheel_kph() / 3.6f * 0.01f;
             lowest_kph = std::fmin(lowest_kph, vehicle.cluster_speed_kph);
@@ -2094,18 +2130,58 @@ TEST(AdaptiveCruise, AWishWithoutACauseIsFollowedByTenAtMost) {
     EXPECT_LT(road.vehicle.wheel_kph(), 57.0f);
 }
 
-// 모델이 운전자보다 조금 느리게 가려는 길에서는 그 가까이에 머문다. 줄였다가 상한까지 도로 올리기를 되풀이하지 않는다.
-TEST(AdaptiveCruise, ALowerWishOfTheModelDoesNotMakeASawTooth) {
-    for (const float wish_kph : {62.0f, 68.0f}) {
-        Road road(80.0f, follow_model());
-        road.slows = {{road.way_m + 250.0f, road.way_m + 9000.0f, wish_kph, 0.0f}};
-        road.run(30.0);
-        road.lowest_kph = 1000.0f;
-        road.highest_kph = 0.0f;
-        road.run(60.0);
-        EXPECT_LT(road.highest_kph - road.lowest_kph, 6.0f) << wish_kph;
-        EXPECT_LT(road.highest_kph, wish_kph * 1.066f + 6.0f) << wish_kph;
+// 신호에서 크게 줄었다가 돌아가는 도중 까닭 없이 다시 줄이게 되면, 그 10 km/h는 돌아온 속도에서 다시 센다.
+TEST(AdaptiveCruise, AfterALightTheTenCountFromTheNewSlowdown) {
+    Road road(80.0f, follow_model());
+    const float line_m = road.way_m + 300.0f;
+    road.slows = {{line_m, line_m + 1.0f, 0.0f, 0.0f}};
+    while (road.vehicle.cluster_speed_kph > 45.0f) road.run(0.01);
+    road.slows.clear();
+    while (road.vehicle.cluster_speed_kph < 66.0f && road.now_s < 100.0) road.run(0.1);
+    road.lowest_kph = 1000.0f;
+    for (int i = 0; i < 6; ++i) {
+        road.slows = {{road.way_m + 60.0f, road.way_m + 9000.0f, road.vehicle.wheel_kph() - 12.0f, 0.0f}};
+        road.run(6.0);
+        road.slows.clear();
+        road.run(4.0);
     }
+    EXPECT_GT(road.lowest_kph, 52.0f);
+}
+
+// 모델이 운전자보다 조금 느리게 가려는 길에서는 그 가까이에 머문다. 줄였다가 천장까지 도로 올리기를 되풀이하지 않는다. 앞차 뒤에서
+// 느리게 가다가 그 길을 만나도 그렇다.
+TEST(AdaptiveCruise, ALowerWishOfTheModelDoesNotMakeASawTooth) {
+    for (const bool behind_a_lead : {false, true}) {
+        for (const float maximum_kph : {80.0f, 100.0f}) {
+            for (const float wish_kph : {52.0f, 62.0f, 68.0f}) {
+                Road road(maximum_kph, follow_model());
+                if (behind_a_lead) road.gap_m = 60.0f, road.lead_kph = 42.0f;
+                road.run(behind_a_lead ? 30.0 : 0.0);
+                road.lead_kph = 0.0f;
+                road.slows = {{road.way_m + 250.0f, road.way_m + 9000.0f, wish_kph, 0.0f}};
+                road.run(60.0);
+                road.lowest_kph = 1000.0f;
+                road.highest_kph = 0.0f;
+                const int presses = road.vehicle.presses;
+                road.run(60.0);
+                EXPECT_LT(road.highest_kph - road.lowest_kph, 3.0f) << maximum_kph << " " << wish_kph << behind_a_lead;
+                EXPECT_LT(road.highest_kph, wish_kph * 1.066f + 7.0f) << maximum_kph << " " << wish_kph << behind_a_lead;
+                EXPECT_LT(road.vehicle.presses - presses, 10) << maximum_kph << " " << wish_kph << behind_a_lead;
+            }
+        }
+    }
+    // 앞차 뒤에서 그 속도에 거의 다 와 있었으면 조금 오르내린다. 운전자의 속도에 닿을 때까지 천천히 올리므로 그만큼에 그친다
+    Road road(80.0f, follow_model());
+    road.gap_m = 60.0f;
+    road.lead_kph = 50.0f;
+    road.run(30.0);
+    road.lead_kph = 0.0f;
+    road.slows = {{road.way_m + 250.0f, road.way_m + 9000.0f, 60.0f, 0.0f}};
+    road.run(25.0);
+    road.lowest_kph = 1000.0f;
+    road.highest_kph = 0.0f;
+    road.run(60.0);
+    EXPECT_LT(road.highest_kph - road.lowest_kph, 6.0f);
 }
 
 // 줄여서 편해진 커브에서도 그 속도를 지킨다: 굽었는지는 줄이기 전 속도로 본다.
@@ -2222,20 +2298,75 @@ TEST(AdaptiveCruise, TheDriversResumeRefusesTheModelsSlowdown) {
     Road road(80.0f, follow_model());
     road.slows = {{road.way_m + 250.0f, road.way_m + 2000.0f, 50.0f, 1.0f / 90.0f}};
     while (!road.output.road_slowing) road.run(0.1);
-    road.run(3.0);
+    road.run(3.5);
     const float refused_kph = road.vehicle.cluster_speed_kph;
-    road.vehicle.driver_press(1);
-    road.driver_button = 1;
-    road.run(0.2);
-    road.vehicle.driver_press(0);
-    road.driver_button = 0;
-    for (int i = 0; i < 95; ++i) {
+    road.press(1);
+    for (int i = 0; i < 96; ++i) {
         road.run(0.1);
         ASSERT_FALSE(road.output.road_slowing) << i;
     }
     EXPECT_GT(road.vehicle.cluster_speed_kph, refused_kph);
     road.run(3.0);
     EXPECT_TRUE(road.output.road_slowing);
+}
+
+// 아직 속도가 안 줄어 운전자가 모르는 때의 RES+는 마다하는 것이 아니다. 앞 커브에서 이미 느려져 있을 때도 그렇다. 마다한 뒤에도
+// SET-를 누르거나 SET으로 새로 걸면 다시 본다.
+TEST(AdaptiveCruise, OnlyAResumeAgainstAFeltSlowdownRefusesIt) {
+    for (const bool second : {false, true}) {
+        for (const bool felt : {false, true}) {
+            Road road(80.0f, follow_model());
+            float from_m = road.way_m + 330.0f;
+            road.slows = {{from_m, from_m + 100.0f, 45.0f, 1.0f / 60.0f}};
+            if (second) {
+                road.run_to(from_m + 110.0f);
+                while (road.output.road_slowing) road.run(0.01);
+                from_m += 500.0f;
+                road.slows = {{from_m, from_m + 100.0f, 45.0f, 1.0f / 60.0f}};
+            }
+            while (!road.output.road_slowing) road.run(0.01);
+            const float start_kph = road.vehicle.cluster_speed_kph;
+            road.run(0.5);
+            while (felt && road.vehicle.cluster_speed_kph > start_kph - 3.0f) road.run(0.01);
+            ASSERT_LT(road.way_m, from_m - 50.0f);
+            road.press(1);
+            EXPECT_EQ(road.output.road_slowing, !felt) << second;
+            if (felt) road.run(0.5), road.press(2);
+            road.run_to(from_m);
+            EXPECT_LT(road.vehicle.wheel_kph(), 54.0f) << second << felt;
+        }
+    }
+    Road road(80.0f, follow_model());
+    road.slows = {{road.way_m + 250.0f, road.way_m + 2000.0f, 40.0f, 1.0f / 60.0f}};
+    while (!road.output.road_slowing) road.run(0.01);
+    road.run(3.5);
+    road.press(1);
+    ASSERT_FALSE(road.output.road_slowing);
+    road.cruise = road.vehicle.cruise_on = false;
+    road.run(1.0);
+    road.cruise = true;
+    road.press(2);
+    road.run(1.5);
+    EXPECT_TRUE(road.output.road_slowing);
+}
+
+// 커브를 지나 돌아가는 도중의 RES+는 더 빨리 가자는 것이다: 천천히 올리느라 누른 만큼을 도로 내리지 않는다. 그래도 바로 다음
+// 커브 앞에서는 줄인다.
+TEST(AdaptiveCruise, AResumeOnTheWayBackIsNotTakenBack) {
+    Road road(80.0f, follow_model());
+    const float first_m = road.way_m + 300.0f, second_m = first_m + 330.0f;
+    road.slows = {{first_m, first_m + 100.0f, 45.0f, 1.0f / 60.0f}, {second_m, second_m + 100.0f, 45.0f, 1.0f / 60.0f}};
+    road.run_to(first_m + 110.0f);
+    while (road.output.road_slowing) road.run(0.01);
+    road.run(0.5);
+    for (int i = 0; i < 5; ++i) road.press(1), road.run(0.1);
+    const float set_kph = road.vehicle.set_speed_kph;
+    for (int i = 0; i < 400 && !road.output.road_slowing; ++i) {
+        road.run(0.01);
+        ASSERT_GE(road.vehicle.set_speed_kph, set_kph) << i;
+    }
+    road.run_to(second_m);
+    EXPECT_LT(road.vehicle.wheel_kph(), 54.0f);
 }
 
 // 크루즈가 꺼지면 줄이던 것도 잊는다. RES로 다시 걸면 바로 지난 설정으로 돌아간다.
@@ -2270,35 +2401,159 @@ TEST(AdaptiveCruise, TheModelsSlowdownEndsWithTheCruise) {
     EXPECT_NEAR(output.target_speed_kph, 80.0f, 0.1f);
 }
 
-// 운전자가 길게 눌러 맞춘 속도는, 평지에서 재기 전에 앞차나 모델 때문에 먼저 누르게 되어도 그대로 상한이다.
-TEST(AdaptiveCruise, AHeldButtonKeepsItsSpeedWhenTheCarSlowsRightAfter) {
-    for (const bool lead : {false, true}) {
-        for (const int button : {1, 2}) {
+// 운전자가 길게 눌러 맞춘 속도는, 평지에서 재기 전에 무슨 일이 있어도 그대로 천장이다: 앞차나 모델 때문에 먼저 줄이거나, 한 번 더
+// 누르거나, 브레이크를 밟았다가 RES로 다시 걸어도.
+TEST(AdaptiveCruise, AHeldButtonKeepsItsSpeedWhateverComesNext) {
+    for (const int button : {1, 2}) {
+        for (const char *then : {"lead", "road", "set", "resume", "set, lead", "resume, lead", "brake"}) {
             Road road(button == 1 ? 60.0f : 90.0f, follow_model());
-            road.driver_button = button;
             const float end_kph = button == 1 ? 78.0f : 70.0f;
-            while ((button == 1) == (road.vehicle.cluster_speed_kph < end_kph)) {
-                road.vehicle.set_speed_kph = road.vehicle.cluster_speed_kph + (button == 1 ? 20.0f : -20.0f);
-                road.run(0.01);
-            }
-            road.driver_button = 0;
-            road.vehicle.set_speed_kph = end_kph;
-            road.vehicle.accel_kph_s = 0.0f;
+            road.hold(button, end_kph);
+            const std::string next = then;
+            road.run(0.6);
+            if (next.find("set") == 0) road.press(2);
+            if (next.find("resume") == 0) road.press(1);
+            const float maximum_kph = end_kph + (next[0] == 's' ? -2.0f : next.find("resume") == 0 ? 2.0f : 0.0f);
+            EXPECT_NEAR(road.output.maximum_speed_kph, maximum_kph, 0.6f) << button << then;
+            EXPECT_NEAR(road.output.commanded_speed_kph, road.vehicle.set_speed_kph, 0.6f) << button << then;
             const float slow_kph = end_kph / 1.066f - 20.0f;
-            if (lead) {
-                road.gap_m = 35.0f;
-                road.lead_kph = slow_kph;
-            } else {
-                road.slows = {{road.way_m + 120.0f, road.way_m + 200.0f, slow_kph, 1.0f / 60.0f}};
-            }
+            if (next.find("lead") != std::string::npos) road.gap_m = 35.0f, road.lead_kph = slow_kph;
+            if (next == "road") road.slows = {{road.way_m + 120.0f, road.way_m + 200.0f, slow_kph, 1.0f / 60.0f}};
+            if (next == "brake") road.brake_and_resume(45.0f, 0.3);
             road.run(8.0);
-            EXPECT_LT(road.vehicle.cluster_speed_kph, end_kph - 5.0f);
             road.lead_kph = 0.0f;
             road.run(60.0);
-            EXPECT_NEAR(road.output.maximum_speed_kph, end_kph, 2.1f) << lead << button;
-            EXPECT_NEAR(road.vehicle.cluster_speed_kph, end_kph, 3.0f) << lead << button;
+            EXPECT_NEAR(road.output.maximum_speed_kph, maximum_kph, 1.1f) << button << then;
+            EXPECT_NEAR(road.vehicle.cluster_speed_kph, maximum_kph, 2.1f) << button << then;
         }
     }
+}
+
+// 앞차가 떠나 돌아가는 도중이거나 앞차 때문에 줄고 있을 때 SET-를 길게 눌러도 같다. 돌아가던 차는 누른 뒤에도 잠깐 더 빨라지므로,
+// 누른 때보다 거의 안 느려졌어도 그렇다.
+TEST(AdaptiveCruise, AHeldSetCountsWhileTheSpeedIsChanging) {
+    for (const auto &[from_kph, end_kph] : {std::array<float, 2>{75.0f, 62.0f}, {70.0f, 62.0f}, {70.0f, 68.9f}}) {
+        const bool coming_back = from_kph == 70.0f;
+        Road road(90.0f);
+        road.gap_m = 90.0f;
+        road.lead_kph = 46.0f;
+        while (road.vehicle.cluster_speed_kph > (coming_back ? 52.0f : from_kph)) road.run(0.01);
+        road.lead_kph = 0.0f;
+        while (coming_back && road.vehicle.cluster_speed_kph < from_kph) road.run(0.01);
+        if (coming_back) {  // 잠깐 더 빨라졌다가 줄어든다
+            road.highest_kph = 0.0f;
+            road.driver_button = 2;
+            road.vehicle.set_speed_kph = road.vehicle.cluster_speed_kph - 20.0f;
+            road.run(0.8);
+            EXPECT_GT(road.vehicle.cluster_speed_kph, from_kph);
+        }
+        road.hold(2, end_kph);
+        EXPECT_NEAR(road.output.maximum_speed_kph, end_kph, 0.6f) << from_kph << " " << end_kph;
+        EXPECT_NEAR(road.output.commanded_speed_kph, end_kph, 0.6f) << from_kph << " " << end_kph;
+        road.run(60.0);
+        EXPECT_NEAR(road.vehicle.cluster_speed_kph, end_kph, 2.1f) << from_kph << " " << end_kph;
+    }
+}
+
+// 세게 줄고 있을 때 짧게 누른 것은 한 칸이다: 누르는 사이 1 km/h 남짓 줄어든 것은 길게 누른 것이 아니다.
+TEST(AdaptiveCruise, ATapWhileSlowingHardIsOneStep) {
+    Road road(100.0f);
+    road.gap_m = 45.0f;
+    road.lead_kph = 50.0f;
+    while (road.vehicle.accel_kph_s > -3.8f && road.now_s < 30.0) road.run(0.01);
+    const float speed_kph = road.vehicle.cluster_speed_kph, estimate_kph = road.output.commanded_speed_kph;
+    road.press(2, 0.28);  // 운전자가 눌러 온 가장 긴 것
+    EXPECT_LT(road.vehicle.cluster_speed_kph, speed_kph - 0.9f);
+    EXPECT_NEAR(road.output.commanded_speed_kph, estimate_kph - 2.0f, 0.1f);
+}
+
+// 1초를 눌러도 순정이 한 칸으로 셀 수 있다. 돌아가는 도중 누르는 것만 보고 지금 속도를 설정으로 읽으면 추정이 실제보다 낮아져, 다음
+// 앞차에 다가간다.
+TEST(AdaptiveCruise, ALongPressThatDoesNotMoveTheCarIsOneStep) {
+    for (const int button : {1, 2}) {
+        Road road(90.0f);
+        road.gap_m = 90.0f;
+        road.lead_kph = 40.0f;
+        road.run(25.0);
+        road.lead_kph = 0.0f;
+        while (road.output.commanded_speed_kph < 75.0f && road.now_s < 100.0) road.run(0.01);
+        const float estimate_kph = road.output.commanded_speed_kph;
+        ASSERT_LT(road.vehicle.cluster_speed_kph, estimate_kph - 6.0f);
+        road.press(button, 1.0);
+        EXPECT_NEAR(road.output.commanded_speed_kph, estimate_kph + (button == 1 ? 2.0f : -2.0f), 0.1f);
+        EXPECT_NEAR(road.output.commanded_speed_kph, road.vehicle.set_speed_kph, 0.1f);
+    }
+}
+
+// 앞차가 떠난 뒤 RES+를 길게 눌러도 천장은 그대로다. 그 뒤 우리가 더 올리고 다음 앞차가 나타나도, 뗀 순간의 속도가 천장이 되지
+// 않는다.
+TEST(AdaptiveCruise, AHeldResumeUnderTheMaximumDoesNotLowerIt) {
+    Road road(80.0f);
+    road.gap_m = 90.0f;
+    road.lead_kph = 46.0f;
+    road.run(35.0);
+    road.lead_kph = 0.0f;
+    road.run(0.8);
+    road.hold(1, 55.0f);
+    road.run(25.0);
+    EXPECT_GT(road.vehicle.cluster_speed_kph, 74.0f);
+    road.gap_m = road.smallest_gap_m = 60.0f;
+    road.lead_kph = 50.0f;
+    road.run(20.0);
+    EXPECT_NEAR(road.output.maximum_speed_kph, 80.0f, 0.1f);
+    EXPECT_GT(road.smallest_gap_m, 14.0f);
+    road.lead_kph = 0.0f;
+    road.run(60.0);
+    EXPECT_NEAR(road.vehicle.cluster_speed_kph, 80.0f, 2.1f);
+}
+
+// RES로 다시 걸 때는 버튼이 눌린 채 크루즈가 걸린다. 그것은 길게 누른 것이 아니고, 설정은 지난 속도로 돌아간다. 지금 속도로 읽으면
+// 50 km/h 낮은 추정으로 앞차에 부딪힌다.
+TEST(AdaptiveCruise, ASlowPressOfResumeAfterBrakingIsNotAHeldButton) {
+    for (const double press_s : {0.2, 0.5, 1.5}) {
+        Road road(80.0f);
+        road.press(1);
+        road.run(20.0);
+        road.brake_and_resume(35.0f, press_s);
+        EXPECT_NEAR(road.output.commanded_speed_kph, 82.0f, 0.1f) << press_s;
+        road.run(12.0);
+        road.gap_m = road.smallest_gap_m = 60.0f;
+        road.lead_kph = 48.0f;
+        road.run(25.0);
+        EXPECT_GT(road.smallest_gap_m, 10.0f) << press_s;
+        EXPECT_NEAR(road.output.maximum_speed_kph, 82.0f, 0.1f) << press_s;
+    }
+    // 지난 설정보다 빨리 달리며 걸 때, 내리막이라 누르는 동안 더 빨라져도 그렇다
+    Road road(50.0f);
+    road.press(1);
+    road.run(5.0);
+    road.cruise = false;
+    road.run(1.0);
+    road.vehicle.cluster_speed_kph = 70.0f;
+    road.cruise = true;
+    road.driver_button = 1;
+    road.vehicle.previous_driver_button = 1;
+    for (int i = 0; i < 100; ++i) road.vehicle.cluster_speed_kph = 70.0f + 0.03f * i, road.run(0.01);
+    road.driver_button = 0;
+    road.run(0.1);
+    EXPECT_NEAR(road.output.maximum_speed_kph, 52.0f, 0.1f);
+}
+
+// 가속 페달을 밟고 추월하며 RES+를 조금 길게 누른 것은 한 칸이다: 페달로 난 속도가 천장이 되지 않는다.
+TEST(AdaptiveCruise, AResumeOnThePedalIsOneStep) {
+    Road road(80.0f);
+    road.gas = true;
+    for (int i = 0; i < 300; ++i) {
+        if (i == 200) road.driver_button = 1;
+        road.vehicle.accel_kph_s = 5.0f;
+        road.run(0.01);
+    }
+    road.driver_button = 0;
+    road.gas = false;
+    ASSERT_GT(road.vehicle.cluster_speed_kph, 92.0f);
+    EXPECT_NEAR(road.output.maximum_speed_kph, 82.0f, 0.1f);
+    road.run(40.0);
+    EXPECT_NEAR(road.vehicle.cluster_speed_kph, 82.0f, 2.1f);
 }
 
 // 크루즈를 거는 SET을 1초 누르고 있어도 길게 누른 것이 아니다: 상한은 누른 순간의 속도이지, 걸린 뒤 잠깐 처진 속도가 아니다.

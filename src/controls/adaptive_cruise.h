@@ -104,9 +104,10 @@ private:
         int retries = 0;
         float slope_kph = 0.0f;  // 비탈에서 그렇게 고친 폭의 합(kMostOnSlopeKph까지)
         double driver_press_s = -1.0;  // 운전자가 마지막으로 누른 시각. 그 뒤 kDriverSettleS는 자동 명령을 쉰다
-        double driver_down_s = -1.0;   // 크루즈가 걸린 뒤 그 버튼을 누르기 시작한 시각
+        // 그 버튼을 누르고 있는 동안 SET-면 가장 빠른, RES+면 가장 느린 속도. 크루즈를 건 버튼이면 음수
+        float pressed_kph = -1.0f;
         int reanchor_button = 0;       // 실측을 기다리는 운전자 버튼. 0이면 없다
-        float held_kph = -1.0f;        // 그 버튼을 길게 눌렀으면 뗀 순간의 속도
+        double road_ignored_until_s = -1.0;  // 운전자가 RES+로 마다한 모델의 계획을 이때까지 보지 않는다
         // 누르고 있는 버튼과 남은 프레임
         int command_button = 0;
         int command_frames_remaining = 0;
@@ -171,23 +172,24 @@ private:
         float need_kph_per_s = 0.0f;  // 계획한 자리에서 계획한 속도가 되는 데 드는 가감속(필터)
         float strength_kph_per_s = 0.0f;
         bool slowing = false;    // 줄이거나 줄인 속도를 지키고 있다
-        bool returning = false;  // 그 뒤 from_kph로 돌아가고 있다
-        float from_kph = 0.0f;   // 줄이기 시작한 속도
+        bool returning = false;  // 그 뒤 운전자의 속도로 돌아가고 있다
+        float start_kph = 0.0f;  // 줄이기 시작한 속도
+        float from_kph = 0.0f;   // 그 가운데 처음 것: 돌아가는 도중 다시 줄여도 그대로다
         float floor_kph = 0.0f;  // 길이 굽지 않았으면 여기까지만 줄인다
         float ceiling_kph = 0.0f;  // 돌아가는 동안은 여기까지만 올린다
         float quiet_s = 0.0f;      // 더 줄일 까닭 없이 지난 시간
         float top_kph = 0.0f;      // 계획한 속도 가운데 가장 빠른 것 - 지금 속도(필터)
         float end_kph = 0.0f;      // 10초 뒤의 속도 - 지금 속도(필터)
         void update(const AdaptiveCruiseInput &input, float cluster_kph_per_mps, float pull_kph_per_s,
-                    float accel_kph_per_s, double dt_s);
+                    float accel_kph_per_s, float maximum_kph, double dt_s);
     };
 
     void teardown_session(const AdaptiveCruiseInput &input, const Tick &tick);
     void track_driver_adjustment(const AdaptiveCruiseInput &input, Tick *tick);
+    void read_held_button(const AdaptiveCruiseInput &input, const Tick &tick);
     void begin_session_if_ready(const AdaptiveCruiseInput &input, const Tick &tick);
     float read_set_speed(const AdaptiveCruiseInput &input, const Tick &tick) const;
     void reanchor_after_driver(const AdaptiveCruiseInput &input, const Tick &tick);
-    void settle_held_button(const AdaptiveCruiseInput &input, const Tick &tick);
     void correct_estimate(const AdaptiveCruiseInput &input, const Tick &tick);
     void follow_strength(const AdaptiveCruiseInput &input, Tick *tick) const;
     float hidden_offset_kph() const;
@@ -206,6 +208,5 @@ private:
     int previous_driver_main_button_ = 0;
     int previous_driver_button_ = 0;
     double last_accelerator_override_s_ = -1.0;
-    double road_ignored_until_s_ = -1.0;  // 운전자가 RES+로 마다한 계획을 이때까지 보지 않는다
     double last_update_s_ = -1.0;
 };

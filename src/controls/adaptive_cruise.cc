@@ -68,9 +68,11 @@ constexpr double kPressIntervalS = 0.2;
 constexpr double kResumeIntervalS = 0.4;
 constexpr double kFirstPressS = 1.0;
 constexpr double kAcceleratorReleaseDelayS = 0.5;
-// 운전자가 SET/RES를 만진 뒤 이만큼 자동 명령을 쉰다. 이보다 길게 눌렀으면 설정은 한 칸이 아니라 뗀 순간의 속도가 된다.
+// 운전자가 SET/RES를 만진 뒤 이만큼 자동 명령을 쉰다.
 constexpr double kDriverSettleS = 2.0;
-constexpr double kHeldButtonS = 0.7;
+// 버튼을 누르고 있는 사이 차가 그쪽으로 이만큼(km/h) 넘게 움직였으면 길게 누른 것이다. 짧게 누른 것(운전자는 길어야 0.28초)은
+// 순정이 가장 세게 줄 때도 1.2다.
+constexpr float kHeldButtonKph = 1.5f;
 // 클러스터/휠 비의 학습 시정수와 허용 범위. 클램프 끝에 붙으면 신호가 깨진
 // 것으로 보고 학습되지 않은 것으로 취급한다.
 constexpr double kDisplayScaleTauS = 5.0;
@@ -286,7 +288,8 @@ void AdaptiveCruiseController::StockModel::update(float distance_kph, const Spee
 }
 
 void AdaptiveCruiseController::RoadFollower::update(const AdaptiveCruiseInput &input, float cluster_kph_per_mps,
-                                                    float pull_kph_per_s, float accel_kph_per_s, double dt_s) {
+                                                    float pull_kph_per_s, float accel_kph_per_s, float maximum_kph,
+                                                    double dt_s) {
     const RoadPlan &plan = input.road;
     const float cluster_kph = input.cluster_speed_kph;
     const float ego_mps = std::max(0.0f, input.ego_speed_kph / 3.6f);
@@ -318,10 +321,9 @@ void AdaptiveCruiseController::RoadFollower::update(const AdaptiveCruiseInput &i
     const bool steep = end_kph < kOwnSlowingIn10S * slowing_kph_per_s - kRoadSteepKph;
     const float share = bend || steep ? kOwnSlowingShare : kOwnSlowingMost;
     if (need_kph_per_s < share * slowing_kph_per_s - kRoadNeedKphPerS && !slowing) {
-        if (!returning) {
-            from_kph = cluster_kph;
-            floor_kph = from_kph - kMostWithoutCauseKph;
-        }
+        start_kph = cluster_kph;
+        if (!returning) from_kph = cluster_kph;
+        floor_kph = from_kph - kMostWithoutCauseKph;
         slowing = true;
         returning = false;
     }
@@ -334,7 +336,7 @@ void AdaptiveCruiseController::RoadFollower::update(const AdaptiveCruiseInput &i
     }
     ceiling_kph = cluster_kph + std::max(0.0f, top_kph + kRoadReturnAheadKph +
                                                    kRoadReturnKphPerS * (quiet_s - kRoadQuietS));
-    if (quiet_s >= kRoadReturnS || cluster_kph > from_kph - kFixedCruiseStep) returning = false;
+    if (quiet_s >= kRoadReturnS || cluster_kph > maximum_kph - kFixedCruiseStep) returning = false;
 
     strength_kph_per_s = std::min(0.0f, need_kph_per_s);
     if (bend) return;
@@ -385,7 +387,7 @@ void AdaptiveCruiseController::teardown_session(const AdaptiveCruiseInput &input
 
 // 세션 안에서 운전자가 버튼을 만지면 뗀 뒤 kDriverSettleS까지 자동 명령을 쉰다. 누른 만큼은 바로 센다: RES+는 한 칸 위,
 // SET-는 한 칸 아래, 페달로 달리며(뗀 지 kPedalFreeS 안에) 누른 SET-는 지금 속도다. SET-의 천장은 우리가 앞차 때문에 낮춰
-// 둔 설정이 아니라 지금 속도에서 한 칸 아래다. 길게 누른 것은 뗀 뒤 차의 움직임에서 읽는다(reanchor_after_driver).
+// 둔 설정이 아니라 지금 속도에서 한 칸 아래다.
 void AdaptiveCruiseController::track_driver_adjustment(const AdaptiveCruiseInput &input, Tick *tick) {
     Session &s = session_;
     const int button = input.driver_button;
@@ -402,22 +404,40 @@ void AdaptiveCruiseController::track_driver_adjustment(const AdaptiveCruiseInput
                                       from_pedal ? input.cluster_speed_kph : s.commanded_speed_kph + step_kph));
         if (button == kCruiseButtonSet && !from_pedal)
             s.maximum_speed_kph = std::max(tick->minimum_kph, going_kph + step_kph);
-        s.driver_down_s = input.now_s;
-        s.held_kph = -1.0f;
-        if (button == kCruiseButtonResume && (road_.slowing || road_.returning))
-            road_ignored_until_s_ = input.now_s + kRoadRefusedS;
+        s.pressed_kph = input.cluster_speed_kph;
+        // 줄어든 것이 느껴진 뒤의 RES+는 계획을 마다하는 것이고, 돌아가는 중의 RES+는 더 빨리 가자는 것이다
+        if (button == kCruiseButtonSet) s.road_ignored_until_s = -1.0;
+        if (button == kCruiseButtonResume && road_.slowing && input.cluster_speed_kph < road_.start_kph - tick->step_kph)
+            s.road_ignored_until_s = input.now_s + kRoadRefusedS;
+        if (button == kCruiseButtonResume) road_.returning = false;
     } else if (pressed && button == kCruiseButtonSet) {
         previous_session_ = Session{};  // 새로 거는 SET이다
     }
-    if (s.valid && (button == kCruiseButtonSet || button == kCruiseButtonResume)) s.reanchor_button = button;
+    if (s.valid && (button == kCruiseButtonSet || button == kCruiseButtonResume)) {
+        s.reanchor_button = button;
+        read_held_button(input, *tick);
+    }
     if (button != 0) {
         s.last_press_s = s.driver_press_s = input.now_s;
         s.waited_from_s = std::max(s.waited_from_s, input.now_s);
         s.last_button = 0;
-        if (s.driver_down_s >= 0.0 && input.now_s - s.driver_down_s >= kHeldButtonS)
-            s.held_kph = input.cluster_speed_kph;
     }
     tick->driver_adjusting = s.driver_press_s >= 0.0 && input.now_s - s.driver_press_s < kDriverSettleS;
+}
+
+// 길게 누르면 그동안 차가 그쪽으로 움직이고, 뗀 순간의 속도가 설정 속도가 된다. 누른 시간으로 가리지 않는다: 순정이 한 칸으로
+// 센 것을 지금 속도로 읽으면, 실제보다 낮은 추정으로 앞차에 다가간다. RES+를 누른 차는 돌아가던 중이라 빨라진 것일 수 있어
+// 추정보다 빨라졌을 때만 친다.
+void AdaptiveCruiseController::read_held_button(const AdaptiveCruiseInput &input, const Tick &tick) {
+    Session &s = session_;
+    if (s.pressed_kph < 0.0f) return;
+    const float speed_kph = input.cluster_speed_kph;
+    const bool down = s.reanchor_button == kCruiseButtonSet;
+    s.pressed_kph = down ? std::max(s.pressed_kph, speed_kph) : std::min(s.pressed_kph, speed_kph);
+    const bool held = down ? speed_kph < s.pressed_kph - kHeldButtonKph
+                           : speed_kph > s.pressed_kph + kHeldButtonKph && speed_kph > s.commanded_speed_kph &&
+                                 tick.pedal_free;
+    if (held) s.driver_set(s.reanchor_button, std::max(tick.minimum_kph, speed_kph));
 }
 
 // 세션은 크루즈가 걸리면 연다. SET으로 걸었으면 그때 속도가 천장이자 설정이다. RES로 다시 걸었으면 순정이 마지막
@@ -429,6 +449,7 @@ void AdaptiveCruiseController::begin_session_if_ready(const AdaptiveCruiseInput 
         if (!session_.valid)
             session_.driver_set(kCruiseButtonSet, std::max(tick.minimum_kph, input.driver_set_speed_kph));
         session_.valid = true;
+        session_.pressed_kph = -1.0f;
         session_.last_button = 0;
         session_.engaged_s = session_.last_press_s = input.now_s;
         session_.waited_from_s = input.now_s + kEngageDipS;
@@ -466,16 +487,6 @@ void AdaptiveCruiseController::reanchor_after_driver(const AdaptiveCruiseInput &
         (s.reanchor_button == kCruiseButtonResume || speed_kph < s.commanded_speed_kph))
         s.driver_set(s.reanchor_button, speed_kph);
     s.reanchor_button = 0;
-    s.held_kph = -1.0f;
-}
-
-// 앞차나 모델의 계획을 따라 곧 누를 것이면 그 실측을 기다릴 수 없다: 길게 누른 버튼의 설정을 뗀 순간의 속도로 친다. 그러지 않으면
-// 한 칸으로 센 값이 천장으로 남아, 나중에 운전자가 낮춘 속도를 도로 올린다.
-void AdaptiveCruiseController::settle_held_button(const AdaptiveCruiseInput &input, const Tick &tick) {
-    Session &s = session_;
-    if (!(tick.lead_valid || road_.slowing) || s.held_kph < 0.0f || input.driver_button != 0) return;
-    s.driver_set(s.reanchor_button, std::max(tick.minimum_kph, s.held_kph));
-    s.held_kph = -1.0f;
 }
 
 // 순정이 버튼을 못 받거나 두 번 세면 추정이 어긋난다. 차의 움직임에서 읽은 설정 속도로 바꾸고, 그 차이만큼 버튼을 다시
@@ -694,13 +705,13 @@ AdaptiveCruiseOutput AdaptiveCruiseController::update(const AdaptiveCruiseInput 
     tick.lead_gone = lead_age_s >= kLeadRestoreDelayS;
     // 가속 페달과 줄이는 중의 RES+는 계획보다 앞선다: 그동안 잊고, 지나면 다시 본다
     if (params_.follow_model_slowdown && session_.valid && tick.speed_valid && cluster_valid &&
-        display_scale_.valid && tick.accelerator_released && input.now_s >= road_ignored_until_s_) {
-        road_.update(input, 3.6f * display_scale_.scale, stock_.pull_kph_per_s, speed_trend_.accel_mps2 * 3.6f, dt_s);
+        display_scale_.valid && tick.accelerator_released && input.now_s >= session_.road_ignored_until_s) {
+        road_.update(input, 3.6f * display_scale_.scale, stock_.pull_kph_per_s, speed_trend_.accel_mps2 * 3.6f,
+                     session_.maximum_speed_kph, dt_s);
     } else {
         road_ = RoadFollower{};
     }
     reanchor_after_driver(input, tick);
-    settle_held_button(input, tick);
     correct_estimate(input, tick);
     const float target_speed_kph = target_speed(input, &tick);
     const bool active = params_.enabled && session_.valid && input.cruise_active;
