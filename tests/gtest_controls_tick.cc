@@ -621,9 +621,11 @@ TEST(ControlsTick, CruiseAveragesTheTrackedAndTheModelledSpeed) {
     EXPECT_NEAR(relative_speed(20.0f, 18.0f, -2.0f), -2.0f, 0.05f);
     EXPECT_NEAR(relative_speed(22.0f, 19.8f, -2.0f), -2.0f, 0.05f) << "둘 다 10 % 빠르게 본다";
     EXPECT_NEAR(relative_speed(22.0f, 0.0f, -20.0f), -20.0f, 0.05f) << "서 있는 앞차";
-    EXPECT_NEAR(relative_speed(20.0f, 18.0f, -10.0f), -6.0f, 0.05f) << "추적과 모델의 평균";
-    EXPECT_NEAR(relative_speed(0.0f, 18.0f, -4.0f), -3.0f, 0.05f) << "plan이 서 있으면 휠 속도를 뺀다";
-    EXPECT_NEAR(relative_speed(std::nanf(""), 18.0f, -4.0f), -3.0f, 0.05f);
+    EXPECT_NEAR(relative_speed(20.0f, 18.0f, -4.0f), -2.7f, 0.05f) << "추적 쪽으로 35 %";
+    EXPECT_NEAR(relative_speed(20.0f, 18.0f, -10.0f), -3.0f, 0.05f) << "추적이 많이 달라도 1 m/s까지";
+    EXPECT_NEAR(relative_speed(20.0f, 18.0f, 6.0f), -1.0f, 0.05f);
+    EXPECT_NEAR(relative_speed(0.0f, 18.0f, -4.0f), -2.7f, 0.05f) << "plan이 서 있으면 휠 속도를 뺀다";
+    EXPECT_NEAR(relative_speed(std::nanf(""), 18.0f, -4.0f), -2.7f, 0.05f);
 
     model.lead_track.valid = 0;  // 추적이 없으면 모델 것만
     for (int i = 0; i < kTrajectorySize; ++i) model.plan[i].x = 22.0f * model_t_idx(i);

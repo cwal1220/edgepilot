@@ -318,14 +318,13 @@ The processes are described in the order data passes through them.
   - only while the stock cruise is engaged
     ([Stock cruise state](k7-panda-port.md#stock-cruise-state))
   - the driver's SET speed is the maximum; a later SET- lowers it, RES+ does not
-  - behind a lead it looks 2 s ahead, because the stock cruise answers late, and
-    puts the set speed as far from the current speed as the wanted strength
+  - behind a lead it looks 2.5 s ahead, because the stock cruise answers late,
+    and puts the set speed as far from the current speed as the wanted strength
     needs ([How it follows](lead-flow.md#how-it-follows))
   - with `follow_model_slowdown` it also slows for the speed the model plans,
     before curves and red lights ([Slowing for the
     road](lead-flow.md#slowing-for-the-road))
-  - small corrections wait until they last, so lead noise does not alternate
-    `SET-` and `RES+`
+  - small corrections wait, so lead noise does not alternate `SET-` and `RES+`
   - with the lead gone for 2 s, the set speed goes back up to the maximum
     ([Coming back](lead-flow.md#coming-back-to-the-drivers-speed))
 - publishes generated raw `sendcan` batches for `pandad`

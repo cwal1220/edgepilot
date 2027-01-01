@@ -330,17 +330,18 @@ Libraries `control_core` and `controls`, process `controlsd`.
   that `control_holds.*` reduces `modelState` to. A target that steers without
   the plan (`steers_without_plan`) passes that gate. There is no path geometry;
   curvature comes from the MPC and, where it steers, the lane keeping law.
-- `adaptive_cruise.*`, `departure_alert.*`: vision cruise setpoint control and
-  departure alerting ([Lead flow](lead-flow.md),
+- `adaptive_cruise.*`, `stock_cruise.*`, `departure_alert.*`: vision cruise
+  setpoint control, this car's stock cruise and its set speed, and departure
+  alerting ([Lead flow](lead-flow.md),
   [Departure alerts](departure-alerts.md)).
-  - The cruise controller dead-reckons the car's set speed per session (this
-    car does not report it), counts the driver's buttons, corrects the estimate
-    from the car's movement, continues the last session after `RES`, and
-    paces SET-/RES+ pulses from the vision lead (`modeld`'s lead track and the
-    model's lead speed) and the learned cluster/wheel speed ratio.
-  - Behind a lead it looks 2 s ahead with a model of the stock cruise, which
-    answers late, and puts the set speed as far from the car's speed as the
-    wanted strength needs ([Lead flow](lead-flow.md#how-it-follows)). If asked
+  - The cruise controller estimates the car's set speed per session (this car
+    does not report it) from the buttons and the car's movement, counts the
+    driver's buttons, continues the last session after `RES`, and paces
+    SET-/RES+ pulses from the vision lead (`modeld`'s lead track and the model's
+    lead speed) and the learned cluster/wheel speed ratio.
+  - Behind a lead it looks 2.5 s ahead with a model of the stock cruise, which
+    answers late, and presses the button that brings the stock cruise nearer to
+    the wanted strength ([Lead flow](lead-flow.md#how-it-follows)). If asked
     to, it follows the model's planned speed the same way
     ([Slowing for the road](lead-flow.md#slowing-for-the-road)).
   - The departure detector runs three trackers per stop: close lead, lead

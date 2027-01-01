@@ -510,7 +510,7 @@
   "param.adaptive_cruise.standstill_gap_m.increase": "모든 속도에서 앞차와 더 멀리 떨어집니다.",
   "param.adaptive_cruise.standstill_gap_m.decrease": "모든 속도에서 앞차와 더 가까워집니다.",
   "param.adaptive_cruise.max_acceleration_kph_per_s.label": "최대 가속",
-  "param.adaptive_cruise.max_acceleration_kph_per_s.description": "속도를 올릴 때 가장 센 정도입니다. 순정 크루즈는 설정 속도가 지금 속도보다 높을수록 세게 가속하므로, 설정 속도를 이 세기에 맞는 만큼만 앞서 올립니다. 이 차에서 잰 순정 크루즈의 최대는 초당 약 4.3 km/h입니다.",
+  "param.adaptive_cruise.max_acceleration_kph_per_s.description": "속도를 올릴 때 가장 센 정도입니다. 순정 크루즈는 설정 속도가 지금 속도보다 높을수록 세게 가속하므로, 설정 속도를 이 세기에 맞는 만큼만 앞서 올립니다. 이 차의 순정 크루즈는 설정 속도가 20 km/h 높으면 초당 약 3.5 km/h씩 빨라집니다.",
   "param.adaptive_cruise.max_acceleration_kph_per_s.increase": "앞차가 빨라지거나 사라졌을 때 더 세게 가속합니다.",
   "param.adaptive_cruise.max_acceleration_kph_per_s.decrease": "더 천천히 가속합니다.",
   "param.adaptive_cruise.max_deceleration_kph_per_s.label": "최대 감속",

@@ -21,6 +21,9 @@ constexpr double kRadarLeadTimeoutS = 0.5;  // SCC11 레이더 앞차
 // 모델이 짐작한 자차 속도는 plan의 처음 0.35초(kEgoPlanIdx까지)에서 읽는다. 이보다(m/s) 느리면 앞차 속도와의 비를 믿지 않는다.
 constexpr int kEgoPlanIdx = 6;
 constexpr float kMinModelEgoMps = 3.0f;
+// 비전 크루즈의 앞차 속도를 모델의 값에서 추적의 값 쪽으로 옮기는 몫과 그 한계(m/s)
+constexpr float kTrackShare = 0.35f;
+constexpr float kMostFromTrackMps = 1.0f;
 // 비전 크루즈가 따를 계획의 점(5.2, 6.1, 7.1, 8.2, 10초)과 곧 낼 속도(3.5초)
 constexpr std::array<int, 5> kRoadPlanIdx = {23, 25, 27, 29, kTrajectorySize - 1};
 constexpr int kRoadSoonIdx = 19;
@@ -105,18 +108,21 @@ RoadPlan observe_road_plan(const ModelState &model, bool model_fresh, float ego_
 }
 
 // 비전 크루즈의 앞차. 거리는 modeld의 앞차 추적(model/lead_tracker: 모델 거리와 광류 확대율을 섞은 값)이고, 추적이 없으면
-// 모델 거리다. 상대 속도는 추적과 모델의 평균이다: 추적은 크기가 맞지만 0.6초 늦고 멀수록 흔들리며, 모델은 빠르고 고르지만
-// 다가가는 속도를 덜 말한다(docs/lead-flow.md의 Which lead to trust). 쓸지 말지(확률 문턱)는 모델 앞차 그대로 정한다. 출발
-// 알림은 늦으면 안 되고 정차 중 모델 앞차가 이미 고르므로 observe_vision_lead를 그대로 쓴다.
+// 모델 거리다. 상대 속도는 모델의 것을 추적 쪽으로 조금(kTrackShare, kMostFromTrackMps까지) 옮긴 것이다: 추적은 멀거나 앞차가
+// 바뀔 때 모델 거리가 움직이는 것을 속도로 읽는다(docs/lead-flow.md의 Which lead to trust). 쓸지 말지(확률 문턱)는 모델 앞차
+// 그대로 정한다. 출발 알림은 늦으면 안 되고 정차 중 모델 앞차가 이미 고르므로 observe_vision_lead를 그대로 쓴다.
 VisionLead observe_cruise_lead(VisionLead lead, const ModelState &model, float ego_speed_mps) {
     if (!lead.signal_valid) return lead;
     lead.relative_speed_mps = model_relative_speed_mps(model, ego_speed_mps);
     const LeadTrackState &track = model.lead_track;
     if (track.valid == 0 || !std::isfinite(track.distance_m) || !std::isfinite(track.relative_speed_mps)) return lead;
     lead.distance_m = track.distance_m - kRadarToCameraDistanceM;
-    lead.relative_speed_mps = std::isfinite(lead.relative_speed_mps)
-                                  ? 0.5f * (lead.relative_speed_mps + track.relative_speed_mps)
-                                  : track.relative_speed_mps;  // 자차 속도를 모른다
+    if (!std::isfinite(lead.relative_speed_mps)) {  // 자차 속도를 모른다
+        lead.relative_speed_mps = track.relative_speed_mps;
+        return lead;
+    }
+    lead.relative_speed_mps += clamp_float(kTrackShare * (track.relative_speed_mps - lead.relative_speed_mps),
+                                           -kMostFromTrackMps, kMostFromTrackMps);
     return lead;
 }
 

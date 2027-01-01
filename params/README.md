@@ -129,70 +129,74 @@ for a lead and does not speed up until the foot is gone.
 | `standstill_gap_m` | 5.0 | m | 2 to 20 | Base distance added to the target gap whatever the speed. |
 | `following_time_s` | 1.8 | s | 0.8 to 4.0 | Time gap multiplied by the current speed to make the dynamic gap. |
 | `max_acceleration_kph_per_s` | 2.0 | km/h/s | 0.5 to 5 | How hard it speeds up at most. The set speed is raised only as far above the current speed as this needs ([how the stock cruise answers](../docs/lead-flow.md#how-the-stock-cruise-answers)). |
-| `max_deceleration_kph_per_s` | 3.5 | km/h/s | 0.5 to 5 | How hard it slows at most, likewise. When that is not enough to keep 1 s to the lead, or the model's plan takes more than 0.7 m/s², it slows as hard as this K7's stock cruise can, about 4.3 (0.12 g). |
+| `max_deceleration_kph_per_s` | 3.5 | km/h/s | 0.5 to 5 | How hard it slows at most, likewise. When that is not enough to keep 1 s to the lead, or the model's plan takes more than 0.55 m/s², it slows as hard as this K7's stock cruise can, about 4.3 (0.12 g). |
 | `follow_model_slowdown` | false | bool | | Also slows where the model plans to slow down without a lead, mostly before curves and traffic lights ([how](../docs/lead-flow.md#slowing-for-the-road)). It slows to 30 km/h and does not stop: at a red light the driver has to brake. |
 
-The rules of the button decision are code constants (`adaptive_cruise.cc`):
+The rules of the button decision are code constants (`adaptive_cruise.cc`,
+`stock_cruise.cc`):
 
-- Behind a lead it looks at both cars 2 s ahead and slows or speeds up by the
+- Behind a lead it looks at both cars 2.5 s ahead and slows or speeds up by the
   difference in speed and by the gap error, more when the car comes closer or is
-  nearer than wanted ([How it follows](../docs/lead-flow.md#how-it-follows)).
+  nearer than wanted, but no more than it takes to arrive at the wanted gap
+  ([How it follows](../docs/lead-flow.md#how-it-follows)).
 - With `follow_model_slowdown` it also slows for the speed the model plans 5 to
   10 s ahead, by about 10 km/h at most where the road does not bend and the
   model does not want to slow down a lot. `RES+` once the car has slowed by
   2 km/h makes it ignore the model for 10 s, `SET-` ends that ([Slowing for the
   road](../docs/lead-flow.md#slowing-for-the-road)).
 - The stock cruise pulls harder the further its set speed is from the current
-  speed. So the distance between them sets the strength: 18 km/h below for the
-  default slow-down, 8 km/h above for the speed-up, and up to 37 km/h below when
-  it has to slow as hard as it can. It is never less than one press, so the
-  weakest settings still follow, a little harder than set.
+  speed. So the distance between them sets the strength: 14 km/h below for the
+  default slow-down, 10 km/h above for the speed-up, and about 22 km/h below
+  when it has to slow as hard as it can.
 - A press lasts 40 ms, which is how long the driver's shortest counted press
   lasts, and `pandad` repeats it every millisecond so that the car misses fewer
   ([Cruise buttons](../docs/k7-panda-port.md#cruise-buttons)). It still misses
   about a quarter.
-- `SET-` can follow every 0.2 s, the pace of a driver tapping fast. `RES+` above
-  the current speed waits 0.4 s, and 1 s after a `SET-`.
+- `SET-` can follow every 0.2 s, the pace of a driver tapping fast, and `RES+`
+  every 0.3 s.
 - A lead within 60 m counts at once, a farther one once it has been seen for
   1.5 s. One that drops out is kept for 0.6 s. Then the car holds its current
-  speed, and 2 s after the lead is gone the set speed goes back up to the
-  driver's ([why](../docs/lead-flow.md#coming-back-to-the-drivers-speed)).
-- Behind a lead it presses once the set speed is three presses off, or one press
-  for 3 s, so noise in the lead measurement does not send `SET-` and `RES+` in
-  turn. When it has to slow by more than 1.5 km/h/s, it presses at once.
-- This car does not report the set speed on CAN, so it is estimated by adding
-  up the buttons, 2 km/h each, and the car's own movement corrects the estimate:
-  - A speed that has held still for 2.5 s is the set speed. On a slope over
-    3.5%, measured with the body's acceleration sensor, it takes 10 s: there the
-    stock cruise may not be able to hold its speed, and then it drifts.
-  - An acceleration that the estimate cannot explain gives the set speed away
-    sooner, while the car still speeds up or slows down
-    ([how exactly](../docs/lead-flow.md#how-the-stock-cruise-answers)).
-  - The estimate moves by whole presses only, so that the car ends exactly at
-    the driver's speed. Once a settled speed has confirmed it and no button has
-    been pressed since, it takes 2.5 km/h, not 1.5, to change it.
-  - Presses that did not reach the car show up this way, and are repeated:
-    `SET-` at once, `RES+` after 5 s, 10 s and then every 30 s, but on a climb
-    by 38 km/h in total at most: a car that cannot hold its speed there must not
-    pile up presses. Without a lead, a descent makes `SET-` wait like this, too.
+  speed, or keeps its set speed if it was slowing hard, and 2 s after the lead
+  is gone the set speed goes back up to the driver's
+  ([why](../docs/lead-flow.md#coming-back-to-the-drivers-speed)).
+- It presses when that brings the stock cruise nearer to the wanted strength by
+  0.2 km/h/s. Behind a lead it takes 0.7 right after a press and 0.3 from 1.5 s
+  on, and 0.5 more to turn back within 3 s, so noise in the lead measurement
+  does not send `SET-` and `RES+` in turn. When it has to slow by more than
+  1.5 km/h/s, it presses `SET-` for the slightest gain and no `RES+`.
+- This car does not report the set speed on CAN, and a press may not count. So
+  the controller keeps several possible set speeds and weighs them by how the
+  car speeds up and slows down ([How it
+  follows](../docs/lead-flow.md#how-it-follows)):
+  - A press counts 2 km/h from the set speed, or from the current speed if the
+    car is more than 2 km/h beyond it: after `RES+` in a slow-down the set speed
+    is 2 km/h above the current speed ([What a press
+    does](../docs/lead-flow.md#how-the-stock-cruise-answers)).
+  - Presses that did not reach the car show up this way, and are repeated. After
+    8 presses one way that the car does not follow, it waits 3 to 20 s before
+    each further one. While it slows for a lead or the plan it goes on with
+    `SET-`.
+  - On a slope over 3.5%, measured with the body's acceleration sensor, a car
+    that cannot hold its speed must not pile up presses. There it presses
+    nothing once the driver's speed was held on the flat, and on the way back to
+    it at most 12 times more than it takes if every press counts.
   - None of it counts until 3 s after the accelerator is released: the driver's
     pedal is not the set speed.
 - If the steering or the vision cruise stops in the middle of a slow-down, the
   stock cruise keeps the set speed it has at that moment and goes on slowing to
-  it: up to 37 km/h below the car's speed when it slowed as hard as it can, else
-  up to 20. In the middle of a speed-up it is up to 10 km/h above, but never
-  above the driver's.
-- The set speed cannot go under 30 km/h, nor farther under the car than the
-  strength allows. If the car slows less than it should while the estimate is
-  there, and still closes in on the lead, presses were lost, and `SET-` goes on
-  every 0.5 s. At 30 the stock cruise ignored it 23 times in the driver's test
-  of 2026-12-31.
+  it: about 22 km/h below the car's speed when it slowed as hard as it can, else
+  up to 14. In the middle of a speed-up it is up to 10 km/h above.
+- The set speed cannot go under 30 km/h. At 30 the stock cruise ignored `SET-`
+  23 times in the driver's test of 2026-12-31, and it ignores a `SET` below
+  30 km/h (twice in the recordings). `RES` after such a `SET` goes back to the
+  speed before it, and so does the vision cruise.
 - The driver's speed is the speed at `SET`, also when `SET` is pressed while on
   the accelerator. `SET-` lowers it to one step below the car's speed or the
-  current set speed, whichever is higher,
-  `RES+` raises it but never lowers it, and `RES` after braking brings back the
-  last one. Each press counts at once, and the speed the car then settles at
-  replaces the count. After a press while the cruise is engaged the automatic
+  current set speed, whichever is higher, `RES+` raises it but never lowers it,
+  and `RES` after braking brings back the last one. Each press counts at once.
+  After one against the car's motion, such as `RES+` while it slows, the way the
+  car goes within 2 s decides what the press did, and the speed it then settles
+  at replaces the count. After a press while the cruise is engaged the automatic
   buttons wait 2 s, after the press that engages it 1 s.
 - A button held down moves the car as long as it is held, and the speed at its
   release is the set speed. That movement tells it from a tap, not the time: the

@@ -196,8 +196,10 @@ The cluster sends the steering wheel's cruise buttons in `CLU11` (0x4F1) on bus
 set. It cannot replace the cluster's own frames, which go on saying that nothing
 is pressed.
 
-One press counts as 2 km/h. The driver's presses count once when they last two
-frames (40 ms) or more, and not at all when they last one. The motor torque in
+One press counts as 2 km/h, from the set speed or, when the car is on the other
+side of it, [from the current speed](lead-flow.md#how-the-stock-cruise-answers).
+The driver's presses count once when they last two frames (40 ms) or more, and
+not at all when they last one. The motor torque in
 0x372 (bits 40-49, signed) moves within 0.1 s, so the recordings show for every
 press whether the car counted it:
 
@@ -205,9 +207,9 @@ press whether the car counted it:
 | --- | ---: | ---: |
 | Driver, December drives | 11 | 100% |
 | edgepilot, one frame every 10 ms for 50 ms (until 2026-12-31) | 442 | 63% |
-| edgepilot, repeated every millisecond for 40 ms (since 2026-12-31) | 892 | 70-80% |
+| edgepilot, repeated every millisecond for 40 ms (since 2026-12-31) | 1240 | 75% |
 
-The last row is an estimate from how the car slowed and sped up in two drives,
+The last row is an estimate from how the car slowed and sped up in four drives,
 because the torque does not show single presses 0.2 s apart.
 
 The 37% were lost in runs of up to a minute, whatever the alive counter said.
@@ -238,9 +240,10 @@ read by this rule and three like it: 28-42% of the presses are lost the old way
 and 3-7% the new way, with about 1% counted twice. The repeats add 13 points to
 the bus load of 30% during a press.
 
-On the road 20 to 30% are still lost, and no longer in runs: each press by
-chance, whatever the alive counter or the time since the press before. So the
-rule above does not explain everything. The repeats do leave: during a press 2%
+On the road a quarter is still lost, and hardly ever in runs (once seven `SET-`
+in a row): each press by chance, whatever the button, the speed, the alive
+counter or the time since the press before. So the rule above does not explain
+everything. The repeats do leave: during a press 2%
 of the cluster's own `CLU11` go missing, because two frames with the same id
 collide. That is four times as often as the old way, and between presses none
 do. The recordings cannot tell more, since they stamp what arrives only every

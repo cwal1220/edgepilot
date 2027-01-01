@@ -440,9 +440,9 @@ the bottom.
       so it ends 2 s back;
     - its badge, the time to contact.
 
-  The vision cruise takes the track's distance and the average of the track's
-  and the model's speed ([why](lead-flow.md#which-lead-to-trust)). The departure
-  alert keeps the model's lead.
+  The vision cruise takes the track's distance and mostly the model's speed
+  ([why](lead-flow.md#which-lead-to-trust)). The departure alert keeps the
+  model's lead.
 - **Departure card.** While the car stands in D, a card shows the departure
   alert's inputs (`departure_alert.cc`):
   - the 2 s gas press probability against the 0.3 that fires it, with its last

@@ -107,6 +107,7 @@ the root as well.
 | `gtest_path_memory` | The remembered path while the plan is short: how it moves with the car, when it takes over, hands back and is given up |
 | `gtest_projection` | Road points on the screen |
 | `gtest_recording` | A route on disk: chunks, index, manifest, parameters, storage limits |
+| `gtest_stock_cruise` | The stock cruise's answer to a set speed, and the estimate of the set speed from the buttons and the car's movement |
 | `gtest_replay_tools` | Every replay tool once on a synthetic route, and its option errors |
 | `gtest_utils` | Writing and watching files, statistics windows, JSON values |
 

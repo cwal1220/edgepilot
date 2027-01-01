@@ -9,6 +9,7 @@ add_edgepilot_library(control_core
   engagement.cc
   lateral_controller.cc
   lateral_torque.cc
+  stock_cruise.cc
 )
 target_link_libraries(control_core PUBLIC car utils_json)
 
