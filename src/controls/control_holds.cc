@@ -25,14 +25,8 @@ PandaGateOutput PandaHealthGate::update(const PandaState &state, uint64_t now_ns
     return out;
 }
 
-PathAvailability path_from_model_state(const ModelState &state, uint64_t now_ns, uint64_t timeout_ns) {
+PathAvailability path_from_plan(const ModelState &state) {
     PathAvailability path;
-    // modeld는 유효한 출력만 낸다. 무효(valid 0)는 시작할 때의 빈 상태뿐이고 그 시각은 0이라 여기서 걸린다.
-    if (!timestamp_fresh_ns(state.model_timestamp_ns, now_ns, timeout_ns)) {
-        path.model_lost = true;
-        return path;
-    }
-
     for (int i = 0; i < kTrajectorySize; ++i) {
         const float x = state.plan[i].x;
         if (x < 1.0f || x > 80.0f) continue;
@@ -46,6 +40,16 @@ PathAvailability path_from_model_state(const ModelState &state, uint64_t now_ns,
     constexpr float kMinPathReachM = 5.0f;
     path.usable_for_steering = path.point_count >= 4 && path.reach_m >= kMinPathReachM;
     return path;
+}
+
+PathAvailability path_from_model_state(const ModelState &state, uint64_t now_ns, uint64_t timeout_ns) {
+    // modeld는 유효한 출력만 낸다. 무효(valid 0)는 시작할 때의 빈 상태뿐이고 그 시각은 0이라 여기서 걸린다.
+    if (!timestamp_fresh_ns(state.model_timestamp_ns, now_ns, timeout_ns)) {
+        PathAvailability path;
+        path.model_lost = true;
+        return path;
+    }
+    return path_from_plan(state);
 }
 
 PathHoldOutput PathHoldGate::update(const ModelState &model, uint64_t now_ns, uint64_t model_timeout_ns) {

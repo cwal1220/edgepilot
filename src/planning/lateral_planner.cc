@@ -3,6 +3,7 @@
 #include "common/utils_time.h"  // kDtMdl
 
 #include "car/car_specs.h"
+#include "car/vehicle_can.h"  // VehicleCanState
 #include "common/ipc_messages.h"
 #include "common/utils_math.h"
 #include "controls/control_params.h"
@@ -11,6 +12,7 @@
 #include "planning/lane_line_filter.h"
 #include "planning/lane_split.h"
 #include "planning/lateral_mpc.h"
+#include "planning/path_memory.h"
 
 #include <algorithm>
 #include <array>
@@ -33,6 +35,15 @@ constexpr double kFallbackEnterProbability = 0.3;
 constexpr double kFallbackImmediateProbability = 0.15;
 constexpr int kFallbackEnterFrames = 6;  // 0.3초
 constexpr double kFallbackExitProbability = 0.4;
+// 계획이 짧은 동안 차로 가운데와 기억한 길이 겨누는 점(5 m 앞)에서 이만큼 가까우면 같은 곳으로 간다(m). 차선으로 가기
+// 시작할 때와 그만둘 때(update_short_plan_lanes)
+constexpr double kSameWayEnterM = 0.3;
+constexpr double kSameWayLeaveM = 0.5;
+// 계획이 짧은 동안 운전자가 요청에서 이만큼(곡률, 핸들 약 20도) 벗어난 채 이보다 센 토크로 반대로 미는 것이 이만큼
+// 이어지면 조향을 놓는다(update_hands_away)
+constexpr double kHandsAwayCurvature = 0.0075;
+constexpr int kHandsAwayTorque = 100;
+constexpr int kHandsAwayFrames = 5;  // 0.25초
 // 차로 유지 법칙이 조향에 들고 나는 빠르기(1/s), 들기 전에 기다리는 프레임 수, 조향하는 동안 넘을 수 없는 요청(m/s²,
 // docs/lateral-control.md의 Lane keeping law)
 constexpr double kLaneKeepingInRatePerS = 1.0;
@@ -308,7 +319,7 @@ struct MpcReferences {
 // 점들의 기울기다. 정지 부근에서는 계획이 몇 m로 붕괴하고 먼 점이 뒤로도 뛰어 기울기가 ±180도까지 벌어지므로, 그 구간과
 // 뒤로 가는 점은 지금 방위(0)로 둔다.
 struct PlanByDistance {
-    explicit PlanByDistance(const ModelState &model) {
+    PlanByDistance(const ModelState &model, const PathMemory &memory) {
         const auto &plan = model.plan;
         const auto &end = plan[kTrajectorySize - 1];
         const bool collapsed = std::hypot(end.x, end.y) < kMinPlanReachM;
@@ -320,6 +331,18 @@ struct PlanByDistance {
             heading[i] = collapsed || dx <= 0.0 ? 0.0 : std::atan2(dy, dx);
         }
         make_monotonic(distance.data(), distance.size());
+        // 계획을 쓸 수 없는 동안은 기억한 길의 원호다
+        if (const double share = memory.share(); share > 0.0) {
+            std::array<double, kTrajectorySize> mixed_y{}, mixed_heading{};
+            for (int i = 0; i < kTrajectorySize; ++i) {
+                const double at = lane_x_grid()[i], plan_y = read(y, at), plan_heading = read(heading, at);
+                mixed_y[i] = plan_y + share * (memory.y_at(at) - plan_y);
+                mixed_heading[i] = plan_heading + share * (memory.curvature() * at - plan_heading);
+            }
+            distance = lane_x_grid();
+            y = mixed_y;
+            heading = mixed_heading;
+        }
     }
     double read(const std::array<double, kTrajectorySize> &values, double at) const {
         return interp(at, distance.data(), values.data(), values.size());
@@ -382,9 +405,54 @@ struct LateralPlanner::Impl {
         lane_planner.parse(model, v_ego, measured_curvature);
         update_desire(model, vehicle, v_ego, lat_active, steering_pressed, in.lane_change_request);
         lane_planner.update_probabilities(v_ego, desire_helper.fresh_blinker());
+        update_hands_away(vehicle, in);
+        path_memory.update(model,
+                           {v_ego, measured_curvature, in.desired_curvature, desire_helper.desire(), hands_away});
+        if (!path_memory.plan_short()) hands_away = false;
+        update_short_plan_lanes(v_ego, vehicle.left_blinker || vehicle.right_blinker);
         LateralTarget target = plan_target(model, v_ego, measured_curvature);
+        // 차선의 몫이 0이면(Laneless 모드에서 MPC 풀이가 실패해 모델 경로로 갔다) 쓸 수 없는 계획뿐이다
+        target.steers_without_plan =
+            PathMemory::slow(v_ego) &&
+            (path_memory.share() > 0.0 || (plan_mix < 1.0 && (laneless_mode ? short_plan_lanes : lanes_alone)));
         share_with_lane_keeping(model, in, &target);
         return target;
+    }
+
+    // 계획이 길면 모델이 운전자의 손을 따라 새 길을 낸다. 짧은 동안 따르는 기억한 길과 차선은 그 자리에 있어 손과
+    // 맞선다: 길가에 대려고 돌리면 계획이 다시 길어질 때까지 둘 다 놓고 쉰다. 쉬는 동안 요청은 잰 곡률과 같아 away가
+    // 0이다. 운전자 토크는 왼쪽이, 곡률은 오른쪽이 양수다.
+    void update_hands_away(const VehicleCanState &vehicle, const LateralPlannerInput &in) {
+        const double away = in.desired_curvature - in.measured_curvature;
+        const bool opposed = std::abs(vehicle.driver_torque) > kHandsAwayTorque &&
+                             std::fabs(away) > kHandsAwayCurvature && vehicle.driver_torque * away > 0.0;
+        hands_away_frames = opposed ? hands_away_frames + 1 : 0;
+        if (hands_away_frames >= kHandsAwayFrames) hands_away = true;
+    }
+
+    // 서려고 늦추면 모델 계획은 원래 짧아져 조향에 쓸 수 없다. 그동안 두 선이 또렷하고 차로 가운데가 기억한 길
+    // (path_memory)과 같은 곳이면 Laneless 모드도 차선 경로로 간다: 선은 지금 보이는 것이고 기억한 길은 지난 것이다.
+    // 둘이 다르면(주차된 차를 비켜 가거나 꺾기 시작했다) 가려던 길인 기억한 길로 간다. 깜빡이를 켰으면 차로를 떠나려는
+    // 것이다. 들고 나는 빠르기는 Lane 모드의 경로 인계와 같다.
+    void update_short_plan_lanes(double v_ego, bool blinker) {
+        const double probability = lane_planner.mean_switch_probability();
+        lanes_alone =
+            !hands_away && probability > (lanes_alone ? kFallbackEnterProbability : kFallbackExitProbability);
+        const bool steering = short_plan_lane_share > 0.0;
+        // 기억한 길이 다했으면 지금까지 가던 대로 간다
+        bool same_way = steering;
+        if (path_memory.followable()) {
+            const auto lanes = lane_planner.lane_path(LanePlanner::Lines::Filtered);
+            const double middle = interp(path_memory.aim_x(), lane_x_grid().data(), lanes.data(), lanes.size());
+            same_way = std::fabs(middle - path_memory.aim_y()) < (steering ? kSameWayLeaveM : kSameWayEnterM);
+        }
+        short_plan_lanes =
+            laneless_mode && lanes_alone && same_way && !blinker && path_memory.plan_short() && PathMemory::slow(v_ego);
+        short_plan_lane_share =
+            std::clamp(short_plan_lanes ? 1.0 : 0.0, short_plan_lane_share - kPlanMixOutRatePerS * kDtMdl,
+                       short_plan_lane_share + kPlanMixInRatePerS * kDtMdl);
+        // 기억한 길이 없으면 섞을 상대가 쓸 수 없는 계획뿐이다
+        if (short_plan_lanes && path_memory.share() <= 0.0) short_plan_lane_share = 1.0;
     }
 
     // MPC와 모델 경로가 내는 목표. 차로 유지 법칙의 몫은 update가 붙인다.
@@ -393,15 +461,19 @@ struct LateralPlanner::Impl {
         // 그 몫만큼 섞는다.
         bool use_model_path = true;
         if (laneless_mode) {
-            const double lane_share = lane_planner.split().laneless_share(v_ego);
+            const double lane_share = std::max(lane_planner.split().laneless_share(v_ego), short_plan_lane_share);
             // 내려온 몫에는 0 대신 부동소수 찌꺼기(1e-16)가 한 프레임 남을 수 있다
             if (!(lane_share > 1e-6)) return upstream_target(model, v_ego, measured_curvature);
             plan_mix = 1.0 - lane_share;
         } else {
             use_model_path = update_path_source();
         }
-        const MpcReferences references = mpc_references(lane_planner.lane_path(LanePlanner::Lines::Filtered),
-                                                        PlanByDistance(model), lane_planner.d_prob(), v_ego);
+        // 계획이 짧고 기억한 길도 없으면 섞을 모델 경로가 없다: 차선이 또렷하면 차선만 쓴다
+        const bool no_model_path = PathMemory::slow(v_ego) && path_memory.plan_short() && path_memory.share() <= 0.0;
+        if (no_model_path && lanes_alone && !laneless_mode) plan_mix = 0.0;
+        const MpcReferences references =
+            mpc_references(lane_planner.lane_path(LanePlanner::Lines::Filtered), PlanByDistance(model, path_memory),
+                           no_model_path ? 1.0 : lane_planner.d_prob(), v_ego);
         solve_lane_mpc(references, v_ego, measured_curvature);
         // 풀이가 실패하면 Laneless 모드는 모델 경로로 간다
         if (laneless_mode && invalid_count > 0) return upstream_target(model, v_ego, measured_curvature);
@@ -418,6 +490,8 @@ struct LateralPlanner::Impl {
             }
             initial_curvature = (1.0 - model_weight) * initial_curvature +
                                 model_weight * interp(kDtMdl, times.data(), model_curvatures.data(), times.size());
+            // 쉬는 동안이다: 다시 조향할 때 쓸 수 없던 계획이 아니라 지금 곡률에서 출발한다
+            if (no_model_path) initial_curvature = measured_curvature;
         }
 
         const double lane_weight = laneless_mode ? 1.0 - model_weight : use_model_path ? 0.0 : lane_planner.d_prob();
@@ -455,7 +529,7 @@ struct LateralPlanner::Impl {
         }
         const float speed_sq = in.v_ego * in.v_ego;
         LaneKeepingInput law;
-        law.middle = lane_middle(lane_planner.lane_path(LanePlanner::Lines::Seen), PlanByDistance(model),
+        law.middle = lane_middle(lane_planner.lane_path(LanePlanner::Lines::Seen), PlanByDistance(model, path_memory),
                                  lane_planner.d_prob(), in.v_ego);
         law.v_ego = in.v_ego;
         law.wheel_lat_accel = in.measured_curvature * speed_sq;
@@ -624,6 +698,11 @@ struct LateralPlanner::Impl {
             const double ti = model_t_idx_double(i);
             target.psis[i] = static_cast<float>(interp(ti, t.data(), yaw.data(), t.size()));
             target.curvatures[i] = static_cast<float>(interp(ti, t.data(), yaw_rate.data(), t.size()) / speed);
+            if (const double share = path_memory.share(); share > 0.0) {
+                const double curvature = path_memory.curvature();
+                target.psis[i] += static_cast<float>(share * (curvature * speed * ti - target.psis[i]));
+                target.curvatures[i] += static_cast<float>(share * (curvature - target.curvatures[i]));
+            }
         }
         target.model_path_share = 1.0f;
         // MPC를 쓰지 않는다
@@ -632,6 +711,12 @@ struct LateralPlanner::Impl {
     }
 
     LanePlanner lane_planner;
+    PathMemory path_memory;
+    bool lanes_alone = false;            // 두 선이 계획 없이 조향할 만큼 또렷하다
+    bool short_plan_lanes = false;       // 계획이 짧은 동안 Laneless 모드가 차선 경로로 간다(update_short_plan_lanes)
+    double short_plan_lane_share = 0.0;  // 계획이 짧은 동안 Laneless 모드의 차선 경로 몫
+    int hands_away_frames = 0;           // 운전자가 요청에서 벗어나 반대로 민 연속 프레임
+    bool hands_away = false;             // 그래서 계획이 다시 길어질 때까지 쉰다
     LateralMpc mpc;
     bool lane_keeping_on = false;   // SteeringParams::lane_keeping_law
     double lane_path_weight = 0.0;  // SteeringParams::lane_path_weight

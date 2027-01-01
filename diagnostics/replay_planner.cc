@@ -147,6 +147,8 @@ int main(int argc, char **argv) {
             LateralPlannerInput planner_in;
             planner_in.v_ego = v_kph / 3.6f;
             planner_in.measured_curvature = measured;
+            planner_in.yaw_curvature = measured;  // 요레이트로 잰 곡률은 녹화에 없다
+            planner_in.desired_curvature = prev_des;
             planner_in.lat_active = active;
             planner_in.steering_pressed = steering_pressed;
             const float v = planner_in.v_ego;

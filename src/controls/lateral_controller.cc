@@ -67,7 +67,9 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     if (engagement_.on_button(vehicle_state.clu_button, now_s)) reset_control_state();
 
     LateralControlOutput result;
-    const PathAvailability gated_path = debounce_path(path, now_s);
+    PathAvailability steerable_path = path;
+    if (target.steers_without_plan && !path.model_lost) steerable_path.usable_for_steering = true;
+    const PathAvailability gated_path = debounce_path(steerable_path, now_s);
     result.path_usable = gated_path.usable_for_steering;
     result.seeds_ready = seed_frames_ready(vehicle_state);
     result.vehicle_fresh = vehicle_state_fresh(vehicle_state, now_s);

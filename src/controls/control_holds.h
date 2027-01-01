@@ -46,7 +46,9 @@ private:
     uint64_t last_ready_ns_ = 0;
 };
 
-// 모델 plan의 점 개수와 도달 거리로 조향 가용성을 정한다. 모델이 timeout_ns보다 낡았으면 model_lost.
+// 모델 plan의 점 개수와 도달 거리로 정한 조향 가용성(나이는 보지 않는다)
+PathAvailability path_from_plan(const ModelState &state);
+// 같은 것에 모델의 나이를 더한다: timeout_ns보다 낡았으면 model_lost.
 PathAvailability path_from_model_state(const ModelState &state, uint64_t now_ns, uint64_t timeout_ns);
 
 struct PathHoldOutput {

@@ -42,6 +42,9 @@ struct LateralTarget {
     // psis와 curvatures에서 모델 경로의 몫(0~1). 나머지는 차선 경로다. 두 경로를 오가는 동안과 왼쪽 포켓에서만 0과 1
     // 사이다. 읽기 앞섬(drive_helpers.h의 path_read_lead)이 쓴다.
     float model_path_share = 0.0f;
+    // 모델 계획이 짧아 쓸 수 없어도(PathAvailability) 이 목표로 조향할 수 있다: 아주 느릴 때 기억한 길로 가거나
+    // (planning/path_memory) 또렷한 차선으로 간다.
+    bool steers_without_plan = false;
     float target_y_m = 0.0f;
     Desire desire = Desire::None;
     // 차선 변경 단계와 방향(-1 왼쪽, 1 오른쪽). HUD 표시용.

@@ -44,6 +44,11 @@ TEST(ControlHolds, ModelPathAdapter) {
     // plan 도달 거리가 짧으면 조향 게이트에서 막힌다
     ASSERT_FALSE(short_path.usable_for_steering);
     ASSERT_FALSE(short_path.model_lost) << "모델 끊김이 아니라 짧은 경로";
+
+    // path_from_plan은 나이를 보지 않는다
+    EXPECT_TRUE(path_from_plan(state).usable_for_steering);
+    EXPECT_FALSE(path_from_plan(short_state).usable_for_steering);
+    EXPECT_TRUE(path_from_model_state(state, 9'000'000'000ULL, 250'000'000ULL).model_lost);
 }
 
 // 문서화된 안전 홀드 1: Panda 헬스 스냅샷 공백은 100 ms까지만, 신선한

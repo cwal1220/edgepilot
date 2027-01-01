@@ -6,5 +6,6 @@ add_edgepilot_library(planning
   lane_split.cc
   lateral_mpc.cc
   lateral_planner.cc
+  path_memory.cc
 )
 target_link_libraries(planning PUBLIC control_core common)

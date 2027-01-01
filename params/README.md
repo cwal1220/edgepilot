@@ -242,7 +242,7 @@ Manual.
 
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
-| `lane_path_weight` | 3.0 | weight | 0.5 to 10 | How hard the lane MPC pulls the car back to the lane centre (openpilot 0.9.4's `PATH_COST`, 1). More: closer to the centre in curves, more lateral jerk ([Lane MPC](../docs/lateral-control.md#lane-mpc)). |
+| `lane_path_weight` | 3.0 | weight | 0.5 to 10 | How hard the lane MPC pulls the car back to the lane centre (openpilot 0.9.4's `PATH_COST`, 1). In Laneless mode it acts only where that mode follows the lane path: beside a left pocket and while the car rolls slowly toward a stop. More: closer to the centre in curves, more lateral jerk ([Lane MPC](../docs/lateral-control.md#lane-mpc)). |
 | `lane_keeping_law` | false | bool | | **KIA K7 YG HEV only**: its weights and steering plant were fitted to this car and are not learned while driving, so leave it off in any other car. In Lane mode above 30 km/h a fitted law steers instead of the lane MPC and the torque PID, which take over again at lower speed, on the model path, in lane changes, in hard bends and while the driver turns the wheel. While it steers, `torque_*`, `steer_actuator_delay`, `use_live_delay`, `path_read_lead_s`, `steering_angle_deadzone_deg` and `lane_path_weight` do not act. Switch it on only after lagd has settled, which does not learn while it steers. Gains and costs: [Lane keeping law](../docs/lateral-control.md#lane-keeping-law). |
 | `lane_split_anchor` | true | bool | | Where an edge lane widens and splits (a pocket beside the leftmost lane; a right-turn lane, exit, merge or bus bay beside the rightmost), the path keeps half the pre-widening width from the line that continues, not the middle of the two lines. With a blinker toward the split that has not been used for a lane change or a turn, it follows that side's line into the new lane. Laneless mode does this only beside a left pocket. See [Lane splits](../docs/lateral-control.md#lane-splits). |
 
@@ -250,7 +250,7 @@ Manual.
 
 | Key | Value | Unit | Range | Description |
 |---|---:|---|---|---|
-| `laneless_mode` | false | bool | | `false` is Lane mode: the lane centre while the lines are clear, the model path where they are not ([Model path](../docs/lateral-control.md#model-path)). `true` is Laneless mode, openpilot master's method (`get_curvature_from_plan`): the desired curvature is `2·ψ(t_d)/(v·t_d) − ψ̇(0)/v` from the model plan, with t_d the steering delay plus the plan's age plus the read lead. The HUD shows the path in use as `LANE` or `LANELESS`. Lane changes work through the model's desire input in both. |
+| `laneless_mode` | false | bool | | `false` is Lane mode: the lane centre while the lines are clear, the model path where they are not ([Model path](../docs/lateral-control.md#model-path)). `true` is Laneless mode, openpilot master's method (`get_curvature_from_plan`; the lane path only beside a [left pocket](../docs/lateral-control.md#left-pockets-in-laneless-mode) and while [the plan is too short](../docs/lateral-control.md#path-memory) before a stop): the desired curvature is `2·ψ(t_d)/(v·t_d) − ψ̇(0)/v` from the model plan, with t_d the steering delay plus the plan's age plus the read lead. The HUD shows the path in use as `LANE` or `LANELESS`. Lane changes work through the model's desire input in both. |
 
 ### Lane change
 

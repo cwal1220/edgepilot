@@ -327,7 +327,8 @@ Libraries `control_core` and `controls`, process `controlsd`.
 - `lateral_target.h`: declares the controller's two per-tick inputs:
   `LateralTarget`, the planner-to-controller interface, and
   `PathAvailability`, the steering-usability gate (reach and point count)
-  that `control_holds.*` reduces `modelState` to. There is no path geometry;
+  that `control_holds.*` reduces `modelState` to. A target that steers without
+  the plan (`steers_without_plan`) passes that gate. There is no path geometry;
   curvature comes from the MPC and, where it steers, the lane keeping law.
 - `adaptive_cruise.*`, `departure_alert.*`: vision cruise setpoint control and
   departure alerting ([Lead flow](lead-flow.md),
@@ -393,6 +394,9 @@ Library `planning`.
 - `lane_split.*`: which line the lane path keeps to while an edge lane widens
   and splits, and the share of that path in Laneless mode beside a left pocket.
   See [Lane splits](lateral-control.md#lane-splits).
+- `path_memory.*`: the last plan the car steered by, moved with the car, for
+  rolling on when the model's plan is too short to steer by. See [Path
+  memory](lateral-control.md#path-memory).
 - `lane_line_filter.*`: smooths the two ego lane lines over time for the
   planner: the last filtered lines moved by the car's own motion, blended with
   the new frame. See [Lane-line filter](lane-line-filter.md).

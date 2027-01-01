@@ -30,6 +30,7 @@ Each rule, where it lives, and where its evidence is:
 | Laneless mode follows that lane path too, but only while a left pocket opens beside the leftmost lane and for 1.5 s after | `lane_split.*`, `laneless_share` | [Left pockets in Laneless mode](#left-pockets-in-laneless-mode) |
 | The switch to the model path reads the smallest lane std of the last 0.5 s, on a 0.25 to 0.5 band | `lateral_planner.cc`, `switch_std_mod` | [Lane std](#lane-std) |
 | Without lanes the target is the plan-yaw law, mixed in over 0.5 s and out over 0.25 s | `lateral_planner.cc`, `update_path_source` | [Model path](#model-path) |
+| Rolling below 18 km/h, a plan shorter than 5 m no longer pauses steering: the path the car was on is remembered and followed, by the lane lines where they lead the same way | `path_memory.*`, `update_short_plan_lanes` | [Path memory](#path-memory) |
 | The lane MPC starts from 25 % measured curvature | `kMeasuredCurvatureSeed` | [Lane MPC](#lane-mpc) |
 | The lane MPC's rotation radius is the camera lever, capped at 1.5 m | `car_specs.h` | [Pose correction](closed-loop-replay.md#pose-correction) |
 | The lane MPC's path weight is 3 (upstream 1), and its heading weight falls from 1 to 0.15 between 5 and 10 m/s | `lane_path_weight`, `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
@@ -283,6 +284,73 @@ At the switching threshold, an effective probability of 0.3, the lane blend
 still gives the lanes a weight of 0.51, so a switch in one frame is a jump
 (434 switches measured on 2026-09-13). Leaving the lanes takes 0.5 s and
 returning 0.25 s.
+
+### Path memory
+
+A plan that reaches less than 5 m in 10 s is unusable for steering
+(`path_from_plan` in `control_holds.*`): its headings mean nothing, and the
+low-speed gain would raise them to the torque limit. But the plan of a car
+that slows down to stop is short by nature, so steering paused
+(`path_invalid`) before nearly every stop while the car still rolled, and came
+back 0.5 s after the plan was long again. On 8 recorded drives (5.3 h engaged,
+December 2026) it paused 95 times: from 7.5 km/h (median), for 1.9 s, and in
+39 % the car did not even stop. In 28 the wheel was turned more than 20°.
+Model 70 paused 47 times in 183 minutes.
+
+Rolling slower than 18 km/h, the car now goes on the way it was going
+(`path_memory.*`):
+
+- **The last plan it steered by** is kept and moved by what the car drives and
+  turns, and the car steers the arc to its point 5 m ahead. Always the last
+  one: a plan that shortens because of something ahead also bends round it, and
+  an older, longer plan would lead back. The last metre of a plan is dropped,
+  because the points of a plan that stops lie in a heap, and the path goes on
+  straight for 5 m from there.
+- **The camera** is 2.05 m ahead of the rear axle (`kCameraAheadM`, measured
+  from the model's pose below 27 km/h) and moves sideways as the car turns.
+  Leaving that out asked for 1.8 times the wheel in a turn.
+- **The turn** comes from the wheel angle. The yaw-rate sensor is 0.1 to
+  0.4°/s off, which at walking speed turned a remembered straight road by up
+  to 55° of wheel.
+- **It hands back** over 0.25 s once the plan has been usable for 0.25 s. A
+  plan that is long for less than that is not believed: one odd frame in a turn
+  would otherwise become the path for seconds.
+- **It is given up** when it runs out, when the car is more than 0.5 m or 14°
+  off it (the driver turned), when a lane change or the opposite turn begins,
+  and after a gap of 0.25 s in the frames. The turn desire coming on and going
+  off in the middle of a turn does not end it.
+
+**The lane lines** steer instead where they are clear by the thresholds of the
+[model path](#model-path) and the lane's middle is within 0.3 m of the
+remembered path at its point 5 m ahead (0.5 m to stay): they are seen now, the
+path is from before. Laneless mode takes the lane path over 0.25 s and returns
+to the model path over 0.5 s; Lane mode just goes on. Where the two differ the
+car was leaving the lane, round a parked car for example, and with a blinker on
+it is about to; then Laneless mode stays on the remembered path. Without
+either, steering pauses as before: the short plan itself never steers.
+
+**The driver's hand** ends both. While the plan is long, the model plans from
+wherever the driver has taken the car; the remembered path and the lane lines
+stay where they are and would pull against the hand, for 2.9 s in one turn of
+the recorded drives and for the whole time it takes to pull over. So once the
+driver holds the wheel more than 20° from what is asked for, pushing away from
+it with more than 100 of raw torque for 0.25 s, steering rests in both modes
+until the plan is long again, as it did before (`update_hands_away`).
+
+At 0.5 m/s and below steering rests as before, and so it does above 18 km/h,
+where a short plan is a model error. A lost model still pauses at once.
+
+In closed-loop simulation on recorded pictures (model 70, 240 windows that slow
+down or creep, 17 drives not used for tuning, 2027-01-01, not driven yet)
+steering paused for 17 % of the rolling time before and for 0.7 % now, in
+Laneless and in Lane mode. The car keeps its distance from the lane's middle
+(5.9 cm in Laneless, 6.3 cm in Lane mode) and the wheel moves 9 % less. In 1 of
+94 pauses on a straight road the request went more than 20° from the last one
+(25°, in Lane mode 32°, just before a sharp turn).
+
+Replaying nine recorded drives (4.8 h, models 69 and 70) through `ControlsTick`
+turns 88 pauses of 210 s in all into 11 s: turns the driver made by hand, and
+the last moment before standing still.
 
 ### Lane MPC
 
