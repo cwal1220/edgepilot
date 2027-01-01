@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
+#include <random>
+#include <vector>
 
 namespace {
 
@@ -515,12 +518,55 @@ struct Road {
     int speed_missing_ticks = 0;  // 이만큼 휠 속도가 없다(NaN)
     std::array<std::array<float, 2>, 100> seen{};
     int ticks = 0;
+    // 길이 늦추는 곳. 모델은 여기까지 1.2 m/s²로 줄이고 지나면 usual_kph까지 0.4 m/s²로 올리는 계획을 낸다.
+    struct Slow {
+        float from_m, to_m, kph, curvature;
+    };
+    std::vector<Slow> slows;
+    float way_m = 0.0f, usual_kph = 0.0f, lowest_kph = 1000.0f;
+    float carry_on = 1.0f;  // 까닭이 없어도 지금 줄고 있는 대로 더 줄이려는 정도(1 = 잰 것)
+    bool model_silent = false, gas = false;
+    std::function<float(float)> plan_error;  // 시각(s) -> 계획 속도의 오차(m/s)
+    RoadPlan plan;
     AdaptiveCruiseOutput output;
 
-    explicit Road(float speed_kph) {
+    explicit Road(float speed_kph, AdaptiveCruiseParams params = cruise_on()) : controller(params) {
         vehicle.set_speed_kph = vehicle.cluster_speed_kph = speed_kph;
         activate(&controller, &vehicle);
         run(8.0);
+    }
+    RoadPlan make_plan() const {
+        RoadPlan road;
+        road.valid = !model_silent;
+        const float ego_mps = vehicle.wheel_kph() / 3.6f;
+        const float slowing_mps2 = std::fmin(0.0f, vehicle.accel_kph_s / vehicle.over_read / 3.6f);
+        constexpr std::array<int, 5> kAt = {52, 61, 71, 82, 100};
+        float mps = ego_mps, x = 0.0f;
+        size_t point = 0;
+        for (int i = 1; i <= 100; ++i) {
+            const float t = i * 0.1f, here_m = way_m + x;
+            if (mps < usual_kph / 3.6f) mps += 0.04f;
+            for (const Slow &slow : slows) {
+                if (here_m >= slow.to_m) continue;
+                const float slow_mps = slow.kph / 3.6f, ahead_m = std::fmax(0.0f, slow.from_m - here_m);
+                mps = std::fmin(mps, std::sqrt(slow_mps * slow_mps + 2.4f * ahead_m));
+                if (ahead_m == 0.0f) road.curvature = std::fmax(road.curvature, slow.curvature);
+            }
+            const float carried_mps = ego_mps + carry_on * slowing_mps2 * 5.5f * (1.0f - std::exp(-t / 5.5f));
+            const float want_mps = slowing_mps2 < 0.0f ? std::fmin(mps, carried_mps) : mps;
+            const float plan_mps = std::fmax(0.0f, want_mps + (plan_error ? plan_error(t) : 0.0f));
+            x += plan_mps * 0.1f;
+            if (i == 35) road.soon_mps = plan_mps;
+            if (i == kAt[point]) {
+                road.speed_mps[point] = plan_mps;
+                road.distance_m[point] = x;
+                point = std::min(point + 1, kAt.size() - 1);
+            }
+        }
+        return road;
+    }
+    void run_to(float place_m) {
+        for (int i = 0; i < 12000 && way_m < place_m; ++i) run(0.01);
     }
     void run(double seconds) {
         for (int i = 0; i < static_cast<int>(seconds * 100.0 + 0.5); ++i) {
@@ -536,12 +582,17 @@ struct Road {
             input.vision_lead_distance_m = seen_gap_m;
             input.vision_lead_relative_speed_mps = (lead_kph - seen_kph) / 3.6f;
             input.vision_lead_accel_mps2 = lead_accel_mps2;
+            if (input.vision_lead_updated) plan = make_plan();
+            input.road = plan;
+            input.gas_pressed = gas;
             const float over_read = vehicle.over_read;
             if (speed_missing_ticks > 0) vehicle.over_read = std::nanf(""), --speed_missing_ticks;
             output = tick(&controller, input, &vehicle);
             vehicle.over_read = over_read;
             vehicle.pull(0.01f, strength);
             gap_m += (lead_kph - vehicle.wheel_kph()) / 3.6f * 0.01f;
+            way_m += vehicle.wheel_kph() / 3.6f * 0.01f;
+            lowest_kph = std::fmin(lowest_kph, vehicle.cluster_speed_kph);
             if (lead_kph > 0.0f) smallest_gap_m = std::fmin(smallest_gap_m, gap_m);
             highest_kph = std::fmax(highest_kph, vehicle.cluster_speed_kph);
         }
@@ -1892,6 +1943,396 @@ TEST(AdaptiveCruise, RepositoryConfigLoads) {
     ASSERT_FALSE(config.enabled);
     ASSERT_NEAR(config.following_time_s, 1.8f, 0.001f);
     ASSERT_NEAR(config.standstill_gap_m, 5.0f, 0.001f);
+}
+
+AdaptiveCruiseParams follow_model() {
+    AdaptiveCruiseParams params = cruise_on();
+    params.follow_model_slowdown = true;
+    return params;
+}
+
+// 모델이 줄이려는 곳을 따르는 것은 옵션이다. 끄면 커브 앞에서도 운전자의 속도를 지킨다.
+TEST(AdaptiveCruise, TheModelsSlowdownIsFollowedOnlyWhenTurnedOn) {
+    for (const bool on : {false, true}) {
+        Road road(80.0f, on ? follow_model() : cruise_on());
+        const float from_m = road.way_m + 300.0f;
+        road.slows = {{from_m, from_m + 100.0f, 45.0f, 1.0f / 60.0f}};
+        road.run_to(from_m);
+        EXPECT_EQ(road.output.road_slowing, on);
+        if (on) {
+            EXPECT_LT(road.vehicle.wheel_kph(), 52.0f);
+        } else {
+            EXPECT_NEAR(road.vehicle.cluster_speed_kph, 80.0f, 1.0f);
+        }
+    }
+}
+
+// 커브 안에서는 줄인 속도를 지키고, 모델이 다시 올리려 하거나 길이 펴지면 운전자의 속도로 돌아간다.
+TEST(AdaptiveCruise, InACurveTheSpeedIsKeptAndComesBackBehindIt) {
+    for (const float usual_kph : {0.0f, 75.0f}) {  // 커브 뒤에도 모델이 올리려 하지 않는 길과 올리려 하는 길
+        Road road(80.0f, follow_model());
+        road.usual_kph = usual_kph;
+        const float from_m = road.way_m + 300.0f, to_m = from_m + 250.0f;
+        road.slows = {{from_m, to_m, 45.0f, 1.0f / 60.0f}};
+        road.run_to(from_m + 40.0f);
+        float lowest_kph = 1000.0f, highest_kph = 0.0f;
+        while (road.way_m < to_m - 50.0f) {
+            road.run(0.05);
+            lowest_kph = std::fmin(lowest_kph, road.vehicle.wheel_kph());
+            highest_kph = std::fmax(highest_kph, road.vehicle.wheel_kph());
+        }
+        EXPECT_GT(lowest_kph, 38.0f) << usual_kph;
+        EXPECT_LT(highest_kph, 52.0f) << usual_kph;
+        road.run(45.0);
+        EXPECT_NEAR(road.vehicle.cluster_speed_kph, 80.0f, 2.1f) << usual_kph;
+        EXPECT_LT(road.highest_kph, 82.5f) << usual_kph;
+    }
+}
+
+// 빨간불에서는 30 km/h까지만 줄고 서지 않는다. 초록불이 되면 운전자의 속도로 돌아간다.
+TEST(AdaptiveCruise, ARedLightSlowsToTheFloorAndAGreenOneBringsTheSpeedBack) {
+    Road road(64.0f, follow_model());
+    const float line_m = road.way_m + 300.0f;
+    road.slows = {{line_m, line_m + 1.0f, 0.0f, 0.0f}};
+    road.run_to(line_m - 20.0f);
+    EXPECT_LT(road.vehicle.cluster_speed_kph, 36.0f);
+    EXPECT_GE(road.vehicle.set_speed_kph, 29.9f);
+    EXPECT_GT(road.lowest_kph, 29.0f);
+    road.slows.clear();
+    road.run(30.0);
+    EXPECT_NEAR(road.vehicle.cluster_speed_kph, 64.0f, 2.1f);
+}
+
+// 차가 줄고 있으면 모델은 까닭이 없어도 계속 줄이려 한다. 앞차 때문에 줄이기 시작했다가 앞차가 떠난 뒤 그 버릇만 따라 한없이
+// 줄면 안 된다. 버릇이 잰 만큼이면 이 기능이 없을 때와 똑같이 가고, 2.5배여도 몇 km/h 더 줄었다가 돌아온다.
+TEST(AdaptiveCruise, ItsOwnSlowingIsNotAReasonToSlow) {
+    for (const float start_kph : {60.0f, 80.0f, 100.0f}) {
+        const auto lowest_after_the_lead = [&](const AdaptiveCruiseParams &params, float carry_on) {
+            Road road(start_kph, params);
+            road.carry_on = carry_on;
+            road.gap_m = 0.55f * start_kph;
+            road.lead_kph = 0.5f * start_kph;
+            road.run(6.0);
+            EXPECT_LT(road.vehicle.accel_kph_s, -2.5f);
+            road.lead_kph = 0.0f;
+            road.run(50.0);
+            EXPECT_NEAR(road.vehicle.cluster_speed_kph, start_kph, 2.1f) << carry_on;
+            return road.lowest_kph;
+        };
+        const float without_kph = lowest_after_the_lead(cruise_on(), 1.0f);
+        EXPECT_NEAR(lowest_after_the_lead(follow_model(), 1.0f), without_kph, 0.1f) << start_kph;
+        for (const float carry_on : {1.6f, 2.5f})
+            EXPECT_GT(lowest_after_the_lead(follow_model(), carry_on), without_kph - 5.0f) << start_kph << carry_on;
+    }
+}
+
+// 앞차가 떠나 속도를 올리는 동안 모델은 대개 지금 속도를 지키거나 조금 느리게(2.5 km/h) 가려 한다. 그것을 줄이려는 것으로
+// 읽어 늦추지 않는다.
+TEST(AdaptiveCruise, APlanThatKeepsTheSpeedDoesNotHoldTheCarBack) {
+    for (const float start_kph : {70.0f, 100.0f}) {
+        float after_kph[2];
+        for (const bool on : {false, true}) {
+            Road road(start_kph, on ? follow_model() : cruise_on());
+            road.plan_error = [](float) { return -0.7f; };
+            road.gap_m = 50.0f;
+            road.lead_kph = start_kph - 25.0f;
+            road.run(30.0);
+            road.lead_kph = 0.0f;
+            road.run(12.0);
+            after_kph[on] = road.vehicle.cluster_speed_kph;
+        }
+        EXPECT_NEAR(after_kph[1], after_kph[0], 0.5f) << start_kph;
+    }
+}
+
+// 순정 크루즈는 스스로 속도를 잃기도 한다(2026-12-31에 85에서 68 km/h). 모델이 그대로, 또는 그 1.3배로 더 줄이려 해도
+// 덩달아 줄이지 않는다.
+TEST(AdaptiveCruise, SpeedLostByTheStockCruiseIsNotAReasonToSlow) {
+    for (const float carry_on : {1.0f, 1.3f}) {
+        Road road(90.0f, follow_model());
+        road.carry_on = carry_on;
+        const float set_kph = road.vehicle.set_speed_kph;
+        for (int i = 0; i < 500; ++i) {
+            road.vehicle.accel_kph_s = -3.5f;
+            road.run(0.01);
+            ASSERT_FALSE(road.output.road_slowing) << carry_on << " " << i;
+        }
+        EXPECT_LT(road.vehicle.cluster_speed_kph, 78.0f);
+        EXPECT_GE(road.vehicle.set_speed_kph, set_kph - 4.1f);
+    }
+}
+
+// 길이 굽지도 않고 모델이 10초 안에 15 km/h 넘게 줄이려는 것도 아니면 10 km/h쯤까지만 줄인다. 그 바람이 오락가락해도 그렇다.
+// 크게 줄이려 하면 거기까지 따른다.
+TEST(AdaptiveCruise, AWishWithoutACauseIsFollowedByTenAtMost) {
+    for (const bool steady : {true, false}) {
+        Road road(100.0f, follow_model());
+        float strongest_kph_per_s = 0.0f;
+        for (int i = 0; i < 960; ++i) {
+            if (i % 120 == 0) road.slows = {{road.way_m + 60.0f, road.way_m + 9000.0f, 80.0f, 0.0f}};
+            if (i % 120 == 60 && !steady) road.slows.clear();
+            road.run(0.1);
+            strongest_kph_per_s = std::fmin(strongest_kph_per_s, road.vehicle.accel_kph_s);
+        }
+        EXPECT_LT(road.lowest_kph, 94.0f) << steady;
+        EXPECT_GT(road.lowest_kph, 86.5f) << steady;
+        EXPECT_GT(strongest_kph_per_s, -2.5f) << steady;
+    }
+    {  // 그때마다 지금보다 13 km/h 더 줄이려 해도 쌓이지 않는다
+        Road road(100.0f, follow_model());
+        for (int i = 0; i < 8; ++i) {
+            road.slows = {{road.way_m + 60.0f, road.way_m + 9000.0f, road.vehicle.wheel_kph() - 12.0f, 0.0f}};
+            road.run(6.0);
+            road.slows.clear();
+            road.run(4.0);
+        }
+        EXPECT_GT(road.lowest_kph, 84.0f);
+    }
+    Road road(100.0f, follow_model());
+    road.slows = {{road.way_m + 250.0f, road.way_m + 9000.0f, 50.0f, 0.0f}};
+    road.run(30.0);
+    EXPECT_LT(road.vehicle.wheel_kph(), 57.0f);
+}
+
+// 모델이 운전자보다 조금 느리게 가려는 길에서는 그 가까이에 머문다. 줄였다가 상한까지 도로 올리기를 되풀이하지 않는다.
+TEST(AdaptiveCruise, ALowerWishOfTheModelDoesNotMakeASawTooth) {
+    for (const float wish_kph : {62.0f, 68.0f}) {
+        Road road(80.0f, follow_model());
+        road.slows = {{road.way_m + 250.0f, road.way_m + 9000.0f, wish_kph, 0.0f}};
+        road.run(30.0);
+        road.lowest_kph = 1000.0f;
+        road.highest_kph = 0.0f;
+        road.run(60.0);
+        EXPECT_LT(road.highest_kph - road.lowest_kph, 6.0f) << wish_kph;
+        EXPECT_LT(road.highest_kph, wish_kph * 1.066f + 6.0f) << wish_kph;
+    }
+}
+
+// 줄여서 편해진 커브에서도 그 속도를 지킨다: 굽었는지는 줄이기 전 속도로 본다.
+TEST(AdaptiveCruise, AGentleCurveKeepsTheSpeedToo) {
+    Road road(80.0f, follow_model());
+    const float from_m = road.way_m + 300.0f;
+    road.slows = {{from_m, from_m + 600.0f, 39.4f, 0.01f}};  // 반경 100 m를 1.2 m/s²로 돈다
+    road.run_to(from_m + 60.0f);
+    road.lowest_kph = 1000.0f;
+    road.highest_kph = 0.0f;
+    road.run_to(from_m + 560.0f);
+    EXPECT_LT(road.highest_kph, 44.0f);  // 계기판으로 42 km/h
+}
+
+// 급한 굽이 뒤에 완만한 굽이가 길게 이어지면, 아직 굽었어도 모델이 올리려 할 때 올린다.
+TEST(AdaptiveCruise, InACurveTheSpeedRisesWhenTheModelWantsIt) {
+    Road road(80.0f, follow_model());
+    road.usual_kph = 70.0f;
+    const float from_m = road.way_m + 300.0f;
+    road.slows = {{from_m, from_m + 80.0f, 42.0f, 1.0f / 60.0f}, {from_m + 80.0f, from_m + 900.0f, 70.0f, 1.0f / 250.0f}};
+    road.run_to(from_m + 80.0f);
+    EXPECT_LT(road.vehicle.wheel_kph(), 52.0f);
+    road.run_to(from_m + 500.0f);
+    EXPECT_GT(road.vehicle.wheel_kph(), 62.0f);
+}
+
+// 빠른 길의 신호는 10초 안에 다 서지 못할 때부터 줄여야 한다. 설정한 감속이 약해도 모자라면 순정이 낼 수 있는 만큼 줄인다.
+TEST(AdaptiveCruise, ALightOnAFastRoadIsSeenEarlyEnough) {
+    for (const float strength : {3.5f, 1.0f}) {
+        AdaptiveCruiseParams params = follow_model();
+        params.max_deceleration_kph_per_s = strength;
+        Road road(90.0f, params);
+        const float line_m = road.way_m + 500.0f;
+        road.slows = {{line_m, line_m + 1.0f, 0.0f, 0.0f}};
+        road.run_to(line_m - 20.0f);
+        EXPECT_LT(road.vehicle.cluster_speed_kph, 47.0f) << strength;
+    }
+}
+
+// 줄이는 도중 모델이 3초쯤 마음을 바꿔도 바로 도로 올리지 않는다.
+TEST(AdaptiveCruise, AShortChangeOfMindDoesNotRaiseTheSetSpeed) {
+    Road road(64.0f, follow_model());
+    const float line_m = road.way_m + 260.0f;
+    const std::vector<Road::Slow> light = {{line_m, line_m + 1.0f, 0.0f, 0.0f}};
+    road.slows = light;
+    while (!road.output.road_slowing) road.run(0.1);
+    road.run(3.0);
+    road.slows.clear();
+    road.run(3.5);
+    EXPECT_TRUE(road.output.road_slowing);
+    EXPECT_LT(road.vehicle.set_speed_kph, road.vehicle.cluster_speed_kph + 2.1f);
+}
+
+// 계획은 정속에서도 몇 km/h씩 흔들린다. 그때마다 줄이지 않는다.
+TEST(AdaptiveCruise, AShakyPlanDoesNotSlowTheCar) {
+    Road road(90.0f, follow_model());
+    std::mt19937 random(3);
+    std::normal_distribution<float> normal;
+    float wander = 0.0f;
+    road.plan_error = [&](float t) {
+        if (t < 0.15f) wander = 0.9f * wander + 0.44f * normal(random);  // 0.5초쯤 이어지는 흔들림
+        return 0.07f * t * wander;                                       // 10초 뒤 속도가 2.5 km/h(표준편차)
+    };
+    const float set_kph = road.vehicle.set_speed_kph;
+    const int presses = road.vehicle.presses;
+    road.run(120.0);
+    EXPECT_LE(road.vehicle.presses - presses, 12);
+    EXPECT_GT(road.lowest_kph, 86.0f);
+    EXPECT_NEAR(road.vehicle.set_speed_kph, set_kph, 2.1f);
+}
+
+// 앞차와 커브가 같이 있으면 더 줄이는 쪽을 따른다.
+TEST(AdaptiveCruise, TheSlowerOfTheLeadAndTheRoadIsFollowed) {
+    Road behind(80.0f, follow_model());
+    behind.gap_m = 70.0f;
+    behind.lead_kph = 70.0f;
+    const float from_m = behind.way_m + 300.0f;
+    behind.slows = {{from_m, from_m + 100.0f, 45.0f, 1.0f / 60.0f}};
+    behind.run_to(from_m);
+    EXPECT_LT(behind.vehicle.wheel_kph(), 52.0f) << "앞차가 커브를 빨리 지나가도 커브에 맞춘다";
+
+    Road close(80.0f, follow_model());
+    close.gap_m = 60.0f;
+    close.lead_kph = 50.0f;
+    close.slows = {{close.way_m + 400.0f, close.way_m + 500.0f, 65.0f, 1.0f / 200.0f}};
+    close.run(25.0);
+    EXPECT_NEAR(close.vehicle.wheel_kph(), 50.0f, 4.0f) << "앞차가 더 느리면 앞차에 맞춘다";
+    EXPECT_GT(close.smallest_gap_m, 8.0f);
+}
+
+// 가속 페달을 밟으면 계획을 잊고, 모델이 끊기면 줄인 채로 남지 않는다.
+TEST(AdaptiveCruise, TheAcceleratorAndASilentModelEndTheSlowdown) {
+    Road road(80.0f, follow_model());
+    road.slows = {{road.way_m + 250.0f, road.way_m + 600.0f, 45.0f, 1.0f / 60.0f}};
+    road.run(5.0);
+    ASSERT_TRUE(road.output.road_slowing);
+    road.gas = true;
+    road.run(0.1);
+    EXPECT_FALSE(road.output.road_slowing);
+    EXPECT_EQ(road.output.command_button, 0);
+    road.gas = false;
+    road.run(2.0);
+    EXPECT_TRUE(road.output.road_slowing) << "떼면 다시 본다";
+
+    road.model_silent = true;
+    road.run(5.0);
+    EXPECT_FALSE(road.output.road_slowing);
+    road.run(30.0);
+    EXPECT_NEAR(road.vehicle.cluster_speed_kph, 80.0f, 2.1f);
+}
+
+// 줄이는 중에 운전자가 RES+를 누르면 10초 동안 계획을 보지 않는다. 그 뒤에는 다시 본다.
+TEST(AdaptiveCruise, TheDriversResumeRefusesTheModelsSlowdown) {
+    Road road(80.0f, follow_model());
+    road.slows = {{road.way_m + 250.0f, road.way_m + 2000.0f, 50.0f, 1.0f / 90.0f}};
+    while (!road.output.road_slowing) road.run(0.1);
+    road.run(3.0);
+    const float refused_kph = road.vehicle.cluster_speed_kph;
+    road.vehicle.driver_press(1);
+    road.driver_button = 1;
+    road.run(0.2);
+    road.vehicle.driver_press(0);
+    road.driver_button = 0;
+    for (int i = 0; i < 95; ++i) {
+        road.run(0.1);
+        ASSERT_FALSE(road.output.road_slowing) << i;
+    }
+    EXPECT_GT(road.vehicle.cluster_speed_kph, refused_kph);
+    road.run(3.0);
+    EXPECT_TRUE(road.output.road_slowing);
+}
+
+// 크루즈가 꺼지면 줄이던 것도 잊는다. RES로 다시 걸면 바로 지난 설정으로 돌아간다.
+TEST(AdaptiveCruise, TheModelsSlowdownEndsWithTheCruise) {
+    AdaptiveCruiseController controller(follow_model());
+    Vehicle vehicle;
+    activate(&controller, &vehicle);
+    double t = 0.0;
+    AdaptiveCruiseOutput output;
+    const auto step = [&](float want_kph, bool cruise, int button) {
+        AdaptiveCruiseInput input = base_input(t += 0.01);
+        input.cruise_active = cruise;
+        input.brake_pressed = !cruise;
+        input.driver_button = button;
+        const float now_mps = vehicle.wheel_kph() / 3.6f, want_mps = std::fmin(now_mps, want_kph / 3.6f);
+        input.road.valid = true;
+        input.road.speed_mps.fill(want_mps);
+        for (size_t k = 0; k < 5; ++k) input.road.distance_m[k] = (5.2f + 1.2f * k) * 0.5f * (now_mps + want_mps);
+        input.road.soon_mps = want_mps;
+        output = tick(&controller, input, &vehicle);
+        vehicle.pull(0.01f);
+    };
+    for (int i = 0; i < 500; ++i) step(200.0f, true, 0);
+    for (int i = 0; i < 600; ++i) step(40.0f, true, 0);
+    ASSERT_TRUE(output.road_slowing);
+    for (int i = 0; i < 100; ++i) step(40.0f, false, 0);
+    EXPECT_FALSE(output.road_slowing);
+    vehicle.set_speed_kph = 80.0f;
+    for (int i = 0; i < 10; ++i) step(200.0f, true, 1);
+    EXPECT_FALSE(output.road_slowing);
+    for (int i = 0; i < 300; ++i) step(200.0f, true, 0);
+    EXPECT_NEAR(output.target_speed_kph, 80.0f, 0.1f);
+}
+
+// 운전자가 길게 눌러 맞춘 속도는, 평지에서 재기 전에 앞차나 모델 때문에 먼저 누르게 되어도 그대로 상한이다.
+TEST(AdaptiveCruise, AHeldButtonKeepsItsSpeedWhenTheCarSlowsRightAfter) {
+    for (const bool lead : {false, true}) {
+        for (const int button : {1, 2}) {
+            Road road(button == 1 ? 60.0f : 90.0f, follow_model());
+            road.driver_button = button;
+            const float end_kph = button == 1 ? 78.0f : 70.0f;
+            while ((button == 1) == (road.vehicle.cluster_speed_kph < end_kph)) {
+                road.vehicle.set_speed_kph = road.vehicle.cluster_speed_kph + (button == 1 ? 20.0f : -20.0f);
+                road.run(0.01);
+            }
+            road.driver_button = 0;
+            road.vehicle.set_speed_kph = end_kph;
+            road.vehicle.accel_kph_s = 0.0f;
+            const float slow_kph = end_kph / 1.066f - 20.0f;
+            if (lead) {
+                road.gap_m = 35.0f;
+                road.lead_kph = slow_kph;
+            } else {
+                road.slows = {{road.way_m + 120.0f, road.way_m + 200.0f, slow_kph, 1.0f / 60.0f}};
+            }
+            road.run(8.0);
+            EXPECT_LT(road.vehicle.cluster_speed_kph, end_kph - 5.0f);
+            road.lead_kph = 0.0f;
+            road.run(60.0);
+            EXPECT_NEAR(road.output.maximum_speed_kph, end_kph, 2.1f) << lead << button;
+            EXPECT_NEAR(road.vehicle.cluster_speed_kph, end_kph, 3.0f) << lead << button;
+        }
+    }
+}
+
+// 크루즈를 거는 SET을 1초 누르고 있어도 길게 누른 것이 아니다: 상한은 누른 순간의 속도이지, 걸린 뒤 잠깐 처진 속도가 아니다.
+TEST(AdaptiveCruise, ASlowPressOfSetToEngageIsNotAHeldButton) {
+    AdaptiveCruiseController controller(cruise_on());
+    Vehicle vehicle;
+    AdaptiveCruiseOutput output;
+    for (int i = 0; i < 600; ++i) {
+        AdaptiveCruiseInput input = base_input(i * 0.01);
+        input.driver_button = i < 100 ? 2 : 0;
+        vehicle.cluster_speed_kph = i < 100 ? 80.0f - 0.03f * i : vehicle.cluster_speed_kph;
+        input.vision_lead_updated = true;
+        input.vision_lead_valid = i > 120;
+        input.vision_lead_distance_m = 25.0f;
+        input.vision_lead_relative_speed_mps = -3.0f;
+        output = tick(&controller, input, &vehicle);
+        vehicle.pull(0.01f);
+    }
+    EXPECT_NEAR(output.maximum_speed_kph, 80.0f, 0.1f);
+}
+
+// 버튼 넷 중 하나가 안 세여도 빨간불 앞에서 거의 그만큼 줄인다.
+TEST(AdaptiveCruise, LostPressesDoNotSpoilTheSlowdownForTheRoad) {
+    float at_the_line_kph[2];
+    for (const bool lost : {false, true}) {
+        Road road(70.0f, follow_model());
+        road.vehicle.drop_every = lost ? 4 : 0;
+        const float line_m = road.way_m + 350.0f;
+        road.slows = {{line_m, line_m + 1.0f, 0.0f, 0.0f}};
+        road.run_to(line_m - 20.0f);
+        at_the_line_kph[lost] = road.vehicle.cluster_speed_kph;
+    }
+    EXPECT_LT(at_the_line_kph[0], 38.0f);
+    EXPECT_LT(at_the_line_kph[1], at_the_line_kph[0] + 5.0f);
 }
 
 }  // namespace

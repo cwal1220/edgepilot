@@ -405,7 +405,8 @@ the bottom.
   where it is, or `STOP`, or the speed the plan reaches when moving off. The
   speed comes from the plan's positions over openpilot's T_IDXS. Against the
   model's own velocity output it is 0.04 m/s off at 2 s and 0.07 m/s at 4 s
-  (median, 2026-10-04 drives). The vision cruise does not use it.
+  (median, 2026-10-04 drives). The vision cruise follows it with
+  `follow_model_slowdown` on ([how](lead-flow.md#slowing-for-the-road)).
 - **Curvature arcs.** A white arc shows the curvature `controlsd` asks for and a
   cyan arc the curvature it measures. Each runs as far as the car goes in 2.5 s.
   The gap between their end ticks shows where the error would take the car. The

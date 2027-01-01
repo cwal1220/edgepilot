@@ -3,6 +3,7 @@
 // 비전 크루즈. 모델 앞차(앞차 추적이 있으면 그것)로 순정 고정형 크루즈의 설정 속도를 정하고 SET+/SET- 버튼 펄스
 // (CLU11)로 맞춘다. 이 차는 설정 속도를 알려 주지 않아 세션마다 운전자 버튼과 계기판 속도로 추정한다.
 
+#include <array>
 #include <limits>
 #include <string>
 
@@ -15,9 +16,20 @@ struct AdaptiveCruiseParams {
     // 약 4.3) 설정 속도를 지금 속도에서 이만큼에 맞는 거리까지만 벌린다.
     float max_acceleration_kph_per_s = 2.0f;
     float max_deceleration_kph_per_s = 3.5f;
+    // 앞차가 없어도 모델이 줄이려는 곳(커브, 신호등)에서 그 속도를 따라 줄인다.
+    bool follow_model_slowdown = false;
 };
 
 bool load_adaptive_cruise_params(const std::string &path, AdaptiveCruiseParams *params, std::string *error);
+
+// 모델이 계획한 길과 속도. 휠 속도 기준이고, 점은 5~10초 뒤의 다섯이다.
+struct RoadPlan {
+    bool valid = false;
+    std::array<float, 5> speed_mps{};
+    std::array<float, 5> distance_m{};
+    float soon_mps = 0.0f;   // 3.5초 뒤의 속도
+    float curvature = 0.0f;  // 10초 안의 가장 급한 곡률(1/m)
+};
 
 struct AdaptiveCruiseInput {
     double now_s = 0.0;
@@ -44,12 +56,14 @@ struct AdaptiveCruiseInput {
     float vision_lead_distance_m = 0.0f;
     float vision_lead_relative_speed_mps = 0.0f;
     float vision_lead_accel_mps2 = 0.0f;  // 모델이 본 앞차의 가속. 실제보다 작게 나오지만 부호가 맞는다
+    RoadPlan road;
 };
 
 struct AdaptiveCruiseOutput {
     bool session_valid = false;
     bool active = false;
     bool lead_valid = false;
+    bool road_slowing = false;  // 모델의 계획을 따라 줄이거나 줄인 속도를 지키고 있다
     float maximum_speed_kph = 0.0f;
     float commanded_speed_kph = 0.0f;
     float target_speed_kph = 0.0f;
@@ -90,7 +104,9 @@ private:
         int retries = 0;
         float slope_kph = 0.0f;  // 비탈에서 그렇게 고친 폭의 합(kMostOnSlopeKph까지)
         double driver_press_s = -1.0;  // 운전자가 마지막으로 누른 시각. 그 뒤 kDriverSettleS는 자동 명령을 쉰다
+        double driver_down_s = -1.0;   // 크루즈가 걸린 뒤 그 버튼을 누르기 시작한 시각
         int reanchor_button = 0;       // 실측을 기다리는 운전자 버튼. 0이면 없다
+        float held_kph = -1.0f;        // 그 버튼을 길게 눌렀으면 뗀 순간의 속도
         // 누르고 있는 버튼과 남은 프레임
         int command_button = 0;
         int command_frames_remaining = 0;
@@ -149,11 +165,29 @@ private:
         void update(float distance_kph, const SpeedTrend &trend, double dt_s);
     };
 
+    // 모델이 계획한 속도를 따라 줄일 세기(follow_model_slowdown). 모델은 까닭이 없어도 차가 줄고 있으면 계속 줄이려 하므로,
+    // 그 몫보다 뚜렷이 더 줄이려 할 때만 따른다.
+    struct RoadFollower {
+        float need_kph_per_s = 0.0f;  // 계획한 자리에서 계획한 속도가 되는 데 드는 가감속(필터)
+        float strength_kph_per_s = 0.0f;
+        bool slowing = false;    // 줄이거나 줄인 속도를 지키고 있다
+        bool returning = false;  // 그 뒤 from_kph로 돌아가고 있다
+        float from_kph = 0.0f;   // 줄이기 시작한 속도
+        float floor_kph = 0.0f;  // 길이 굽지 않았으면 여기까지만 줄인다
+        float ceiling_kph = 0.0f;  // 돌아가는 동안은 여기까지만 올린다
+        float quiet_s = 0.0f;      // 더 줄일 까닭 없이 지난 시간
+        float top_kph = 0.0f;      // 계획한 속도 가운데 가장 빠른 것 - 지금 속도(필터)
+        float end_kph = 0.0f;      // 10초 뒤의 속도 - 지금 속도(필터)
+        void update(const AdaptiveCruiseInput &input, float cluster_kph_per_mps, float pull_kph_per_s,
+                    float accel_kph_per_s, double dt_s);
+    };
+
     void teardown_session(const AdaptiveCruiseInput &input, const Tick &tick);
     void track_driver_adjustment(const AdaptiveCruiseInput &input, Tick *tick);
     void begin_session_if_ready(const AdaptiveCruiseInput &input, const Tick &tick);
     float read_set_speed(const AdaptiveCruiseInput &input, const Tick &tick) const;
     void reanchor_after_driver(const AdaptiveCruiseInput &input, const Tick &tick);
+    void settle_held_button(const AdaptiveCruiseInput &input, const Tick &tick);
     void correct_estimate(const AdaptiveCruiseInput &input, const Tick &tick);
     void follow_strength(const AdaptiveCruiseInput &input, Tick *tick) const;
     float hidden_offset_kph() const;
@@ -164,6 +198,7 @@ private:
     Session session_;
     Session previous_session_;  // 브레이크나 취소로 끝난 세션. RES로 다시 걸면 이어간다
     LeadFilter lead_;
+    RoadFollower road_;
     DisplayScale display_scale_;
     ClusterSteady cluster_steady_;
     SpeedTrend speed_trend_;
@@ -171,5 +206,6 @@ private:
     int previous_driver_main_button_ = 0;
     int previous_driver_button_ = 0;
     double last_accelerator_override_s_ = -1.0;
+    double road_ignored_until_s_ = -1.0;  // 운전자가 RES+로 마다한 계획을 이때까지 보지 않는다
     double last_update_s_ = -1.0;
 };

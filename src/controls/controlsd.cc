@@ -113,7 +113,7 @@ struct TickStats {
                      "laneC=%.3f laneW=%.2f lane=%.2f/%.2f "
                      "lprob=%.2f/%.2f/%.2f lstd=%.2f/%.2f "
                      "cluster=%.1f wheel=%.1f cruise=%u max=%.1f cmd=%.1f target=%.1f "
-                     "lead=%u/%.1f/%.1f button=%d pedal=%d/%d block=%s slow=%s nivcsw=%ld\n",
+                     "lead=%u/%.1f/%.1f road=%u button=%d pedal=%d/%d block=%s slow=%s nivcsw=%ld\n",
                      ticks / window_s, work_sum_us / std::max(1U, ticks), work_max_us, wake_max_us, misses, can_frames,
                      generated_frames, publish_errors, send_queue_full, stale_can_batches, tx_depth, rx_depth,
                      param_generation, result.engaged ? 1 : 0, result.active ? 1 : 0, panda.ready ? 1 : 0,
@@ -128,8 +128,9 @@ struct TickStats {
                      adaptive_cruise.maximum_speed_kph, adaptive_cruise.commanded_speed_kph,
                      adaptive_cruise.target_speed_kph, adaptive_cruise.lead_valid ? 1U : 0U,
                      cruise_input.vision_lead_distance_m, cruise_input.vision_lead_relative_speed_mps,
-                     adaptive_cruise.command_button, vehicle.gas, vehicle.driver_override,
-                     block_reason_name(result.active_block), work_names(slowest_work).c_str(), switches);
+                     adaptive_cruise.road_slowing ? 1U : 0U, adaptive_cruise.command_button, vehicle.gas,
+                     vehicle.driver_override, block_reason_name(result.active_block),
+                     work_names(slowest_work).c_str(), switches);
         *this = TickStats{};
     }
 };

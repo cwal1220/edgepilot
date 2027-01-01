@@ -21,6 +21,9 @@ constexpr double kRadarLeadTimeoutS = 0.5;  // SCC11 레이더 앞차
 // 모델이 짐작한 자차 속도는 plan의 처음 0.35초(kEgoPlanIdx까지)에서 읽는다. 이보다(m/s) 느리면 앞차 속도와의 비를 믿지 않는다.
 constexpr int kEgoPlanIdx = 6;
 constexpr float kMinModelEgoMps = 3.0f;
+// 비전 크루즈가 따를 계획의 점(5.2, 6.1, 7.1, 8.2, 10초)과 곧 낼 속도(3.5초)
+constexpr std::array<int, 5> kRoadPlanIdx = {23, 25, 27, 29, kTrajectorySize - 1};
+constexpr int kRoadSoonIdx = 19;
 
 // 배치는 신선함(valid 포함)을 본 뒤에 들어오고, 프레임 수는 큐에서 꺼낼 때 이미 묶였다.
 void apply_can_batch(const CanBatch &batch, double now_s, VehicleCanState *vehicle) {
@@ -58,14 +61,47 @@ VisionLead observe_vision_lead(const ModelState &model, uint64_t now_ns, float e
     return lead;
 }
 
+float plan_way_m(const ModelState &model, int from, int to) {
+    return std::hypot(model.plan[to].x - model.plan[from].x, model.plan[to].y - model.plan[from].y);
+}
+
+// 모델이 짐작한 자차 속도(m/s)
+float model_ego_mps(const ModelState &model) {
+    return plan_way_m(model, 0, kEgoPlanIdx) / (model_t_idx(kEgoPlanIdx) - model_t_idx(0));
+}
+
 // 모델이 본 앞차의 상대 속도(m/s). 모델은 속도를 받지 않고 영상으로 짐작하므로 자차 속도를 1~2 m/s씩 틀리고, 모델 앞차
 // 속도도 같은 만큼 틀린다. 그래서 휠 속도를 빼지 않고 모델이 짐작한 자차 속도와의 비를 휠 속도에 곱한다(서 있는 앞차는 비가
 // 0이라 어느 쪽이 틀려도 맞는다).
 float model_relative_speed_mps(const ModelState &model, float ego_speed_mps) {
-    const IpcPoint &from = model.plan[0], &to = model.plan[kEgoPlanIdx];
-    const float model_ego_mps = std::hypot(to.x - from.x, to.y - from.y) / (model_t_idx(kEgoPlanIdx) - model_t_idx(0));
-    if (!(model_ego_mps > kMinModelEgoMps)) return model.lead.velocity - ego_speed_mps;
-    return ego_speed_mps * (model.lead.velocity / model_ego_mps - 1.0f);
+    const float guess_mps = model_ego_mps(model);
+    if (!(guess_mps > kMinModelEgoMps)) return model.lead.velocity - ego_speed_mps;
+    return ego_speed_mps * (model.lead.velocity / guess_mps - 1.0f);
+}
+
+// 모델이 계획한 길과 속도(follow_model_slowdown). 속도와 거리는 앞차 속도처럼 모델이 짐작한 자차 속도와의 비로 휠 속도에
+// 맞춘다. 속도는 웹 BEV처럼 위치에서 구한다: ModelState에는 모델의 속도 출력이 없다.
+RoadPlan observe_road_plan(const ModelState &model, bool model_fresh, float ego_speed_mps) {
+    RoadPlan road;
+    const float guess_mps = model_ego_mps(model);
+    if (!model_fresh || !(guess_mps > kMinModelEgoMps) || !std::isfinite(ego_speed_mps)) return road;
+    const float scale = ego_speed_mps / guess_mps;
+    float way_m = 0.0f;
+    size_t point = 0;
+    for (int i = 1; i < kTrajectorySize; ++i) {
+        const int next = std::min(i + 1, kTrajectorySize - 1);
+        const float speed_mps = plan_way_m(model, i - 1, next) / (model_t_idx(next) - model_t_idx(i - 1));
+        way_m += plan_way_m(model, i - 1, i);
+        road.curvature = std::max(road.curvature, std::fabs(model.plan_yaw_rate[i]) / std::max(1.0f, speed_mps));
+        if (i == kRoadSoonIdx) road.soon_mps = scale * speed_mps;
+        if (i == kRoadPlanIdx[point]) {
+            road.speed_mps[point] = scale * speed_mps;
+            road.distance_m[point] = scale * way_m;
+            ++point;
+        }
+    }
+    road.valid = std::isfinite(way_m);  // 점 하나라도 깨지면 합이 깨진다
+    return road;
 }
 
 // 비전 크루즈의 앞차. 거리는 modeld의 앞차 추적(model/lead_tracker: 모델 거리와 광류 확대율을 섞은 값)이고, 추적이 없으면
@@ -107,7 +143,8 @@ DepartureAlertInput make_alert_input(double now_s, const VehicleCanState &vehicl
 
 AdaptiveCruiseInput make_adaptive_input(double now_s, const VehicleCanState &vehicle,
                                         const LateralControlOutput &result, const PandaGateOutput &panda,
-                                        bool model_updated, const VisionLead &lead, float ego_speed_kph) {
+                                        bool model_updated, const VisionLead &lead, const RoadPlan &road,
+                                        float ego_speed_kph) {
     AdaptiveCruiseInput input;
     input.now_s = now_s;
     // 속도가 낮아 조향만 쉬는 동안에도 크루즈는 앞차를 따라간다
@@ -132,6 +169,7 @@ AdaptiveCruiseInput make_adaptive_input(double now_s, const VehicleCanState &veh
     input.vision_lead_distance_m = lead.distance_m;
     input.vision_lead_relative_speed_mps = lead.relative_speed_mps;
     input.vision_lead_accel_mps2 = lead.accel_mps2;
+    input.road = road;
     return input;
 }
 
@@ -393,7 +431,8 @@ ControlState ControlsTick::update(double now_s, uint64_t now_ns) {
     const VisionLead lead = observe_vision_lead(model_, now_ns, ego_speed_mps);
     alert_input_ = make_alert_input(now_s, vehicle_, last_result_, model_, model_updated_, lead, ego_speed_mps);
     cruise_input_ = make_adaptive_input(now_s, vehicle_, last_result_, panda_, model_updated_,
-                                        observe_cruise_lead(lead, model_, ego_speed_mps), ego_speed_kph);
+                                        observe_cruise_lead(lead, model_, ego_speed_mps),
+                                        observe_road_plan(model_, lead.model_fresh, ego_speed_mps), ego_speed_kph);
     adaptive_cruise_ = adaptive_cruise_controller_.update(cruise_input_);
 
     if (adaptive_cruise_.command_button != 0) {

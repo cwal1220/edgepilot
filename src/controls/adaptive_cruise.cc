@@ -18,7 +18,8 @@ constexpr float kSpeedGain = 0.3f;
 constexpr float kClosingShare = 1.3f;
 constexpr float kGapGain = 0.02f;
 constexpr float kNearShare = 5.0f;
-// 앞차와 kUrgentGapS의 차간을 지키는 데 이보다 센 감속(m/s²)이 들면, 설정한 감속 한계를 넘겨 순정이 낼 수 있는 만큼 줄인다.
+// 앞차와 kUrgentGapS의 차간을 지키거나 모델의 계획을 따르는 데 이보다 센 감속(m/s²)이 들면, 설정한 감속 한계를 넘겨 순정이 낼
+// 수 있는 만큼 줄인다.
 constexpr float kUrgentMps2 = 0.7f;
 constexpr float kUrgentGapS = 1.0f;
 constexpr float kUrgentRoomM = 1.5f;
@@ -33,6 +34,31 @@ constexpr float kNearLeadM = 60.0f;
 constexpr double kLeadConfirmS = 1.5;
 constexpr float kLeadHoldS = 0.6f;          // 끊긴 앞차를 있는 것으로 보는 시간
 constexpr float kLeadRestoreDelayS = 2.0f;  // 앞차가 사라진 뒤 상한 속도로 돌아가기까지
+// 모델이 계획한 속도를 따라 줄이는 식(docs/lead-flow.md의 Slowing for the road). kAheadS 뒤의 차가 계획한 자리에서 계획한
+// 속도가 되는 데 드는 감속이 kRoadNeedKphPerS를 넘으면 줄이기 시작하고, 그 절반 아래로 kRoadQuietS 동안 내려가 있으면
+// 그만둔다. 커브 안에서는 모델이 속도를 올리려 할 때까지 지킨다.
+constexpr float kRoadNeedKphPerS = 1.5f;
+constexpr float kRoadQuietS = 2.0f;
+// 차가 줄고 있으면 모델은 까닭이 없어도 그대로 더 줄이려 한다(실측: 5초 뒤까지 지금 감속의 3.3배, 10초 뒤까지 4.6배, 드물게 그
+// 두 배). 그 몫은 까닭으로 치지 않는다. 까닭이 보이면 적은 쪽을, 안 보이면 많은 쪽을 그 몫으로 친다.
+constexpr float kOwnSlowingShare = 0.5f;
+constexpr float kOwnSlowingMost = 1.2f;
+// 까닭은 그 속도에서 길이 이만큼(m/s²) 굽었거나, 모델이 10초 안에 그 몫보다 이만큼(km/h) 넘게 줄이려 하는 것이다. 굽었으면
+// 계획대로, 아니면 모델이 까닭을 보이며 가려 한 속도까지 줄인다. 까닭이 안 보이면 줄이기 시작한 속도에서 이만큼(km/h)까지만
+// 천천히(km/h/s) 줄인다.
+constexpr float kRoadBendMps2 = 1.5f;
+constexpr float kRoadFasterMps = 0.5f;
+constexpr float kRoadSteepKph = 15.0f;
+constexpr float kOwnSlowingIn10S = 10.0f;
+constexpr float kMostWithoutCauseKph = 10.0f;
+constexpr float kWithoutCauseKphPerS = 2.0f;
+// 그 뒤에는 모델이 계획한 속도보다 이만큼(km/h)만 앞서 올리고, 모델이 지금보다 느리게 가려 하지 않는 동안 그 폭을 초마다
+// 이만큼(km/h) 늘린다. 단번에 올리면 모델이 조금 더 느리게 가려는 길에서 오르내리기를 되풀이한다.
+constexpr float kRoadReturnAheadKph = 3.0f;
+constexpr float kRoadReturnKphPerS = 1.0f;
+constexpr float kRoadReturnS = 30.0f;
+// 줄이는 중에 운전자가 RES+를 누르면 이만큼 계획을 보지 않는다.
+constexpr double kRoadRefusedS = 10.0;
 // 버튼 한 번을 이어 보내는 틱 수. 순정은 버튼이 40 ms(CLU11 두 프레임) 눌려 있어야 한 번으로 세고, 길면 도중에 끊겨 두
 // 번으로 셀 수 있다. 틱마다 pandad가 되풀이해 보낸다(kCanFrameRepeat).
 constexpr int kButtonPulseFrames = 4;
@@ -42,8 +68,9 @@ constexpr double kPressIntervalS = 0.2;
 constexpr double kResumeIntervalS = 0.4;
 constexpr double kFirstPressS = 1.0;
 constexpr double kAcceleratorReleaseDelayS = 0.5;
-// 운전자가 SET/RES를 만진 뒤 이만큼 자동 명령을 쉰다.
+// 운전자가 SET/RES를 만진 뒤 이만큼 자동 명령을 쉰다. 이보다 길게 눌렀으면 설정은 한 칸이 아니라 뗀 순간의 속도가 된다.
 constexpr double kDriverSettleS = 2.0;
+constexpr double kHeldButtonS = 0.7;
 // 클러스터/휠 비의 학습 시정수와 허용 범위. 클램프 끝에 붙으면 신호가 깨진
 // 것으로 보고 학습되지 않은 것으로 취급한다.
 constexpr double kDisplayScaleTauS = 5.0;
@@ -144,6 +171,7 @@ bool valid_vision_lead(const AdaptiveCruiseInput &input) {
 
 constexpr JsonBoolField<AdaptiveCruiseParams> kAdaptiveBools[] = {
     {"enabled", &AdaptiveCruiseParams::enabled},
+    {"follow_model_slowdown", &AdaptiveCruiseParams::follow_model_slowdown},
 };
 constexpr JsonFloatField<AdaptiveCruiseParams> kAdaptiveFloats[] = {
     {"standstill_gap_m", 2.0f, 20.0f, &AdaptiveCruiseParams::standstill_gap_m},
@@ -257,6 +285,66 @@ void AdaptiveCruiseController::StockModel::update(float distance_kph, const Spee
     rest_kph_per_s += (differs - rest_kph_per_s) * dt / kRestTauS;
 }
 
+void AdaptiveCruiseController::RoadFollower::update(const AdaptiveCruiseInput &input, float cluster_kph_per_mps,
+                                                    float pull_kph_per_s, float accel_kph_per_s, double dt_s) {
+    const RoadPlan &plan = input.road;
+    const float cluster_kph = input.cluster_speed_kph;
+    const float ego_mps = std::max(0.0f, input.ego_speed_kph / 3.6f);
+    // 줄이는 만큼만 내다본다: 올리는 중에 빨라질 속도와 견주면, 대개 지금 속도를 지키려는 모델이 늘 줄이려는 것으로 읽힌다
+    const float own_kph = std::max(0.0f, cluster_kph + std::min(0.0f, pull_kph_per_s) * kAheadS);
+    float need = 0.0f, top = 0.0f, end = 0.0f;
+    bool bend = false;
+    if (plan.valid) {
+        const float own_mps = own_kph / cluster_kph_per_mps;
+        const float own_m = 0.5f * (ego_mps + own_mps) * kAheadS;
+        need = std::numeric_limits<float>::max();
+        for (size_t i = 0; i < plan.speed_mps.size(); ++i) {
+            const float way_m = std::max(3.0f, plan.distance_m[i] - own_m);
+            need = std::min(need, (plan.speed_mps[i] * plan.speed_mps[i] - own_mps * own_mps) / (2.0f * way_m));
+        }
+        need = clamp_float(need * cluster_kph_per_mps, -12.0f, 5.0f);
+        top = *std::max_element(plan.speed_mps.begin(), plan.speed_mps.end()) * cluster_kph_per_mps - cluster_kph;
+        end = plan.speed_mps.back() * cluster_kph_per_mps - cluster_kph;
+        const float bend_mps = slowing ? std::max(ego_mps, from_kph / cluster_kph_per_mps) : ego_mps;
+        bend = plan.curvature * bend_mps * bend_mps > kRoadBendMps2;
+    }
+    // 차의 가감속(SpeedTrend)과 같은 필터를 쓴다: 둘이 같은 만큼 늦어야 막 줄기 시작한 것을 까닭으로 읽지 않는다
+    const float alpha = std::min(1.0f, static_cast<float>(dt_s / kSpeedTrendTauS));
+    need_kph_per_s += (need - need_kph_per_s) * alpha;
+    top_kph += (top - top_kph) * alpha;
+    end_kph += (end - end_kph) * alpha;
+
+    const float slowing_kph_per_s = std::min(0.0f, accel_kph_per_s);
+    const bool steep = end_kph < kOwnSlowingIn10S * slowing_kph_per_s - kRoadSteepKph;
+    const float share = bend || steep ? kOwnSlowingShare : kOwnSlowingMost;
+    if (need_kph_per_s < share * slowing_kph_per_s - kRoadNeedKphPerS && !slowing) {
+        if (!returning) {
+            from_kph = cluster_kph;
+            floor_kph = from_kph - kMostWithoutCauseKph;
+        }
+        slowing = true;
+        returning = false;
+    }
+    if (steep) floor_kph = std::min(floor_kph, cluster_kph + end_kph);
+    const bool keep = bend && plan.soon_mps < ego_mps + kRoadFasterMps;
+    quiet_s = keep || need_kph_per_s < -0.5f * kRoadNeedKphPerS ? 0.0f : quiet_s + static_cast<float>(dt_s);
+    if (slowing && quiet_s >= kRoadQuietS) {
+        slowing = false;
+        returning = true;
+    }
+    ceiling_kph = cluster_kph + std::max(0.0f, top_kph + kRoadReturnAheadKph +
+                                                   kRoadReturnKphPerS * (quiet_s - kRoadQuietS));
+    if (quiet_s >= kRoadReturnS || cluster_kph > from_kph - kFixedCruiseStep) returning = false;
+
+    strength_kph_per_s = std::min(0.0f, need_kph_per_s);
+    if (bend) return;
+    if (own_kph < floor_kph) {
+        strength_kph_per_s = 0.0f;
+    } else if (floor_kph >= from_kph - kMostWithoutCauseKph) {
+        strength_kph_per_s = std::max(strength_kph_per_s, -kWithoutCauseKphPerS);
+    }
+}
+
 double AdaptiveCruiseController::ClusterSteady::update(bool still, bool flat, float speed_kph, double now_s) {
     if (!still || flat != ref_flat || ref_s < 0.0 || std::fabs(speed_kph - ref_kph) > kHoldingSteadyKph) {
         ref_flat = flat;
@@ -278,8 +366,8 @@ struct AdaptiveCruiseController::Tick {
     bool lead_valid = false;  // 앞차를 따른다
     bool lead_gone = false;   // 앞차가 없다(복원 지연도 지났다)
     float slowdown_limit_kph_per_s = 0.0f;  // 가장 세게 줄이는 정도
-    float strength_kph_per_s = 0.0f;        // 앞차를 따를 세기(한계를 두기 전)
-    bool firm = false;                      // 앞차 때문에 kFirmKphPerS보다 세게 줄여야 한다
+    float strength_kph_per_s = 0.0f;        // 따를 세기(한계를 두기 전)
+    bool firm = false;                      // kFirmKphPerS보다 세게 줄여야 한다
 };
 
 // 크루즈가 꺼지면 세션을 닫고, RES로 다시 걸 때 이어가도록 따로 둔다. 앞차 필터는 잊어서 다음 세션은 새로 본 거리에서
@@ -314,6 +402,10 @@ void AdaptiveCruiseController::track_driver_adjustment(const AdaptiveCruiseInput
                                       from_pedal ? input.cluster_speed_kph : s.commanded_speed_kph + step_kph));
         if (button == kCruiseButtonSet && !from_pedal)
             s.maximum_speed_kph = std::max(tick->minimum_kph, going_kph + step_kph);
+        s.driver_down_s = input.now_s;
+        s.held_kph = -1.0f;
+        if (button == kCruiseButtonResume && (road_.slowing || road_.returning))
+            road_ignored_until_s_ = input.now_s + kRoadRefusedS;
     } else if (pressed && button == kCruiseButtonSet) {
         previous_session_ = Session{};  // 새로 거는 SET이다
     }
@@ -322,6 +414,8 @@ void AdaptiveCruiseController::track_driver_adjustment(const AdaptiveCruiseInput
         s.last_press_s = s.driver_press_s = input.now_s;
         s.waited_from_s = std::max(s.waited_from_s, input.now_s);
         s.last_button = 0;
+        if (s.driver_down_s >= 0.0 && input.now_s - s.driver_down_s >= kHeldButtonS)
+            s.held_kph = input.cluster_speed_kph;
     }
     tick->driver_adjusting = s.driver_press_s >= 0.0 && input.now_s - s.driver_press_s < kDriverSettleS;
 }
@@ -372,6 +466,16 @@ void AdaptiveCruiseController::reanchor_after_driver(const AdaptiveCruiseInput &
         (s.reanchor_button == kCruiseButtonResume || speed_kph < s.commanded_speed_kph))
         s.driver_set(s.reanchor_button, speed_kph);
     s.reanchor_button = 0;
+    s.held_kph = -1.0f;
+}
+
+// 앞차나 모델의 계획을 따라 곧 누를 것이면 그 실측을 기다릴 수 없다: 길게 누른 버튼의 설정을 뗀 순간의 속도로 친다. 그러지 않으면
+// 한 칸으로 센 값이 천장으로 남아, 나중에 운전자가 낮춘 속도를 도로 올린다.
+void AdaptiveCruiseController::settle_held_button(const AdaptiveCruiseInput &input, const Tick &tick) {
+    Session &s = session_;
+    if (!(tick.lead_valid || road_.slowing) || s.held_kph < 0.0f || input.driver_button != 0) return;
+    s.driver_set(s.reanchor_button, std::max(tick.minimum_kph, s.held_kph));
+    s.held_kph = -1.0f;
 }
 
 // 순정이 버튼을 못 받거나 두 번 세면 추정이 어긋난다. 차의 움직임에서 읽은 설정 속도로 바꾸고, 그 차이만큼 버튼을 다시
@@ -438,9 +542,7 @@ void AdaptiveCruiseController::follow_strength(const AdaptiveCruiseInput &input,
     const float off_m = gap_m - params_.standstill_gap_m - params_.following_time_s * own_mps;
     const float speed_gain = kSpeedGain * (closing_mps > 0.0f ? kClosingShare : 1.0f);
     const float gap_gain = kGapGain * (off_m < 0.0f ? kNearShare : 1.0f);
-    const float strength = speed_gain * (lead_mps - own_mps) * cluster_kph_per_mps + gap_gain * off_m * 3.6f;
-    tick->firm = strength <= -kFirmKphPerS;
-    tick->strength_kph_per_s = strength;
+    tick->strength_kph_per_s = speed_gain * (lead_mps - own_mps) * cluster_kph_per_mps + gap_gain * off_m * 3.6f;
 }
 
 // 실제 설정이 추정보다 이만큼(km/h) 높은 것처럼 차가 움직여 왔다.
@@ -448,13 +550,19 @@ float AdaptiveCruiseController::hidden_offset_kph() const {
     return clamp_float(stock_.rest_kph_per_s / kPullPerKph, -kMostHiddenKph, kMostHiddenKph);
 }
 
-// 앞차가 있으면 그 뒤를 따를 세기를 내는 설정 속도, 없으면 (복원 지연 뒤) 천장. 막 놓쳤으면 더 줄이지 않고 지금 속도를
-// 지킨다.
+// 앞차나 모델의 계획을 따를 세기를 내는 설정 속도, 둘 다 없으면 (복원 지연 뒤) 천장. 둘 다 있으면 더 줄이는 쪽이다. 앞차를 막
+// 놓쳤으면 더 줄이지 않고 지금 속도를 지킨다.
 float AdaptiveCruiseController::target_speed(const AdaptiveCruiseInput &input, Tick *tick) const {
     const Session &s = session_;
     float target_speed_kph = s.commanded_speed_kph;
-    if (tick->lead_valid && display_scale_.valid) {
-        follow_strength(input, tick);
+    if ((tick->lead_valid || road_.slowing) && display_scale_.valid) {
+        if (tick->lead_valid) follow_strength(input, tick);
+        if (road_.slowing) {
+            tick->strength_kph_per_s = std::min(tick->strength_kph_per_s, road_.strength_kph_per_s);
+            if (road_.strength_kph_per_s < -kUrgentMps2 * 3.6f * display_scale_.scale)
+                tick->slowdown_limit_kph_per_s = std::max(tick->slowdown_limit_kph_per_s, kFullPullKphPerS);
+        }
+        tick->firm = tick->strength_kph_per_s <= -kFirmKphPerS;
         const float distance_kph = clamp_float(set_distance_kph(tick->strength_kph_per_s),
                                                -limit_distance_kph(tick->slowdown_limit_kph_per_s, tick->step_kph),
                                                limit_distance_kph(params_.max_acceleration_kph_per_s, tick->step_kph));
@@ -462,6 +570,7 @@ float AdaptiveCruiseController::target_speed(const AdaptiveCruiseInput &input, T
                                        tick->minimum_kph, s.maximum_speed_kph);
     } else if (tick->lead_gone) {
         target_speed_kph = s.maximum_speed_kph;
+        if (road_.returning) target_speed_kph = std::min(target_speed_kph, road_.ceiling_kph);
     } else {
         target_speed_kph = std::min(s.maximum_speed_kph, std::max(target_speed_kph, input.cluster_speed_kph));
     }
@@ -510,7 +619,7 @@ int AdaptiveCruiseController::pace_buttons(const AdaptiveCruiseInput &input, con
                               input.cluster_speed_kph > tick.minimum_kph + 2.0f * tick.step_kph &&
                               accel_kph_per_s > wanted_kph_per_s + kTooWeakKphPerS;
         const bool at_limit = above_kph < tick.step_kph - down_kph && stock_.differs_kph_per_s > kTooWeakKphPerS &&
-                              input.ego_speed_kph / 3.6f > lead_.speed_mps + kClosingMps;
+                              tick.lead_valid && input.ego_speed_kph / 3.6f > lead_.speed_mps + kClosingMps;
         const bool extra_set = too_weak && (at_floor || at_limit) && since_press_s >= kExtraIntervalS;
         const bool wants_set = extra_set || (error_kph <= -band_kph && above_kph > -down_kph &&
                                              accel_kph_per_s > -tick.slowdown_limit_kph_per_s);
@@ -583,7 +692,15 @@ AdaptiveCruiseOutput AdaptiveCruiseController::update(const AdaptiveCruiseInput 
         lead_.confirmed_s < 0.0 ? std::numeric_limits<double>::infinity() : input.now_s - lead_.confirmed_s;
     tick.lead_valid = session_.valid && tick.speed_valid && lead_age_s >= 0.0 && lead_age_s <= kLeadHoldS;
     tick.lead_gone = lead_age_s >= kLeadRestoreDelayS;
+    // 가속 페달과 줄이는 중의 RES+는 계획보다 앞선다: 그동안 잊고, 지나면 다시 본다
+    if (params_.follow_model_slowdown && session_.valid && tick.speed_valid && cluster_valid &&
+        display_scale_.valid && tick.accelerator_released && input.now_s >= road_ignored_until_s_) {
+        road_.update(input, 3.6f * display_scale_.scale, stock_.pull_kph_per_s, speed_trend_.accel_mps2 * 3.6f, dt_s);
+    } else {
+        road_ = RoadFollower{};
+    }
     reanchor_after_driver(input, tick);
+    settle_held_button(input, tick);
     correct_estimate(input, tick);
     const float target_speed_kph = target_speed(input, &tick);
     const bool active = params_.enabled && session_.valid && input.cruise_active;
@@ -595,6 +712,7 @@ AdaptiveCruiseOutput AdaptiveCruiseController::update(const AdaptiveCruiseInput 
     output.session_valid = session_.valid && params_.enabled;
     output.active = active;
     output.lead_valid = tick.lead_valid;
+    output.road_slowing = road_.slowing;
     output.maximum_speed_kph = session_.maximum_speed_kph;
     output.commanded_speed_kph = session_.commanded_speed_kph;
     output.target_speed_kph = target_speed_kph;

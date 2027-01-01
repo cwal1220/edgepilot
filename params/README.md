@@ -102,8 +102,9 @@ and the backlight again every time it starts.
 
 ## adaptive_cruise.json
 
-This feature uses the vision model's lead distance and relative speed to press
-only the `SET-` and `RES+` buttons of the stock fixed-speed cruise.
+This feature uses the vision model's lead distance and relative speed, and if
+wanted the speed the model plans, to press only the `SET-` and `RES+` buttons of
+the stock fixed-speed cruise.
 
 > [!WARNING]
 > It does not control the throttle or the brakes, so it guarantees neither the
@@ -129,12 +130,18 @@ for a lead and does not speed up until the foot is gone.
 | `following_time_s` | 1.8 | s | 0.8 to 4.0 | Time gap multiplied by the current speed to make the dynamic gap. |
 | `max_acceleration_kph_per_s` | 2.0 | km/h/s | 0.5 to 5 | How hard it speeds up at most. The set speed is raised only as far above the current speed as this needs ([how the stock cruise answers](../docs/lead-flow.md#how-the-stock-cruise-answers)). |
 | `max_deceleration_kph_per_s` | 3.5 | km/h/s | 0.5 to 5 | How hard it slows behind a lead at most, likewise. When that is not enough to keep 1 s to the lead, it slows as hard as this K7's stock cruise can, about 4.3 (0.12 g). |
+| `follow_model_slowdown` | false | bool | | Also slows where the model plans to slow down without a lead, mostly before curves and traffic lights ([how](../docs/lead-flow.md#slowing-for-the-road)). It slows to 30 km/h and does not stop: at a red light the driver has to brake. |
 
 The rules of the button decision are code constants (`adaptive_cruise.cc`):
 
 - Behind a lead it looks at both cars 2 s ahead and slows or speeds up by the
   difference in speed and by the gap error, more when the car comes closer or is
   nearer than wanted ([How it follows](../docs/lead-flow.md#how-it-follows)).
+- With `follow_model_slowdown` it also slows for the speed the model plans 5 to
+  10 s ahead, by 10 km/h at most where the road does not bend and the model does
+  not want to slow down a lot. `RES+` in the middle of it makes it ignore the
+  model for 10 s ([Slowing for the
+  road](../docs/lead-flow.md#slowing-for-the-road)).
 - The stock cruise pulls harder the further its set speed is from the current
   speed. So the distance between them sets the strength: 18 km/h below for the
   default slow-down, 8 km/h above for the speed-up, and up to 37 km/h below when
@@ -185,8 +192,10 @@ The rules of the button decision are code constants (`adaptive_cruise.cc`):
   current set speed, whichever is higher,
   `RES+` raises it but never lowers it, and `RES` after braking brings back the
   last one. Each press counts at once, and the speed the car then settles at
-  replaces the count. After a press while the cruise is engaged the automatic
-  buttons wait 2 s, after the press that engages it 1 s.
+  replaces the count. A button held for 0.7 s or longer sets the speed at which
+  it is released, if the car has to slow before that. After a press while the
+  cruise is engaged the automatic buttons wait 2 s, after the press that engages
+  it 1 s.
 
 ## steering.json
 

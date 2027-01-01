@@ -65,7 +65,8 @@ More recorded drives, drawn the same way:
   the 60 kph MDPS speed helper, and short request cuts above 85° of wheel angle
   that keep the MDPS from faulting.
 - **Vision cruise.** `SET-`/`RES+` pulses nudge the stock cruise setpoint to
-  follow the vision lead; there is no longitudinal actuation.
+  follow the vision lead and, if wanted, to slow for curves and lights; there is
+  no longitudinal actuation.
 - **Driving HUD.** Plan, lanes, lead and alerts over the camera preview on the
   640x480 LCD, at 20 Hz on a hardware overlay layer, with alert sounds on the
   board speaker.

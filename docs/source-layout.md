@@ -340,7 +340,9 @@ Libraries `control_core` and `controls`, process `controlsd`.
     model's lead speed) and the learned cluster/wheel speed ratio.
   - Behind a lead it looks 2 s ahead with a model of the stock cruise, which
     answers late, and puts the set speed as far from the car's speed as the
-    wanted strength needs ([Lead flow](lead-flow.md#how-it-follows)).
+    wanted strength needs ([Lead flow](lead-flow.md#how-it-follows)). If asked
+    to, it follows the model's planned speed the same way
+    ([Slowing for the road](lead-flow.md#slowing-for-the-road)).
   - The departure detector runs three trackers per stop: close lead, lead
     departure and green light.
 - `control_block.h`: the engage/steer block reasons as one table: enum, wire

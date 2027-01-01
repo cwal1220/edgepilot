@@ -634,6 +634,50 @@ TEST(ControlsTick, CruiseAveragesTheTrackedAndTheModelledSpeed) {
     EXPECT_NEAR(tick.cruise_input().vision_lead_relative_speed_mps, -2.0f, 0.05f);
 }
 
+// 비전 크루즈가 받는 모델의 계획(follow_model_slowdown)은 휠 속도 기준이다: 모델이 자차를 10 % 빠르게 보면 계획한 속도와
+// 거리도 그만큼 크므로 줄여서 준다. 곡률은 그대로다. 모델이 낡았거나 서 있거나 점이 깨졌으면 주지 않는다.
+TEST(ControlsTick, CruiseGetsTheModelsPlanAtTheWheelSpeed) {
+    ControlParams params;
+    ControlsTick tick(params, false, std::string(), std::string());
+    const uint64_t now_ns = 2'000'000'000ULL;
+    K7Inputs in;
+    in.speed_kph = 72.0f;
+    // 반경 100 m를 돌며 초속 22 m에서 초마다 1.1 m/s씩 줄이는 계획(휠 기준으로는 20에서 1.0씩)
+    ModelState model = straight_model(now_ns);
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        const float t = model_t_idx(i), way_m = 22.0f * t - 0.55f * t * t;
+        model.plan[i].x = 100.0f * std::sin(way_m / 100.0f);
+        model.plan[i].y = 100.0f * (1.0f - std::cos(way_m / 100.0f));
+        model.plan_yaw_rate[i] = (22.0f - 1.1f * t) / 100.0f;
+    }
+    const auto road_of = [&](const ModelState &state, uint64_t at_ns) {
+        tick.on_can_batch(k7_batch(in, at_ns), at_ns, static_cast<double>(at_ns) * 1e-9);
+        tick.on_model(state);
+        tick.update(static_cast<double>(at_ns) * 1e-9, at_ns);
+        return tick.cruise_input().road;
+    };
+    const RoadPlan road = road_of(model, now_ns);
+    ASSERT_TRUE(road.valid);
+    const float times_s[] = {5.166f, 6.104f, 7.119f, 8.213f, 10.0f};
+    for (size_t i = 0; i + 1 < road.speed_mps.size(); ++i) {
+        EXPECT_NEAR(road.speed_mps[i], 20.0f - times_s[i], 0.3f) << i;
+        EXPECT_NEAR(road.distance_m[i], 20.0f * times_s[i] - 0.5f * times_s[i] * times_s[i], 1.5f) << i;
+    }
+    EXPECT_NEAR(road.speed_mps.back(), 10.3f, 0.3f) << "끝점은 앞 점과의 평균이다";
+    EXPECT_NEAR(road.distance_m.back(), 150.0f, 2.5f);
+    EXPECT_NEAR(road.soon_mps, 16.5f, 0.3f);
+    EXPECT_NEAR(road.curvature, 0.01f, 0.0005f);
+
+    ModelState standing = model;
+    for (IpcPoint &point : standing.plan) point.x = point.y = 0.0f;
+    EXPECT_FALSE(road_of(standing, now_ns).valid) << "서 있는 계획";
+    ModelState broken = model;
+    broken.plan[20].y = std::nanf("");
+    EXPECT_FALSE(road_of(broken, now_ns).valid) << "깨진 점";
+    EXPECT_TRUE(road_of(model, now_ns).valid);
+    EXPECT_FALSE(road_of(model, now_ns + 600'000'000ULL).valid) << "0.5초 넘게 낡은 모델";
+}
+
 // Lane 모드 모델: 차 양옆 1.75 m의 차선 둘과 직진 plan.
 ModelState lane_model(uint64_t now_ns) {
     const float v = 20.0f;

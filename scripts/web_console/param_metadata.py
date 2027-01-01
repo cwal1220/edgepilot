@@ -122,6 +122,7 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
         "standstill_gap_m": number("gap", "m", 0.5, 2.0, 20.0, unused=CRUISE_OFF),
         "max_acceleration_kph_per_s": number("strength", "km/h/s", 0.1, 0.5, 5.0, unused=CRUISE_OFF),
         "max_deceleration_kph_per_s": number("strength", "km/h/s", 0.1, 0.5, 5.0, unused=CRUISE_OFF),
+        "follow_model_slowdown": toggle("cruise", unused=CRUISE_OFF),
     },
     "recording": {
         "enabled": toggle("recording"),

@@ -459,6 +459,89 @@ flowchart LR
 A search over set speeds with a cost for gap, speed and acceleration over the
 next 4 to 14 s was tried instead. It swung more and pressed more.
 
+### Slowing for the road
+
+Without a lead the vision cruise keeps the driver's speed, into curves and up to
+red lights. With `follow_model_slowdown` on, which it is not by default
+([settings](../params/README.md#adaptive_cruisejson)), it also follows the speed
+that the driving model plans, and slows for whichever asks for more:
+
+```mermaid
+flowchart LR
+    plan["planned speeds<br>and places<br>in 5 to 10 s"] --> need["slowing it takes<br>to get there"]
+    own["own speed<br>in 2 s"] --> need
+    need --> reason["what goes beyond<br>our own slowing<br>carried on"]
+    reason --> stronger["the stronger<br>slowing"]
+    lead["strength for<br>the lead"] --> stronger
+    stronger --> set["set speed"]
+    classDef compute fill:#ebf3fe,stroke:#2f81f7,color:#1f2328
+    class plan,own,need,reason,lead,stronger,set compute
+```
+
+- **The plan.** The model plans where the car will be at 33 times over the next
+  10 s. `controlsd` takes the speed and the place at five of them, 5.2 to 10 s
+  ahead, and scales both to the wheel speed the way it does for the [lead's
+  speed](#which-lead-to-trust).
+- **Strength.** For each of the five it takes the steady slowing that brings the
+  car, from where it will be in 2 s, to that place at that speed. The strongest
+  one counts. Following starts above 1.5 km/h per second and ends after 2 s
+  under half of that. When it takes more than 0.7 m/s², the car slows as hard as
+  the stock cruise can, as for a lead.
+- **Its own slowing is no reason.** While the car slows, the model plans to go
+  on slowing, whatever the road looks like: within 5 s by 3.3 times what the car
+  loses per second now, within 10 s by 4.6 times, and now and then by twice as
+  much. Taken at its word, every slow-down would feed itself. So only what goes
+  beyond that counts.
+- **The cause.** Either the planned path bends, so that it would take 1.5 m/s²
+  sideways at the speed before the slow-down, or the model wants to lose 15 km/h
+  within 10 s beyond its own slowing. In a bend the car follows the plan,
+  otherwise it goes as slow as the model meant to go while it showed the cause.
+  Without a cause it slows by 2 km/h per second and by 10 km/h at most.
+  In 176 minutes without a curve the path showed such a bend 0.01% of the time,
+  and in 55 minutes of calm driving the model wanted to lose 15 km/h 1% of it.
+- **In a curve** the car keeps its speed until the road straightens or the model
+  wants to go faster.
+- **Coming back.** The set speed stays within 3 km/h of the fastest speed the
+  model plans, and 1 km/h more for every second in which the model does not want
+  to slow down. Without that the speed went up and down where the model wants to
+  go a little slower than the driver.
+- **The driver decides.** The plan is ignored while the accelerator is pressed,
+  and for 10 s after `RES+` in the middle of a slow-down.
+- **At a red light the car does not stop.** It slows to 30 km/h; the driver does
+  the rest.
+
+The model's action output, which upstream steers and brakes with, would say the
+same later. It is the acceleration 0.3 s ahead and agrees with the plan
+(correlation 0.9), but asks for a slow-down 0.7 to 0.9 s after the plan does
+(median), and the stock cruise answers 1.7 s late.
+
+The simulation of the [road test](#road-test) runs the real controller on the
+plans recorded in real drives, scaled to the simulated car's speed, with its
+seven models of the stock cruise and 25% of the presses lost (medians):
+
+| | Driver | Off | On |
+| --- | ---: | ---: | ---: |
+| Speed at the line, 13 stops without a lead, km/h | 0 | 59 | 40 |
+| The same, 19 stops of earlier drives | 0 | 55 | 31 |
+| Sideways acceleration in 12 sharp curves, m/s² | 3.5 | 4.7 | 3.8 |
+| The same, 35 curves of earlier drives | 2.5 | 3.2 | 2.7 |
+| The driver has to brake behind leads, times per hour | | 12 | 8 |
+| Back within 30 s after a lead has left | 22% | 76% | 42% |
+
+- **The drives.** The rules were made with the drives since 2026-12-26 (5.5 h,
+  the current models). The earlier ones, 2026-12-02 to 12-25, ran older models
+  for 9 h.
+- **Needless slowing.** Where the driver kept the speed for 20 s without a lead,
+  the car lost 5 km/h or more in 4% of the cases. In the pictures nearly all of
+  them have a reason: a fork, a junction, a light that turned green in time.
+  Over 80 km/h it lost nothing in 21 minutes.
+- **Slower returns.** After a lead has left, the car also slows for what comes
+  next, and it does not run ahead of the plan.
+- **On real drives.** In the 38 minutes with the cruise on in five drives it
+  would have begun to slow at eleven places, most of them red lights. One was a
+  light above an underpass that the car then went into.
+- **Not driven yet.**
+
 ### Coming back to the driver's speed
 
 After slowing for a lead that then left, the car often did not speed up again.
@@ -628,7 +711,10 @@ wrong by about 6 m/s (RMS), so such a lead counts only after 1.5 s.
   1.5 s after the model first sees it.
 - **Strength.** The stock cruise slows by at most about 0.12 g and not below
   30 km/h, and near 29 km/h it lets go by itself. A lead that brakes hard or
-  stops is the driver's.
+  stops is the driver's, and so is a red light.
+- **What the model does not see.** With `follow_model_slowdown` the car slows
+  only for what the model sees in time. It takes some lights late, and some that
+  are not meant for this lane.
 
 ## Next
 
