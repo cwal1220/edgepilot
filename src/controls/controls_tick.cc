@@ -157,7 +157,7 @@ ControlState ControlsTick::make_control_state(const DepartureAlertOutput &depart
     state.active = result.active ? 1U : 0U;
     state.should_send = result.should_send ? 1U : 0U;
     state.path_usable = result.path_usable ? 1U : 0U;
-    state.hud_flags = (target.uses_model_path ? kHudFlagLaneless : 0U) |
+    state.hud_flags = (target.uses_model_path ? kHudFlagLaneless : 0U) | (target.uses_action ? kHudFlagAction : 0U) |
                       (result.vehicle_fresh && vehicle.brake_hold ? kHudFlagBrakeHold : 0U) |
                       (result.soft_disabling ? kHudFlagSoftDisabling : 0U) |
                       (result.steer_saturated ? kHudFlagSteerSaturated : 0U) |
@@ -166,7 +166,7 @@ ControlState ControlsTick::make_control_state(const DepartureAlertOutput &depart
                       (target.lane_change_direction > 0 ? kHudFlagLaneChangeRight : 0U) |
                       (result.large_angle_hold ? kHudFlagSteerPaused | kHudFlagSteerPausedByDriver : 0U) |
                       (result.vehicle_fresh && brake_lights_on(vehicle, now_s) ? kHudFlagBrakeLights : 0U) |
-                      (result.lat_active && target.lane_keeping_share > 0.0f ? kHudFlagLaneKeeping : 0U) |
+                      (result.lat_active && target.inverse_torque_share > 0.0f ? kHudFlagLaneKeeping : 0U) |
                       (result.steering_pressed ? kHudFlagSteeringPressed : 0U) |
                       (result.lat_saturated ? kHudFlagLatSaturated : 0U) | kHudFlagLagInputs |
                       (learners_.steering_pressed() ? kHudFlagLearnerSteeringPressed : 0U) | kHudFlagLearnerInputs;

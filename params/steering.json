@@ -18,6 +18,7 @@
   "lane_split_anchor": true,
   "min_steer_speed_mps": 0.5,
   "laneless_mode": false,
+  "action_mode": false,
   "use_live_vehicle_params": true,
   "use_live_torque_params": true,
   "use_live_delay": true,

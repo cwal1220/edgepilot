@@ -35,10 +35,12 @@ struct LateralTarget {
     // 취급해 나이 보정을 건너뛴다.
     uint64_t capture_timestamp_ns = 0;
     bool mpc_solution_valid = false;
-    // 이 계획이 모델 경로(plan 방향각)에서 왔다: Laneless 모드이거나, Lane 모드에서 차선이 흐려 모델 경로로 간
-    // 구간이다. 설정(SteeringParams::laneless_mode)과 다르다. Laneless 모드가 왼쪽 포켓에서 차선 경로를 섞는 동안에도
+    // 이 계획이 모델 경로(plan 방향각)에서 왔다: Laneless·Action 모드이거나, Lane 모드에서 차선이 흐려 모델 경로로 간
+    // 구간이다. 설정(SteeringParams::laneless_mode)과 다르다. 두 모드가 왼쪽 포켓에서 차선 경로를 섞는 동안에도
     // 참이다.
     bool uses_model_path = false;
+    // 모델의 action으로 낸 계획이다(Action 모드). 방향각과 곡률이 action의 곡률로 도는 원호다.
+    bool uses_action = false;
     // psis와 curvatures에서 모델 경로의 몫(0~1). 나머지는 차선 경로다. 두 경로를 오가는 동안과 왼쪽 포켓에서만 0과 1
     // 사이다. 읽기 앞섬(drive_helpers.h의 path_read_lead)이 쓴다.
     float model_path_share = 0.0f;
@@ -55,10 +57,14 @@ struct LateralTarget {
     // 경로 노드의 방향각(rad)과 곡률(1/m). [0]이 지금이다.
     float psis[kLateralControlN] = {};
     float curvatures[kLateralControlN] = {};
-    // 차로 유지 법칙이 조향하는 몫(0~1)과 그 요청(1/m). 나머지 몫은 psis·curvatures가 낸다. 토크도 같은 몫만큼 핸들
-    // 플랜트의 역으로 낸다(TorqueController::inverse_torque).
+    // 차로 유지 법칙이 조향하는 몫(0~1)과 그 요청(1/m). 나머지 몫은 psis·curvatures가 낸다.
     float lane_keeping_share = 0.0f;
     float lane_keeping_curvature = 0.0f;
+    // 토크를 핸들 플랜트의 역(TorqueController::inverse_torque)으로 내는 몫(0~1). 나머지는 PID가 낸다. 차로 유지 법칙이
+    // 조향하면 그 몫과 같고, 모델 경로나 action이 조향할 때는 Action 모드에서만 0보다 크다.
+    float inverse_torque_share = 0.0f;
+    // Action 모드에서 플랜트의 역이 토크를 내는 만큼 계획을 덜 앞에서 읽는 시간(s)
+    float read_earlier_s = 0.0f;
     // 차선 관측값(로그 전용). 모델 좌표계(+y=오른쪽).
     float lane_left_y_m = 0.0f;
     float lane_right_y_m = 0.0f;

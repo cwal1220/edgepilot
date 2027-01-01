@@ -18,8 +18,9 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 
 # recording_format.h kRecordingVersion: recordd가 쓰는 배치(check_recording_reader.py가 대조한다). v15는 v14에 GPS
-# 레코드만 더했으므로 v14 녹화도 읽는다(kOldestReadableRecordingVersion). 그보다 옛 녹화는 모두 v14로 다시 썼다.
-RECORDING_VERSION = 15
+# 레코드를, v16은 ModelState 끝에 모델의 action을 더했을 뿐이라 v14부터 읽는다(kOldestReadableRecordingVersion). 그보다
+# 옛 녹화는 모두 v14로 다시 썼다.
+RECORDING_VERSION = 16
 OLDEST_READABLE_VERSION = 14
 FRAME_INDEX_MAGIC = b"EDGEIDX1"
 EVENT_LOG_MAGIC = b"EDGELOG1"
@@ -215,8 +216,10 @@ MODEL_STATE = np.dtype([
     ("gas_press_probs", "<f4", (6,)),
     ("flow_calibration", FLOW_CALIBRATION_STATE), ("calibration_source", CALIBRATION_SOURCE_STATE),
     ("lead_flow", LEAD_FLOW_STATE), ("lead_track", LEAD_TRACK_STATE),
+    ("action_lat_accel", "<f4"), ("action_accel", "<f4"),  # m/s², 모델에 없거나 v15까지의 녹화면 NaN
 ])
-assert MODEL_STATE.itemsize == 2648
+assert MODEL_STATE.itemsize == 2656
+MODEL_STATE_BEFORE_ACTION = MODEL_STATE.fields["action_lat_accel"][1]  # v15까지의 ModelState 크기
 
 
 @dataclass
@@ -435,6 +438,15 @@ BATCH_RECORDS = {
 }
 
 
+def model_states_before_action(data: bytes, offsets: np.ndarray) -> np.ndarray:
+    """v15까지의 ModelState(action 둘이 없다)를 지금 배치로 읽는다. 없는 action은 NaN이다."""
+    states = np.zeros(len(offsets), MODEL_STATE)
+    states["action_lat_accel"] = states["action_accel"] = np.nan
+    rows = sliding_window_view(np.frombuffer(data, np.uint8), MODEL_STATE_BEFORE_ACTION)[offsets]
+    states.view(np.uint8).reshape(len(offsets), -1)[:, :MODEL_STATE_BEFORE_ACTION] = rows
+    return states
+
+
 def chunk_states(path: Path, *types: int) -> dict[int, tuple[np.ndarray, np.ndarray]]:
     """이벤트 청크 하나에서 타입마다 (머리 시각 [n] u64, 레코드 [n])을 파일 순서로 읽는다. 상태 레코드(STATE_RECORDS)는
     레코드 하나가 한 줄이고, 묶음 레코드(BATCH_RECORDS)는 CAN 프레임이나 IMU 샘플(칩 원래 축, 자이로 바이어스 제거 전)
@@ -453,6 +465,9 @@ def chunk_states(path: Path, *types: int) -> dict[int, tuple[np.ndarray, np.ndar
             ts = np.repeat(mine["timestamp_ns"], counts)
         else:
             dtype, size = STATE_RECORDS[rtype]
+            if rtype == RECORD_MODEL_STATE and len(mine) and (mine["size"] == MODEL_STATE_BEFORE_ACTION).all():
+                out[rtype] = (mine["timestamp_ns"], model_states_before_action(data, mine["offset"]))
+                continue
             if (mine["size"] != size).any():
                 raise ValueError(f"{path}: record type {rtype} payload != {size} bytes; the layout changed without "
                                  f"a recording-version bump")

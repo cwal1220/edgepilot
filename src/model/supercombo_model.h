@@ -4,7 +4,7 @@
 // 그래프 안에 갖던 이미지·desire·특징 큐는 여기서 관리한다(model_temporal.h).
 // 입력: input_imgs/big_input_imgs uint8 [1,12,128,256], desire [1,33,8],
 // features_buffer [1,32,512], traffic_convention [1,2](Smoked Cheddar 그래프, model_temporal.h). action_t는
-// 빌드가 모델 안에 상수로 넣는다. 출력은 헤드를 나눈 출력들(model_output_assembly.h)을 [1,2576] 제자리에 모은다.
+// 빌드가 모델 안에 상수로 넣는다. 출력은 헤드를 나눈 출력들(model_output_assembly.h)을 한 배치의 제자리에 모은다.
 // 입력 워프는 GDC(maix_gdc_warp.h)가 캡처 크기(kAi*) NV12 소스에서 한다.
 
 #include "common/app_config.h"
@@ -42,6 +42,7 @@ private:
     AxEngineSession session_;
     int index_[kInputCount] = {};
     int output_parts_[model_output_assembly::kPartCount] = {};  // kParts 순서대로 세션 출력 번호
+    int action_part_ = -1;                                      // out_action의 세션 출력 번호(없으면 -1)
     bool profile_ = false;                                      // EDGEPILOT_PROFILE: 30프레임마다 단계별 평균 ms
     ModelInputTransform input_transform_;
     ModelInputTransform big_input_transform_;

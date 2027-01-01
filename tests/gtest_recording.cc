@@ -696,6 +696,28 @@ TEST(StateRecorder, WritesEachNewSnapshotOnce) {
     std::system(("rm -rf '" + root + "'").c_str());
 }
 
+// v15까지의 ModelState는 action 둘이 없어 그만큼 짧다. 나머지는 그대로 읽고 action은 NaN이다.
+TEST(EventLogReader, ReadsModelStatesFromBeforeTheAction) {
+    ModelState written;
+    written.frame_id = 7;
+    written.plan_yaw[20] = 0.25f;
+    written.lead_track.distance_m = 31.0f;
+    written.action_lat_accel = 0.5f;
+    std::vector<char> payload(sizeof(ModelState));
+    std::memcpy(payload.data(), &written, sizeof(written));
+    ModelState read;
+    ASSERT_TRUE(read_record(payload, &read));
+    EXPECT_EQ(read.action_lat_accel, 0.5f);
+    payload.resize(2648);
+    ASSERT_TRUE(read_record(payload, &read));
+    EXPECT_EQ(read.frame_id, 7u);
+    EXPECT_EQ(read.plan_yaw[20], 0.25f);
+    EXPECT_EQ(read.lead_track.distance_m, 31.0f);
+    EXPECT_TRUE(std::isnan(read.action_lat_accel) && std::isnan(read.action_accel));
+    payload.resize(2652);
+    EXPECT_FALSE(read_record(payload, &read));
+}
+
 TEST(ReplayRoute, ReadsTheWrittenRouteBack) {
     char root_template[] = "/tmp/gtest_replay_route_XXXXXX";
     const std::string root = mkdtemp(root_template);

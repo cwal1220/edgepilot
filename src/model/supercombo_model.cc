@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -59,8 +60,7 @@ SupercomboModel::SupercomboModel(const char *model_file, const AppConfig &config
                                      ", not the master contract");
     }
     // 출력은 헤드를 나눈 출력들이다. 읽는 헤드(kParts)만 이름으로 찾아 제자리에 모은다. 읽지 않는 헤드(plan
-    // 표준편차 등과 Smoked Cheddar의 out_action: 상류는 여기서 곡률을 내지만 edgepilot은 plan으로 조향한다)는
-    // 이름만 로그에 남기고 둔다.
+    // 표준편차 등)는 이름만 로그에 남기고 둔다.
     using model_output_assembly::kParts;
     for (int p = 0; p < model_output_assembly::kPartCount; ++p) {
         const auto &part = kParts[p];
@@ -74,9 +74,20 @@ SupercomboModel::SupercomboModel(const char *model_file, const AppConfig &config
                                      ", expected " + std::to_string(part.count) + " float");
         output_parts_[p] = found;
     }
+    // out_action은 Action 모드만 읽는다. 없거나 배치가 다르면 없는 것으로 친다(다른 모드는 그대로 쓸 수 있다).
+    const auto &action = model_output_assembly::kActionPart;
+    for (size_t i = 0; i < session_.outputs().size(); ++i) {
+        const auto &out = session_.outputs()[i];
+        if (out.name == action.name && out.count() == static_cast<size_t>(action.count) &&
+            out.dtype == AxEngineSession::DataType::Float32)
+            action_part_ = static_cast<int>(i);
+    }
+    if (action_part_ < 0)
+        std::fprintf(stderr, "axmodel has no usable %s: Action mode steers from the plan\n", action.name);
     for (size_t i = 0; i < session_.outputs().size(); ++i)
         if (std::find(std::begin(output_parts_), std::end(output_parts_), static_cast<int>(i)) ==
-            std::end(output_parts_))
+                std::end(output_parts_) &&
+            static_cast<int>(i) != action_part_)
             std::fprintf(stderr, "axmodel output %s is not used\n", session_.outputs()[i].name.c_str());
 
     // traffic convention은 이 차에서 상수(우측 통행 {1, 0})라 한 번만 쓴다.
@@ -131,10 +142,16 @@ bool SupercomboModel::infer(uint64_t warp_start_ns, uint64_t warp_end_ns, std::v
     }
     const uint64_t npu_end_ns = profile_stamp();
 
-    raw_output.resize(kModelOutputFloats);  // 읽지 않는 헤드의 자리와 끝의 패딩 두 칸은 처음 늘릴 때의 0 그대로다
+    raw_output.resize(kModelOutputFloats);  // 읽지 않는 헤드의 자리와 패딩 두 칸은 처음 늘릴 때의 0 그대로다
     for (int i = 0; i < model_output_assembly::kPartCount; ++i)
         model_output_assembly::place(model_output_assembly::kParts[i], session_.output<float>(output_parts_[i]),
                                      raw_output.data());
+    if (action_part_ >= 0)
+        model_output_assembly::place(model_output_assembly::kActionPart, session_.output<float>(action_part_),
+                                     raw_output.data());
+    else
+        std::fill_n(raw_output.begin() + model_output_layout::kActionOffset, model_output_layout::kActionSize,
+                    std::numeric_limits<float>::quiet_NaN());
     temporal_.push_feature_history(raw_output.data());
     const uint64_t outputs_end_ns = profile_stamp();
 

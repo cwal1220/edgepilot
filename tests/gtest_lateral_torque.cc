@@ -446,16 +446,18 @@ TEST(LateralTorque, NonFiniteInputsGiveZeroTorque) {
     EXPECT_NE(torque.update(torque_in(true, 20.0f, 0.001f, 1.0f), params), 0);
 }
 
-// 설정을 켜도 차로 유지 법칙의 몫이 0이면 토크는 끈 것과 같다
-TEST(LateralTorque, LaneKeepingShareZeroIsThePid) {
-    SteeringParams on, off;
-    on.lane_keeping_law = true;
-    TorqueController a, b;
-    for (int i = 0; i < 1000; ++i) {
-        const float t = 0.01f * static_cast<float>(i);
-        const TorqueController::Input in =
-            torque_in(i % 400 > 30, 20.0f, 0.002f * std::sin(1.3f * t), -10.0f * std::sin(1.3f * t - 0.4f));
-        ASSERT_EQ(a.update(in, on), b.update(in, off)) << i;
+// 역을 쓰는 설정을 켜도 역의 몫이 0이면 토크는 끈 것과 같다
+TEST(LateralTorque, InverseShareZeroIsThePid) {
+    for (bool SteeringParams::*setting : {&SteeringParams::lane_keeping_law, &SteeringParams::action_mode}) {
+        SteeringParams on, off;
+        on.*setting = true;
+        TorqueController a, b;
+        for (int i = 0; i < 1000; ++i) {
+            const float t = 0.01f * static_cast<float>(i);
+            const TorqueController::Input in =
+                torque_in(i % 400 > 30, 20.0f, 0.002f * std::sin(1.3f * t), -10.0f * std::sin(1.3f * t - 0.4f));
+            ASSERT_EQ(a.update(in, on), b.update(in, off)) << i;
+        }
     }
 }
 
@@ -514,7 +516,7 @@ float inverse_raw(const Steady &s, TorqueController *torque = nullptr, float sha
         TorqueController::Input in =
             torque_in(true, v, request / (v * v), angle_for(params, live, v, request - s.short_of), live);
         in.steering_pressed = s.pressed;
-        in.lane_keeping_share = share;
+        in.inverse_share = share;
         torque->update(in, params);
     }
     return static_cast<float>(kTorqueOutputSign * kHyundaiSteerMax) * torque->normalized_output();
@@ -621,7 +623,7 @@ TEST(LateralTorque, ABendOnTheLawDoesNotChargeThePid) {
         TorqueController::Input in =
             torque_in(true, v, request(t) / (v * v), angle_for(params, LiveLateralParams{}, v, request(t - 0.17f)));
         pid.update(in, params);
-        in.lane_keeping_share = t < 3.0f ? 1.0f : 0.0f;
+        in.inverse_share = t < 3.0f ? 1.0f : 0.0f;
         handed_back.update(in, params);
     }
     EXPECT_NEAR(kHyundaiSteerMax * handed_back.normalized_output(), kHyundaiSteerMax * pid.normalized_output(), 20.0f);
@@ -664,19 +666,37 @@ TEST(LateralTorque, SwitchingTheLaneKeepingLawOffKeepsItsShare) {
     on.lane_keeping_law = true;
     TorqueController a, b;
     TorqueController::Input in = torque_in(true, 20.0f, 0.001f, 0.0f);
-    in.lane_keeping_share = 1.0f;
+    in.inverse_share = 1.0f;
     for (int i = 0; i < 100; ++i) {
         a.update(in, on);
         b.update(in, on);
     }
     TorqueController none = a, all = a;
-    in.lane_keeping_share = 0.7f;
+    in.inverse_share = 0.7f;
     EXPECT_EQ(a.update(in, on), b.update(in, off));
-    in.lane_keeping_share = 0.0f;
+    in.inverse_share = 0.0f;
     none.update(in, on);
-    in.lane_keeping_share = 1.0f;
+    in.inverse_share = 1.0f;
     all.update(in, on);
     EXPECT_NEAR(b.normalized_output(), 0.3f * none.normalized_output() + 0.7f * all.normalized_output(), 1e-5f);
+}
+
+// Action 모드만 켜도, PID가 조향하는 동안 역의 적분은 나가는 토크를 따라간다(넘겨받을 때 튀지 않게).
+// 차로 유지 법칙을 켠 것과 같고 둘 다 끈 것과 다르다.
+TEST(LateralTorque, ActionModeKeepsTheInverseReady) {
+    SteeringParams action, law, off;
+    action.action_mode = law.lane_keeping_law = true;
+    TorqueController a, b, c;
+    bool same = true;
+    for (int i = 0; i < 600; ++i) {
+        const float t = 0.01f * static_cast<float>(i);
+        TorqueController::Input in = torque_in(true, 20.0f, 0.002f, -8.0f - 2.0f * std::sin(0.4f * t));
+        in.inverse_share = i < 500 ? 0.0f : 1.0f;
+        const auto x = a.update(in, action), y = b.update(in, law), z = c.update(in, off);
+        ASSERT_EQ(x, y) << i;
+        same = same && x == z;
+    }
+    EXPECT_FALSE(same) << "넘겨받은 뒤의 토크가 적분을 따라가게 한 것과 같으면 이 시험은 아무것도 보지 않는다";
 }
 
 }  // namespace

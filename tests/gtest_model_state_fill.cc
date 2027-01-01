@@ -29,6 +29,7 @@ ParsedModelOutput distinct_output() {
     }
     for (int i = 0; i < kDesireLen; ++i) out.meta.desire_state[i] = 0.1f * i;
     for (int i = 0; i < kMetaPressHorizons; ++i) out.meta.gas_press[i] = 0.05f * i;
+    out.action = {0.4f, -1.1f};
     out.lead = {0.7f, 30.0f, 0.5f, 12.0f, -0.5f};
     for (int i = 0; i < 3; ++i) {
         out.pose.trans[i] = 1.0f + i;
@@ -56,6 +57,8 @@ TEST(ModelState, RoundTripKeepsWhatTheHudDraws) {
     ASSERT_EQ(state.calibration.valid_blocks, 7);
     ASSERT_FLOAT_EQ(state.calibration.pitch, -0.02f);
     ASSERT_FLOAT_EQ(state.calibration.spread[1], 0.002f);
+    ASSERT_FLOAT_EQ(state.action_lat_accel, 0.4f);
+    ASSERT_FLOAT_EQ(state.action_accel, -1.1f);
     for (int i = 0; i < kTrajectorySize; ++i) {
         ASSERT_FLOAT_EQ(state.plan_yaw[i], in.plan.yaw[i]);
         ASSERT_FLOAT_EQ(state.plan_yaw_rate[i], in.plan.yaw_rate[i]);

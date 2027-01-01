@@ -104,7 +104,7 @@ class RecordingReaderLayout(unittest.TestCase):
         for name, offset in offsets.items():
             self.assertEqual(layout[name], offset, name)
         for name in ("calibration", "plan_yaw", "camera_offset_m", "gas_press_probs", "flow_calibration",
-                     "calibration_source", "lead_flow", "lead_track"):
+                     "calibration_source", "lead_flow", "lead_track", "action_lat_accel", "action_accel"):
             self.assertEqual(layout[name], pinned(r"offsetof\(ModelState, " + name + r"\) == (\d+)"), name)
         self.assertEqual(rr.CALIBRATION_STATE.itemsize, cpp_size("CalibrationState"))
         self.assertEqual(dtype_fields(rr.POSE_STATE), struct_fields("PoseState", IPC))
@@ -220,6 +220,22 @@ class States(unittest.TestCase):
         self.assertEqual((ts.tolist(), imu["timestamp_ns"].tolist()), ([13], [7]))
         for rtype in types:
             self.assertEqual(len(chunks[1][rtype][1]), 0, rtype)
+
+    def test_reads_model_states_from_before_the_action(self):
+        self.assertEqual(rr.OLDEST_READABLE_VERSION, 14)
+        model = np.zeros(2, rr.MODEL_STATE)
+        model["frame_id"] = [42, 43]
+        model["lead_track"]["relative_speed_mps"][1] = -2.25
+        model["action_lat_accel"] = 0.5
+        old = [(ts, rr.RECORD_MODEL_STATE, m.tobytes()[:2648]) for ts, m in zip((10, 11), model)]
+        new = [(ts, rr.RECORD_MODEL_STATE, m.tobytes()) for ts, m in zip((10, 11), model)]
+        for records, action in ((old, [None, None]), (new, [0.5, 0.5])):
+            with tempfile.TemporaryDirectory() as tmp:
+                ts, models = next(rr.iter_states(self.write_route(Path(tmp), records), rr.RECORD_MODEL_STATE))[
+                    rr.RECORD_MODEL_STATE]
+            self.assertEqual((ts.tolist(), models["frame_id"].tolist()), ([10, 11], [42, 43]))
+            self.assertAlmostEqual(float(models["lead_track"]["relative_speed_mps"][1]), -2.25)
+            self.assertEqual([None if np.isnan(x) else float(x) for x in models["action_lat_accel"]], action)
 
     def test_rejects_a_changed_state_layout(self):
         with tempfile.TemporaryDirectory() as tmp:

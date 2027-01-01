@@ -13,6 +13,7 @@
 #include "hud/hud_state.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -112,7 +113,10 @@ int main(int argc, char **argv) {
     };
     ModelState model_state{};
     ControlState control_state{};
-    const bool have_model = !model_path.empty() && load(model_path, &model_state, sizeof(model_state));
+    // action이 없던 때(녹화 v15까지)의 파일은 그만큼 짧다
+    const bool have_model =
+        !model_path.empty() && (load(model_path, &model_state, sizeof(model_state)) ||
+                                load(model_path, &model_state, offsetof(ModelState, action_lat_accel)));
     const bool have_control = !control_path.empty() && load(control_path, &control_state, sizeof(control_state));
     if (!model_path.empty() && !have_model) {
         std::fprintf(stderr, "cannot read %s\n", model_path.c_str());

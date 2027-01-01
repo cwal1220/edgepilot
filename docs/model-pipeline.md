@@ -15,7 +15,7 @@ flowchart TB
     warp --> hist["image histories<br>last 5 frames"]
     hist --> core["supercombo core<br>NPU1, U16"]
     queues["desire, features<br>CPU queues"] --> core
-    core --> parse["parse output<br>2576 floats"]
+    core --> parse["parse output<br>2580 floats"]
     parse --> calib["calibration<br>rpy for next warp"]
     calib --> state["ModelState"]
     state --> users["controlsd, locationd, overlayd,<br>recordd, web console"]
@@ -226,33 +226,37 @@ desire              [1, 33, 8]         float   132-tick 20 Hz pulse history, max
 features_buffer     [1, 32, 512]       float   hidden states from slots 0, 4, ..., 124 of 128 ticks
 traffic_convention  [1, 2]             float   constant (right-hand traffic)
 -> 12 outputs                          float   out_meta ... out_desire_state,
-                                               placed into 2576 floats
-   (+ 4 more)                          float   not read (see below)
+                                               placed into 2580 floats
+   (+ 4 more)                          float   out_action, and three not read
+                                               (see below)
 ```
 
 The heads are separate outputs, with the plan split into motion, orientation,
 and std parts, so each gets its own quantisation range;
-`src/model/model_output_assembly.h` puts the twelve the runtime reads back into
-the 2576-float layout below. (The earlier single `[1, 2576]` output shared one
-quantisation scale across every head and made the steering wobble; it is no
-longer accepted.)
+`src/model/model_output_assembly.h` puts the twelve the runtime needs, and
+`out_action` if the model has it, back into the 2580-float layout below. (The
+earlier single `[1, 2576]` output shared one quantisation scale across every
+head and made the steering wobble; it is no longer accepted.)
 
 At load `modeld` checks each input's name, element count, dtype and buffer
 size, and the element count and dtype of each output it reads, by name. It
 refuses any other model, so a mismatched axmodel fails loudly instead of
 being misparsed. An output it does not read is logged as unused and neither
-required nor copied: the desire prediction, `out_wide_from_device`, the
-plan's stds, and Smoked Cheddar's `out_action` (the lateral and longitudinal
-action upstream now steers with; edgepilot steers from the plan).
+required nor copied: the desire prediction, `out_wide_from_device` and the
+plan's stds. `out_action` (the lateral and longitudinal action upstream steers
+and brakes with) is read where the model has it and not required: only
+[Action mode](lateral-control.md#action-mode) steers from it, and a model
+without it reads as NaN.
 
 ## Model output
 
-The master supercombo emits 2576 floats. `src/common/model_output.*` owns the
-layout, taken from the ONNX metadata `output_slices`. Where each part goes:
+The runtime's buffer holds 2580 floats. `src/common/model_output.*` owns the
+layout, taken from the ONNX metadata `output_slices` of an earlier release, with
+the action behind it. Where each part goes:
 
 ```mermaid
 flowchart TB
-    raw["raw output<br>2576 floats"] --> hidden["hidden state<br>512 floats"]
+    raw["raw output<br>2580 floats"] --> hidden["hidden state<br>512 floats"]
     raw --> parser["ModelOutputParser"]
     hidden --> feat["feature history"]
     parser --> calib["calibration service<br>pose, camera height"]
@@ -282,11 +286,12 @@ flowchart TB
 | hidden state | 1064 | 512 | fed back through `features_buffer` |
 | plan | 1576 | 990 | 33 points x 15 values, mean then log std (the std half is not read and left at 0) |
 | desire state | 2566 | 8 | desire softmax |
+| action | 2576 | 4 | lateral and longitudinal acceleration to ask for now (m/s²); the other two are not used. NaN without `out_action` |
 
 Unlike v0.9.4, the plan is a single hypothesis and each lead time offset has
 its own trajectory. Of the 15 values per plan point, the parser consumes the
 position (0–2) and the yaw (11) and yaw rate (14) that laneless mode steers
-from. The last two floats are not used.
+from. The two floats in front of the action are not used.
 
 ## Related
 

@@ -27,11 +27,11 @@ constexpr float kModelHeight = 1.22f;
 
 // 런타임 안의 원시 출력 버퍼 배치. axmodel은 헤드를 이름 붙인 출력으로 따로 내고(model_output_assembly.h),
 // SupercomboModel이 그것들을 이 배치로 모은 뒤 파서가 오프셋으로 읽는다. 배치는 예전 출시 모델(65a08adc)의
-// output_slices 순서다. Smoked Cheddar(e170f08)의 출력 자체는 2580개이고 차선이 앞에 오는 다른 순서이며 action
-// 4개가 붙지만, 헤드를 이름으로 받으므로 이 버퍼 순서와는 상관없다.
+// output_slices 순서이고 action 4개를 끝에 붙였다. Smoked Cheddar(e170f08)의 출력 자체도 2580개지만 차선이 앞에 오는
+// 다른 순서다. 헤드를 이름으로 받으므로 이 버퍼 순서와는 상관없다.
 // 0.9.4와 달리 plan은 단일 가설(평균+표준편차), lead는 가설 없이 시간 오프셋
 // (0/2/4 s) 3개가 각자 궤적을 갖고, 특징(hidden_state)은 512다.
-constexpr int kModelOutputFloats = 2576;
+constexpr int kModelOutputFloats = 2580;
 constexpr int kModelFeatureLen = 512;
 
 namespace model_output_layout {
@@ -67,8 +67,11 @@ constexpr int kDesireStateOffset = 2566;
 // 가속 페달을 밟고 있을 확률(로짓, sigmoid). 바로 뒤 칸(32부터)은 브레이크 페달인데 읽는 곳이 없어 풀지 않는다.
 constexpr int kMetaGasPressIndex = 31;
 constexpr int kMetaPressStride = 4;
-// 출력 끝의 두 칸은 쓰지 않는다(output_slices 밖).
+// 그 뒤의 두 칸은 쓰지 않는다(output_slices 밖).
 constexpr int kOutputPadding = 2;
+// action(상류 modelV2.action): 횡가속, 종가속(m/s²), 나머지 둘은 읽지 않는다
+constexpr int kActionOffset = 2576;
+constexpr int kActionSize = 4;
 static_assert(kDesirePredOffset == kMetaOffset + kMetaSize && kPoseOffset == kDesirePredOffset + kDesirePredSize &&
                   kWideFromDeviceEulerOffset == kPoseOffset + kPoseSize &&
                   kRoadTransformOffset == kWideFromDeviceEulerOffset + kWideFromDeviceEulerSize &&
@@ -80,7 +83,8 @@ static_assert(kDesirePredOffset == kMetaOffset + kMetaSize && kPoseOffset == kDe
                   kFeatureOffset == kLeadProbOffset + kLeadProbSize &&
                   kPlanOffset == kFeatureOffset + kModelFeatureLen &&
                   kDesireStateOffset == kPlanOffset + kTrajectorySize * kPlanWidth * 2 &&
-                  kModelOutputFloats == kDesireStateOffset + kDesireLen + kOutputPadding,
+                  kActionOffset == kDesireStateOffset + kDesireLen + kOutputPadding &&
+                  kModelOutputFloats == kActionOffset + kActionSize,
               "openpilot master supercombo output layout");
 }  // namespace model_output_layout
 
@@ -132,6 +136,12 @@ struct ParsedMeta {
     std::array<float, kMetaPressHorizons> gas_press{};
 };
 
+// 모델의 action(상류 modelV2.action): 지금 낼 횡가속과 종가속(m/s²). 모델에 그 출력이 없으면 NaN이다.
+struct ParsedAction {
+    float lat_accel = 0.0f;
+    float accel = 0.0f;
+};
+
 // 지금(시간 오프셋 0)의 앞차. 모델은 0/2/4 s마다 점 6개짜리 궤적과 존재 확률을 내지만 첫 점만 읽는다.
 struct ParsedLead {
     float probability = 0.0f;
@@ -159,6 +169,7 @@ struct ParsedModelOutput {
     std::array<ParsedRoadEdge, 2> road_edges{};
     ParsedLead lead;
     ParsedMeta meta;
+    ParsedAction action;
     PoseObservation pose{};
 };
 

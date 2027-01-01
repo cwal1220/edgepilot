@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 // ---- 채널 매직·버전 ----
 constexpr uint32_t kIpcMagic = 0x4b323349;
@@ -279,14 +280,19 @@ struct ModelState {
     CalibrationSourceState calibration_source;  // 워프 보정의 출처와 포즈 보정기 자신의 추정
     LeadFlowState lead_flow;                    // 광류로 잰 앞차 확대율
     LeadTrackState lead_track;                  // 모델 앞차와 확대율을 섞은 앞차 추적
+    // 모델의 action: 지금 낼 횡가속(Action 모드의 조향)과 종가속(기록만 한다), m/s². 그 출력이 없는 모델과 v15까지의
+    // 녹화에서는 NaN이다.
+    float action_lat_accel = std::numeric_limits<float>::quiet_NaN();
+    float action_accel = std::numeric_limits<float>::quiet_NaN();
 };
 
 // 이 크기가 녹화 ModelState 레코드의 페이로드 크기다. 바뀌면 recording_format.h의 kRecordingVersion도 함께
 // 올리고 tools/model/recording_reader.py를 맞춘다.
-static_assert(sizeof(ModelState) == 2648 && offsetof(ModelState, plan_yaw) == 2192 &&
+static_assert(sizeof(ModelState) == 2656 && offsetof(ModelState, plan_yaw) == 2192 &&
                   offsetof(ModelState, camera_offset_m) == 2456 && offsetof(ModelState, gas_press_probs) == 2464 &&
                   offsetof(ModelState, flow_calibration) == 2488 && offsetof(ModelState, calibration_source) == 2560 &&
-                  offsetof(ModelState, lead_flow) == 2592 && offsetof(ModelState, lead_track) == 2624,
+                  offsetof(ModelState, lead_flow) == 2592 && offsetof(ModelState, lead_track) == 2624 &&
+                  offsetof(ModelState, action_lat_accel) == 2648 && offsetof(ModelState, action_accel) == 2652,
               "ModelState layout is shared with the recording reader");
 // 웹 콘솔(web_console/state_layout.py MODEL_CALIBRATION_AT, MODEL_FLOW_CALIBRATION_AT,
 // MODEL_CALIBRATION_SOURCE_AT)이 이 위치에서 보정 상태를 읽는다.
@@ -463,9 +469,11 @@ constexpr uint32_t kHudFlagLearnerInputs = 1U << 17;
 // 마칠 때까지. obdd가 읽어 통합 게이트웨이로 켠다(2026-12-02 전 녹화에는 없다).
 constexpr uint32_t kHudFlagBlinkerRequestLeft = 1U << 18;
 constexpr uint32_t kHudFlagBlinkerRequestRight = 1U << 19;
-// 차로 유지 법칙(SteeringParams::lane_keeping_law)이 조향에 들어간 틱. lagd는 이때의 요청으로 지연을 배우지 않는다:
-// 법칙의 토크는 요청을 PID보다 일찍 따르고, 배운 지연은 MPC와 PID가 조향할 때 쓴다.
+// 토크에 핸들 플랜트의 역이 들어간 틱(SteeringParams::lane_keeping_law, action_mode). lagd는 이때의 요청으로 지연을
+// 배우지 않는다: 역의 토크는 요청을 PID보다 일찍 따르고, 배운 지연은 PID가 조향할 때 쓴다.
 constexpr uint32_t kHudFlagLaneKeeping = 1U << 20;
+// Action 모드(SteeringParams::action_mode)가 모델의 action으로 낸 계획이다(kHudFlagLaneless도 함께 켜진다)
+constexpr uint32_t kHudFlagAction = 1U << 21;
 
 // ControlState.departure_alert_type
 enum class DepartureAlertType : uint32_t { None = 0, LeadDeparted = 1, GreenLight = 2 };

@@ -35,6 +35,7 @@ Each rule, where it lives, and where its evidence is:
 | The lane MPC's rotation radius is the camera lever, capped at 1.5 m | `car_specs.h` | [Pose correction](closed-loop-replay.md#pose-correction) |
 | The lane MPC's path weight is 3 (upstream 1), and its heading weight falls from 1 to 0.15 between 5 and 10 m/s | `lane_path_weight`, `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
 | With `lane_keeping_law`, a fitted law and the inverse of the steering plant steer above 30 km/h in steady lane following | `lane_keeping_law.*`, `share_with_lane_keeping`, `inverse_torque` | [Lane keeping law](#lane-keeping-law) |
+| With `action_mode`, the request is the model's own action, near what its path asks for; above 28 to 32 km/h the inverse of the steering plant gives the torque, and each plan is blended with the last | `steer_by_action`, `share_with_inverse_torque`, `blend_with_last_path` | [Action mode](#action-mode) |
 | The path is read 0.2 s beyond the learned delay, the lane path only at speed (none at 50 km/h, all from 80; a mixed path by its share) | `path_read_lead_s`, `drive_helpers.h` | [Read lead](#read-lead) |
 | The request moves from one plan to the next over 50 ms | `LateralController::update_target_blend` | [Request between plans](#request-between-plans) |
 | Below 30 km/h the model path's request is low-passed on straights (0.25 s up to 20 km/h) | `LateralController::smooth_slow_model_path` | [Slow model-path command](#slow-model-path-command) |
@@ -334,7 +335,7 @@ wherever the driver has taken the car; the remembered path and the lane lines
 stay where they are and would pull against the hand, for 2.9 s in one turn of
 the recorded drives and for the whole time it takes to pull over. So once the
 driver holds the wheel more than 20° from what is asked for, pushing away from
-it with more than 100 of raw torque for 0.25 s, steering rests in both modes
+it with more than 100 of raw torque for 0.25 s, steering rests in every mode
 until the plan is long again, as it did before (`update_hands_away`).
 
 At 0.5 m/s and below steering rests as before, and so it does above 18 km/h,
@@ -460,9 +461,10 @@ car over the next 0.45 s, and below 2.2 m/s², and falls to none at 30 km/h,
 turns the wheel (`steering_pressed_threshold`; a resting hand is not enough)
 and on the model path the MPC and the PID take over within 0.5 s, and so they
 do when the law is switched off or Laneless mode is chosen while it steers.
-`controlState.hud_flags` bit 20 marks the ticks in which it steers; lagd does
-not learn from them and keeps the delay it has saved, so switch the law on
-only after lagd has settled.
+`controlState.hud_flags` bit 20 marks the ticks in which its torque is sent
+([Action mode](#action-mode) marks its own too); lagd does not learn from them
+and keeps the delay it has saved, so switch the law on only after lagd has
+settled.
 
 **Handing over.** Both sides run all the time, and the integral of the one
 that does not steer follows the torque that is sent, with a time constant of
@@ -557,6 +559,141 @@ drives:
   a stronger pull to the centre at 30 to 60 km/h (15 % less distance, 9 % more
   slow jerk in bends); handing over before a hard bend ahead (above 60 km/h
   and 1.6 m/s² the law keeps to 10.5 cm RMS, the MPC to 13.6).
+
+### Action mode
+
+With `action_mode` on, the car is steered the way openpilot master steers:
+the model itself says which lateral acceleration to ask for now
+(`out_action[0]`), and the curvature is that over `max(2.5, v)²`. Everything
+else is Laneless mode's: the request between plans, the slow low-pass, the
+limits, lane changes through the desire input, the [remembered
+path](#path-memory) while the plan is short. It is off by default and has only
+been judged in simulation (2027-01-01), not driven.
+
+**Why.** A path has to serve every look-ahead and is trained to be a path. The
+action is one number for one moment, and only it reads the last part of the
+network (50 tensors), so it can be taught to drive this car in this
+controller while the path, the lines and the lead stay what they were, bit for
+bit. Lane mode and Laneless mode do not notice the change.
+
+**The model has to fit.** openpilot's own action (Scarab) is made for other
+cars: here it keeps the middle of the lane about half as well as today's Lane
+mode. So do our models up to 70, whose action was never taught: with model 70
+in this mode the car runs 17 cm from the centre at 30–60 km/h and 11 cm above
+(Laneless mode 11 and 4 cm) and the wheel moves twice as much below 30 km/h,
+though it stays on the road. Use the mode only with a model whose action was
+taught for this car.
+
+**The arc.** `steer_by_action` puts a circular arc of that curvature in the
+place of the model path. An arc reads the same at any time ahead, so the delay
+and the blending need no special case. The look-ahead the action was taught for
+(0.68 s: 0.39 s of steering delay, the picture's age and the holding of the
+request) is a constant in the model; the rest of the network keeps 0.3 s, as in
+every build so far.
+
+**The torque.** Above 28 to 32 km/h it comes from the inverse of the steering
+plant ([Lane keeping law](#lane-keeping-law)) instead of the PID, so the mode is
+**for the KIA K7 YG HEV only**. The action was taught with it. Three things go
+with it, for the action and for the model path that steers in its place:
+
+- **Read less far ahead.** The inverse follows small requests earlier than the
+  PID, so the plan is read 0.13 s less far ahead (an arc reads the same there).
+- **Blended plans.** The model draws its action and its path a little anew in
+  every frame. The last plan is turned by what the car has really turned since,
+  and blended with the new one over 0.1 s, at the same moments of the road, so a
+  planned bend is not late. The turn comes from the wheel 0.1 s before, because
+  the yaw-rate sensor is 0.1 to 0.4°/s off. A plan that differs too much is
+  another road and is not blended (1 m/s² by its heading or its curvature
+  alone, which two arcs reach at 0.5 m/s²).
+- **A quiet start.** It comes in over 1 s once the car has gone nearly straight
+  (below 0.5 m/s²) for 3 s, and then stays in bends and lane changes. Taken over
+  in a bend, the inverse's integral would keep the bend's torque and push the
+  car outward for some 10 s after it. At 28 to 32 km/h, where it has only a part
+  of the torque, a bend sends it back to the start: otherwise it came in inside
+  the bend as the car sped up. Under the driver's hand, in bends over 2.45 m/s²
+  (its part falls from 2.2) and at lower speed the PID takes over within 0.5 s.
+
+lagd does not learn while the inverse gives the torque (`controlState.hud_flags`
+bit 20, as with the law).
+
+**A wrong action.** The request stays near what the path asks for 0.68 s
+ahead: within 0.35 m/s² plus 10 % of it, and below 18 km/h within less (the
+square of the speed, down to 0.09 m/s²), because the same acceleration is a
+large wheel angle there. Once the action has been at that limit for 0.5 s the
+path steers, until the action has been inside for 1 s. Frames inside count
+back what frames at the limit counted up: cleared by one good frame, an action
+that swung to and fro at 1 Hz was never caught. A value that is not a number
+never steers. Above 28 km/h the plan is blended with the last one after this, so
+the request can lag behind a path that changes quickly and be up to 0.5 m/s²
+further from it for up to 0.5 s. In 2,000 simulated drives with random faults, a
+wrong action of 0.5 to 3 m/s² for up to 3 s among them, the car went more than
+0.3 m further out than in Laneless mode in 1 of 657 drives on gentle roads
+(0.4 m) and in 2 of 617 with bends up to 1.6 m/s² (0.7 m, at the torque
+limit). A wider limit (0.35 m/s² plus 30 %, no hand-over) let a stuck action
+carry it 1.1 to 1.8 m out of such a bend. On roads the action had not learnt,
+the limit cut 0.01 to 0.05 % of the pictures, and 7 % in turns.
+
+An action that is wrong by less than the limit is never caught, however long it
+lasts. The car moves over until the path's pull makes up for the error, and at
+low speed that pull is weak: in recorded plans 0.25 m/s² per metre at 18 to
+30 km/h, 0.5 to 0.7 above. In a simple closed loop a steady error of 0.3 m/s²
+took the car 1.1 to 1.4 m aside at 20 to 25 km/h and 0.5 m at 60, and an output
+stuck at 0 did as much on a winding road. On recorded pictures (365 windows) the
+same error took it 0.5 to 0.6 m aside at 13 to 30 km/h and 0.3 to 0.4 m above,
+and off the road in 10 % of the windows instead of 1 %; an error of 0.15 m/s²
+took it 0.3 and 0.2 m aside.
+
+**Beside a left pocket** the path can be wrong and the action right. There the
+limit is taken from Laneless mode's [mixed
+path](#left-pockets-in-laneless-mode), which keeps the through lane, and that
+path steers when the action is lost. Held to the bare path, in a simple closed
+loop with a path that heads 1.2 m into the pocket at 62 km/h, an action that
+kept the through lane was pulled 0.92 m aside (now 0.26 m) and a missing one
+0.96 m (now 0.37 m, as in Laneless mode).
+
+**How it was judged.** On recorded images in the simulator that shifts the
+camera's view with the car: 18 drives that no model was trained on (365
+windows, two disturbances), model 70 with a taught action against the same
+model in Lane mode with the lane keeping law. Both ran the steering code of
+2026-12-27, before the request's slope was low-passed over 50 ms and the lane
+was read at its own distances, and without the lane path beside a left pocket.
+Bold = better on the 95 % interval over drives; the last column is openpilot's
+action (Scarab, its own vision, look-ahead 0.47 s) on the same car:
+
+| Measure | Lane mode + law | Action mode | openpilot's action |
+| --- | ---: | ---: | ---: |
+| Distance from the lane's centre, RMS, 8–30 km/h (cm) | 7.2 | **6.5 (−10 %)** | 13.6 |
+| The same at 30–60 km/h | 10.8 | 11.7 (+8 %, worse) | 17.7 |
+| The same above 60 km/h | 4.2 | 4.0 (−3 %) | 16.0 |
+| Wheel in 4 s, peak to peak, above 30 km/h | | **−11 %** | +19 % |
+| Sway, 1.7 to 6 s, 8–30 / above 30 km/h | | **−12 / −8 %** | +22 / +37 % |
+| Lateral acceleration, 0.3 to 0.7 Hz, above 30 km/h | | **−12 %** | +22 % |
+| Lateral jerk above 30 km/h | | +1 % | +4 % |
+| Windows in which the car leaves the road | 3 | the same 3 | 6 |
+
+Judged again on this code (2027-01-02) against its Laneless mode (the same 18
+drives, 730 windows): distance from the centre −6 % at 8–30 km/h, **+9 % at
+30–60 km/h** (10.8 to 11.8 cm) and the same above, wheel above 30 km/h −12 %,
+side acceleration −25 %, lateral jerk −11 %. Behind crossings (159, 1 to 5 s
+after the lines are back) it is 1.2 cm further off (8.3 to 9.5 cm).
+
+- **Crossings without lines** (159 on the same drives): 16.2 cm from the
+  centre when the lines are back (Lane mode 16.4), 9.6 cm in the 5 s after
+  that (Lane mode 7.9, openpilot's action 21.4).
+- **Lanes that open to the right** took the car more than 40 cm aside at 4 %
+  of 25 places (Lane mode 12 %, Laneless 44 %, openpilot's action 72 %).
+- **The action or the torque?** Against 70's own path through the same torque
+  path: 3 % nearer the centre, 16 % less sway below 30 km/h and 8 % less jerk,
+  but 5 % more wheel below 30 km/h and 6 % more lateral acceleration. Most of
+  the comfort comes from the torque path.
+- **The wheel trembles** 19 to 21 % more at 1 to 3 Hz above 30 km/h (0.12 to
+  0.14°) on the measured plant.
+- **Bumps** below 60 km/h settle in 0.9 to 2.6 s (Lane mode 1.2 to 3.5 s).
+- **The board's rounding** of the action is 5.8 mm/s² RMS, 33 at most (160
+  pictures, the compiled model against its floating-point original), which
+  changes each of these by about 1 % or less (estimated).
+- **30 to 60 km/h** is the weak band: 1 cm further from the centre on these
+  drives, 1 cm nearer on the 7 validation drives.
 
 ### Read lead
 

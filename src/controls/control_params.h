@@ -60,6 +60,10 @@ struct SteeringParams {
     // 경로 모드. false면 Lane 모드(차선이 보이면 차선 경로, 아니면 모델 경로), true면 Laneless 모드(openpilot 메인처럼
     // 모델 경로)다.
     bool laneless_mode = false;
+    // Action 모드. true면 상류처럼 모델의 action이 낸 곡률로 조향하고 laneless_mode는 보지 않는다. 그 밖에는 Laneless
+    // 모드와 같고, 30 km/h 위의 토크는 PID 대신 핸들 플랜트의 역(TorqueController::inverse_torque)이 낸다. 이 차에 맞춘
+    // 상수다.
+    bool action_mode = false;
     // 도로 끝 차로가 넓어지며 갈라질 때 두 선의 가운데 대신 이어지는 선을, 그쪽 깜빡이를 켰으면 갈라지는 쪽 선을 따른다
     bool lane_split_anchor = true;
 };

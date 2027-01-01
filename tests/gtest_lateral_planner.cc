@@ -1234,6 +1234,460 @@ TEST(LateralPlanner, LaneKeepingLawReadsTheUnfilteredLines) {
     EXPECT_NE(a.psis[5], b.psis[5]);
 }
 
+// 모델이 그리는 경로: 방향각은 heading에서 시작해 곡률 curvature로 돈다.
+ModelState turning_path(float v, uint64_t capture_ns, float curvature, float heading = 0.0f) {
+    ModelState model = clear_lane(v);
+    model.capture_timestamp_ns = capture_ns;
+    for (int i = 0; i < kTrajectorySize; ++i) {
+        model.plan_yaw[i] = heading + curvature * v * model_t_idx(i);
+        model.plan_yaw_rate[i] = curvature * v;
+    }
+    return model;
+}
+
+// Action 모드의 플랜트 역은 28~32 km/h 위에서 3초를 달린 뒤에 시작하고, 몫은 1초에 걸쳐 는다. 운전자의 손, 급커브,
+// 조향하지 않을 때, 저속, 다른 모드로 바꾼 뒤에는 0.5초에 걸쳐 PID에 돌려준다. 다른 모드에서는 늘 0이다.
+TEST(LateralPlanner, ActionModeInverseTorqueShare) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    const float v = 20.0f;
+    const VehicleCanState vehicle{};
+    const auto expect_handed_back = [&](const char *what, const LateralPlannerInput &in, const SteeringParams &then) {
+        LateralPlanner planner(steering);
+        for (int i = 1; i <= 85; ++i)
+            EXPECT_NEAR(planner.update(clear_lane(v), vehicle, steering_input(v)).inverse_torque_share,
+                        std::clamp(0.05f * static_cast<float>(i - 60), 0.0f, 1.0f), 1e-5f)
+                << what << i;
+        planner.update_params(then);
+        for (int i = 1; i <= 12; ++i)
+            EXPECT_NEAR(planner.update(clear_lane(v), vehicle, in).inverse_torque_share,
+                        std::max(0.0f, 1.0f - 0.1f * static_cast<float>(i)), 1e-5f)
+                << what << i;
+    };
+    expect_handed_back("운전자의 손", steering_pushed_input(v), steering);
+    LateralPlannerInput idle = steering_input(v), bend = steering_input(v);
+    idle.lat_active = false;
+    expect_handed_back("조향하지 않음", idle, steering);
+    bend.desired_curvature = 2.8f / (v * v);
+    expect_handed_back("급커브", bend, steering);
+    expect_handed_back("저속", steering_input(27.0f / 3.6f), steering);
+    SteeringParams lane, off;
+    off.laneless_mode = true;
+    expect_handed_back("Lane 모드", steering_input(v), lane);
+    expect_handed_back("Laneless 모드", steering_input(v), off);
+    // 커브(0.5 m/s² 위)에서는 넘겨받지 않고, 곧은 길을 3초 달린 뒤에 넘겨받는다. 넘겨받은 뒤에는 커브에서도 이어 간다
+    LateralPlanner after_bend(steering);
+    LateralPlannerInput gentle = steering_input(v);
+    gentle.measured_curvature = 0.6f / (v * v);
+    for (int i = 0; i < 200; ++i)
+        EXPECT_EQ(after_bend.update(clear_lane(v), vehicle, gentle).inverse_torque_share, 0.0f) << i;
+    for (int i = 1; i <= 85; ++i)
+        EXPECT_NEAR(after_bend.update(clear_lane(v), vehicle, steering_input(v)).inverse_torque_share,
+                    std::clamp(0.05f * static_cast<float>(i - 60), 0.0f, 1.0f), 1e-5f)
+            << i;
+    gentle.measured_curvature = 1.4f / (v * v);
+    for (int i = 0; i < 200; ++i)
+        EXPECT_EQ(after_bend.update(clear_lane(v), vehicle, gentle).inverse_torque_share, 1.0f) << i;
+    // 급해지면 2.2 m/s²부터 줄고, 2.45를 넘으면 모두 돌려주고 다시 3초를 기다린다
+    for (const auto &[accel, share] : {std::make_pair(2.3f, 0.8f), {2.5f, 0.0f}, {1.4f, 0.0f}}) {
+        gentle.measured_curvature = accel / (v * v);
+        float last = -1.0f;
+        for (int i = 0; i < 100; ++i) last = after_bend.update(clear_lane(v), vehicle, gentle).inverse_torque_share;
+        EXPECT_NEAR(last, share, 1e-3f) << accel;
+    }
+    // 28~32 km/h에서는 3초를 달려도 몫이 덜 찬다. 그때 들어간 커브에서는 빨라져도 PID가 끝까지 내고, 커브에서 그 속도로
+    // 늦춰도 PID에 돌려준다: 커브 안에서 몫이 차면 역의 적분항에 그 토크가 남아 뒤에 차를 옆으로 민다.
+    for (const auto &[slow_kph, slowed_in_bend] :
+         {std::make_pair(29.0f, false), {29.0f, true}, {31.0f, false}, {31.0f, true}}) {
+        LateralPlanner planner(steering);
+        const auto share = [&](float kph, float lat_accel) {
+            const float speed = kph / 3.6f;
+            LateralPlannerInput at = steering_input(speed);
+            at.measured_curvature = at.desired_curvature = lat_accel / (speed * speed);
+            return planner.update(clear_lane(speed), vehicle, at).inverse_torque_share;
+        };
+        float last = 0.0f;
+        const float before = slowed_in_bend ? 1.0f : (slow_kph - 28.0f) / 4.0f;
+        for (int i = 0; i < 100; ++i) last = share(slowed_in_bend ? 45.0f : slow_kph, 0.0f);
+        EXPECT_NEAR(last, before, 1e-3f);
+        if (slowed_in_bend)
+            for (int i = 0; i < 40; ++i) last = share(45.0f, 1.0f);
+        EXPECT_NEAR(last, before, 1e-3f);
+        for (int i = 0; i < 40; ++i) last = share(slow_kph, 1.0f);
+        EXPECT_EQ(last, 0.0f);
+        for (int i = 0; i < 200; ++i) EXPECT_EQ(share(50.0f, 1.0f), 0.0f) << i;
+        for (int i = 0; i < 85; ++i) last = share(50.0f, 0.0f);
+        EXPECT_NEAR(last, 1.0f, 1e-3f);
+    }
+    // 차로 유지 법칙이 조향하던 Lane 모드에서 Action 모드로 바꾸면 기다리지 않고 그 몫에서 이어 간다
+    SteeringParams law = lane;
+    law.lane_keeping_law = true;
+    LateralPlanner switched(law);
+    for (int i = 0; i < 120; ++i) switched.update(clear_lane(v), vehicle, steering_input(v));
+    law.action_mode = true;
+    switched.update_params(law);
+    for (int i = 0; i < 40; ++i)
+        EXPECT_GE(switched.update(clear_lane(v), vehicle, steering_input(v)).inverse_torque_share, 0.89f) << i;
+    LateralPlanner never(off);
+    for (int i = 0; i < 100; ++i)
+        EXPECT_EQ(never.update(clear_lane(v), vehicle, steering_input(v)).inverse_torque_share, 0.0f);
+}
+
+// action이 없어 모델 경로로 조향하는 Action 모드도 연이은 경로를 섞는다: 프레임마다 바뀌는 몫은 줄고, 차가 이미 도는
+// 커브의 계획은 그대로다. Laneless 모드는 섞지 않는다.
+TEST(LateralPlanner, ActionModeBlendsPathsOfTheSameRoad) {
+    SteeringParams steering, off;
+    steering.action_mode = true;
+    off.laneless_mode = true;
+    const float v = 20.0f, curvature = 0.001f, jitter = 0.004f;
+    const int read = 8;  // 0.625초
+    LateralPlanner planner(steering), plain(off);
+    LateralPlannerInput in = steering_input(v);
+    in.yaw_curvature = in.measured_curvature = in.desired_curvature = curvature;
+    float lowest = 1.0f, highest = -1.0f;
+    for (int i = 0; i < 300; ++i) {
+        const float heading = i < 200 ? 0.0f : (i % 2 ? jitter : -jitter);
+        const ModelState model = turning_path(v, 1'000'000'000ULL + 50'000'000ULL * i, curvature, heading);
+        const LateralTarget r = planner.update(model, VehicleCanState{}, in);
+        EXPECT_EQ(plain.update(model, VehicleCanState{}, in).psis[read], model.plan_yaw[read]);
+        if (i > 90 && i < 200) {
+            EXPECT_NEAR(r.psis[read], model.plan_yaw[read], 1e-5f) << "꾸준한 커브: 늦지도 줄지도 않는다";
+            EXPECT_NEAR(r.curvatures[0], curvature, 1e-6f);
+        }
+        if (i > 250) lowest = std::min(lowest, r.psis[read]), highest = std::max(highest, r.psis[read]);
+    }
+    EXPECT_LT(highest - lowest, 0.3f * 2.0f * jitter);
+    EXPECT_NEAR(0.5f * (highest + lowest), curvature * v * model_t_idx(read), 1e-4f);
+}
+
+// 섞을 때 지난 경로는 핸들이 두 프레임(0.1초) 전에 돌던 만큼 돌린다: 요레이트 센서의 어긋남은 들어오지 않는다. 많이
+// 다른 새 경로는(원호끼리는 0.5 m/s² 넘게) 다른 길이므로 그 프레임부터 그대로 쓴다.
+TEST(LateralPlanner, ActionModeBlendsByTheWheelAndOnlyNearPaths) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    const float v = 20.0f;
+    const int read = 8;
+    LateralPlanner settled(steering);
+    LateralPlannerInput in = steering_input(v);
+    uint64_t capture_ns = 1'000'000'000ULL;
+    const auto frame = [&](LateralPlanner *planner, float curvature) {
+        return planner->update(turning_path(v, capture_ns += 50'000'000ULL, curvature), VehicleCanState{}, in);
+    };
+    for (int i = 0; i < 100; ++i) frame(&settled, 0.0f);
+
+    in.yaw_curvature = 0.007f / v;  // 센서가 0.4도/초 어긋났다
+    for (int i = 0; i < 20; ++i) EXPECT_EQ(frame(&settled, 0.0f).psis[read], 0.0f) << i;
+    in.yaw_curvature = 0.0f;
+
+    in.measured_curvature = 1.0f / (v * v);
+    for (int i = 0; i < 2; ++i) EXPECT_EQ(frame(&settled, 0.0f).psis[read], 0.0f) << i;
+    const LateralTarget turned = frame(&settled, 0.0f);
+    EXPECT_LT(turned.psis[read], -1e-3f) << "이제 차가 오른쪽으로 돌았다";
+    EXPECT_NEAR(turned.curvatures[0], 0.25f / 1.5f * in.measured_curvature, 1e-6f) << "곡률 변화의 1/4만 따라간다";
+    in.measured_curvature = 0.0f;
+    for (int i = 0; i < 100; ++i) frame(&settled, 0.0f);
+
+    for (const auto &[jump, blended] : {std::make_pair(0.45f, true), {0.55f, false}, {-0.55f, false}}) {
+        const LateralTarget r = frame(&settled, jump / (v * v));
+        const float drawn = jump / v * model_t_idx(read);
+        EXPECT_NEAR(r.psis[read], blended ? 0.33f * drawn : drawn, 0.02f * std::fabs(drawn)) << jump;
+        for (int i = 0; i < 100; ++i) frame(&settled, 0.0f);
+    }
+}
+
+// 깨진 프레임 하나는 다음 프레임에 남지 않는다. 방향각이나 지금 요레이트가 유한하지 않거나 터무니없으면 섞지 않는다.
+TEST(LateralPlanner, ActionModeForgetsABrokenPath) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    const float v = 20.0f, curvature = 0.001f;
+    LateralPlannerInput in = steering_input(v);
+    in.yaw_curvature = in.measured_curvature = in.desired_curvature = curvature;
+    for (const float value : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 1e6f}) {
+        for (int at = 0; at < kTrajectorySize; ++at) {
+            for (const bool rate : {false, true}) {
+                LateralPlanner planner(steering);
+                for (int i = 0; i < 110; ++i) {
+                    ModelState model = turning_path(v, 1'000'000'000ULL + 50'000'000ULL * i, curvature);
+                    if (i == 100) (rate ? model.plan_yaw_rate : model.plan_yaw)[at] = value;
+                    const LateralTarget r = planner.update(model, VehicleCanState{}, in);
+                    if (i == 100) continue;
+                    // 계획은 1초 앞까지 읽는다
+                    for (int k = 0; k <= 10; ++k)
+                        ASSERT_NEAR(r.psis[k], curvature * v * model_t_idx(k), 1e-4f) << value << " " << at << " " << i;
+                    ASSERT_NEAR(r.curvatures[0], curvature, 1e-5f) << value << " " << at << " " << i;
+                }
+            }
+        }
+    }
+}
+
+// Action 모드는 모델의 action(횡가속)을 상류처럼 max(2.5, v)²로 나눈 곡률로 조향한다. laneless_mode는 보지 않고, 어느
+// 시각에서 읽어도 그 곡률이다.
+TEST(LateralPlanner, ActionModeSteersByTheModelsAction) {
+    for (const bool laneless : {false, true}) {
+        SteeringParams steering;
+        steering.action_mode = true;
+        steering.laneless_mode = laneless;
+        for (const float v : {0.5f, 2.0f, 8.0f, 30.0f}) {
+            LateralPlanner planner(steering);
+            ModelState model = clear_lane(v);
+            const float action = 0.3f * std::min(1.0f, std::pow(std::max(v, 2.5f) / 5.0f, 2.0f));
+            model.action_lat_accel = action;
+            const LateralTarget r = planner.update(model, VehicleCanState{}, steering_input(v));
+            ASSERT_TRUE(r.valid && r.mpc_solution_valid && r.uses_model_path && r.uses_action);
+            const float expected = action / std::pow(std::max(v, 2.5f), 2.0f);
+            for (const float read : {0.35f, 0.68f, 1.2f})
+                EXPECT_NEAR(lag_adjusted_curvature(r, v, 0.0f, read), expected, 1e-5f * std::max(1.0f, expected)) << v;
+            EXPECT_EQ(r.model_path_share, 1.0f);
+        }
+    }
+}
+
+// action이 없거나 깨지면 모델 경로로 조향하고, 경로가 내는 요청에서 정한 폭(0.35 m/s²와 그 요청의 10 %, 18 km/h
+// 아래에서는 더 좁다)보다 멀리 벗어나지 못한다. 끄면 action을 읽지 않는다.
+TEST(LateralPlanner, ActionStaysNearThePlan) {
+    const float v = 20.0f, curvature = 0.001f;
+    SteeringParams on, off;
+    on.action_mode = true;
+    off.laneless_mode = true;
+    const auto request = [&](const SteeringParams &steering, float action, LateralTarget *target = nullptr) {
+        LateralPlanner planner(steering);
+        ModelState model = turning_path(v, 1'000'000'000ULL, curvature);
+        model.action_lat_accel = action;
+        const LateralTarget r = planner.update(model, VehicleCanState{}, steering_input(v));
+        if (target) *target = r;
+        return lag_adjusted_curvature(r, v, 0.05f, 0.6f) * v * v;
+    };
+    const float path = curvature * v * v;
+    for (const float broken : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                               -std::numeric_limits<float>::infinity()}) {
+        LateralTarget r;
+        EXPECT_NEAR(request(on, broken, &r), path, 1e-4f);
+        EXPECT_FALSE(r.uses_action);
+    }
+    const float limit = 0.35f + 0.1f * path;
+    EXPECT_NEAR(request(on, 1e30f), path + limit, 1e-4f);
+    EXPECT_NEAR(request(on, -5.0f), path - limit, 1e-4f);
+    EXPECT_NEAR(request(on, path + 0.3f), path + 0.3f, 1e-4f);
+    LateralTarget plain;
+    EXPECT_NEAR(request(off, path + 0.3f, &plain), path, 1e-4f);
+    EXPECT_FALSE(plain.uses_action);
+    // 경로가 깨졌으면 action도 쓰지 않는다: 어긋남을 잴 기준이 없다
+    LateralPlanner planner(on);
+    ModelState model = turning_path(v, 1'000'000'000ULL, std::numeric_limits<float>::quiet_NaN());
+    model.action_lat_accel = 0.1f;
+    EXPECT_FALSE(planner.update(model, VehicleCanState{}, steering_input(v)).uses_action);
+}
+
+// Action 모드도 30 km/h 위에서 3초를 조용히 달리면 플랜트의 역이 토크를 내고, 연이은 action은 섞인다. 끄면 바로 예전
+// 모드의 계획이다.
+TEST(LateralPlanner, ActionModeUsesTheInverseAndBlendsFrames) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    const float v = 20.0f;
+    LateralPlanner planner(steering);
+    LateralTarget r;
+    const auto frame = [&](int i, float action) {
+        ModelState model = turning_path(v, 1'000'000'000ULL + 50'000'000ULL * i, 0.0f);
+        model.action_lat_accel = action;
+        r = planner.update(model, VehicleCanState{}, steering_input(v));
+        return lag_adjusted_curvature(r, v, 0.05f, 0.5f) * v * v;
+    };
+    for (int i = 0; i < 90; ++i) frame(i, 0.0f);
+    EXPECT_EQ(r.inverse_torque_share, 1.0f);
+    const float mixed = frame(90, 0.3f);
+    EXPECT_GT(mixed, 0.05f);
+    EXPECT_LT(mixed, 0.25f) << "지난 계획과 섞는다";
+    for (const bool laneless : {true, false}) {
+        SteeringParams then;
+        then.laneless_mode = laneless;
+        planner.update_params(then);
+        frame(91 + laneless, 0.3f);
+        EXPECT_FALSE(r.uses_action);
+        planner.update_params(steering);
+        frame(93 + laneless, 0.3f);
+        EXPECT_TRUE(r.uses_action);
+    }
+}
+
+// action이 0.5초 넘게 폭에 걸려 있으면 틀린 것으로 보고 경로로 조향하며, 1초 동안 맞아야 돌아온다. 짧은 어긋남은
+// 폭까지만 쓰고, 그만큼 맞아야 잊는다: 맞는 프레임 하나가 다 지우면 오가며 틀리는 action은 끝내 걸리지 않는다.
+TEST(LateralPlanner, ActionThatStaysFarFromThePlanIsDropped) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    const float v = 20.0f;
+    struct Driven {
+        LateralPlanner planner;
+        float v;
+        int i = 0;
+        bool uses_action(float action) {
+            ModelState model = turning_path(v, 1'000'000'000ULL + 50'000'000ULL * i++, 0.0f);
+            model.action_lat_accel = action;
+            return planner.update(model, VehicleCanState{}, steering_input(v)).uses_action;
+        }
+    };
+    for (const float wrong : {3.0f, -3.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        Driven car{LateralPlanner(steering), v};
+        for (int round = 0; round < 2; ++round) {
+            for (int k = 0; k < 9; ++k) EXPECT_EQ(car.uses_action(wrong), std::isfinite(wrong)) << k;
+            for (int k = 0; k < 9; ++k) EXPECT_TRUE(car.uses_action(0.1f)) << "0.45초의 어긋남은 그만큼 맞으면 잊는다";
+        }
+        for (int k = 0; k < 9; ++k) EXPECT_EQ(car.uses_action(wrong), std::isfinite(wrong)) << k;
+        EXPECT_TRUE(car.uses_action(0.1f));
+        for (int k = 0; k < 40; ++k) EXPECT_EQ(car.uses_action(wrong), std::isfinite(wrong) && k < 1) << k;
+        for (int k = 0; k < 19; ++k) EXPECT_FALSE(car.uses_action(0.1f)) << k;
+        EXPECT_TRUE(car.uses_action(0.1f));
+    }
+    // 1 Hz로 오가는 action은 영을 지날 때마다 한두 프레임은 맞는다
+    Driven swings{LateralPlanner(steering), v};
+    int used = 0;
+    for (int k = 0; k < 400; ++k)
+        used += swings.uses_action(static_cast<float>(1.5 * std::sin(6.283 * k * 0.05 + 0.3))) && k >= 60;
+    EXPECT_EQ(used, 0);
+}
+
+// 18 km/h 아래에서는 곧은 길의 폭이 속도의 제곱으로 준다(같은 횡가속이 큰 조향각이다): 2.5 m/s 밑에서 0.09 m/s²
+TEST(LateralPlanner, ActionLimitTightensAtLowSpeed) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    for (const auto &[v, limit] : {std::make_pair(1.0f, 0.0875f),
+                                   {2.0f, 0.0875f},
+                                   {2.5f, 0.0875f},
+                                   {3.5f, 0.1715f},
+                                   {5.0f, 0.35f},
+                                   {12.0f, 0.35f}}) {
+        for (const float side : {-1.0f, 1.0f}) {
+            LateralPlanner planner(steering);
+            ModelState model = clear_lane(v);
+            model.action_lat_accel = side * 5.0f;
+            const LateralTarget r = planner.update(model, VehicleCanState{}, steering_input(v));
+            const float speed = std::max(v, 2.5f);
+            EXPECT_NEAR(lag_adjusted_curvature(r, v, 0.0f, 0.68f) * speed * speed, side * limit, 1e-4f) << v;
+        }
+    }
+}
+
+// 경로의 요청은 0.68초 앞에서 읽는다: 그 앞에서만 굽은 경로는 폭을 옮기지 않는다.
+TEST(LateralPlanner, ActionLimitReadsThePathWhereTheCarWill) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    const float v = 20.0f;
+    LateralPlanner planner(steering);
+    ModelState model = turning_path(v, 1'000'000'000ULL, 0.0f);
+    for (int i = 0; i < kTrajectorySize; ++i)
+        model.plan_yaw[i] = model_t_idx(i) > 0.5f ? 0.02f * std::min(1.0f, (model_t_idx(i) - 0.5f) / 0.12f) : 0.0f;
+    model.action_lat_accel = 5.0f;
+    const LateralTarget r = planner.update(model, VehicleCanState{}, steering_input(v));
+    const float path = 2.0f * 0.02f / (v * 0.68f) * v * v;
+    EXPECT_NEAR(lag_adjusted_curvature(r, v, 0.0f, 0.5f) * v * v, path + 0.35f + 0.1f * path, 0.01f);
+}
+
+// 왼쪽 포켓에서 섞는 차선 경로에는 플랜트 역의 덜 앞서 읽기와 섞기가 닿지 않는다: 차선 경로만 따르는 동안은 action이
+// 없는 Action 모드도 Laneless 모드와 같은 경로를 같은 시각에 읽고, 토크만 역이 낸다.
+TEST(LateralPlanner, ActionModeLeavesThePocketPathAlone) {
+    SteeringParams laneless, action;
+    laneless.laneless_mode = true;
+    action.action_mode = true;
+    LateralPlanner plain(laneless), inverse(action);
+    const LateralPlannerInput in = steering_input(kSplitSpeedMps);
+    uint64_t capture_ns = 1'000'000'000ULL;
+    LateralTarget a, b;
+    const auto frame = [&](double s) {
+        ModelState model = split_road_at(s, -1, 0.05f, 0.9f);
+        model.capture_timestamp_ns = capture_ns += 50'000'000ULL;
+        a = plain.update(model, VehicleCanState{}, in);
+        b = inverse.update(model, VehicleCanState{}, in);
+    };
+    for (int i = 0; i < 100; ++i) frame(0.0);
+    EXPECT_EQ(b.inverse_torque_share, 1.0f);
+    EXPECT_NEAR(b.read_earlier_s, 0.13f, 1e-6f);
+    for (double s = 0.0; s <= kSplitTaperEndM; s += kSplitSpeedMps * 0.05) frame(s);
+    ASSERT_EQ(b.model_path_share, 0.0f);
+    EXPECT_EQ(b.inverse_torque_share, 1.0f);
+    EXPECT_EQ(b.read_earlier_s, 0.0f);
+    for (int k = 0; k < kLateralControlN; ++k) {
+        EXPECT_EQ(a.psis[k], b.psis[k]) << k;
+        EXPECT_EQ(a.curvatures[k], b.curvatures[k]) << k;
+    }
+}
+
+// 왼쪽 포켓 옆의 Action 모드: 모델 경로가 포켓으로 가도 action의 한계와 대신할 길은 Laneless 모드처럼 차선 경로를 섞은
+// 길이다. 직진 차로를 지키는 action은 걸리지 않고, action이 없거나 포켓으로 가면 직진 차로에서 한계만큼만 벗어난다.
+TEST(LateralPlanner, ActionModeKeepsTheThroughLaneBesideALeftPocket) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    const float v_sq = kSplitSpeedMps * kSplitSpeedMps;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const float action : {0.1f, 0.0f, -2.0f, nan}) {
+        LateralPlanner planner(steering);
+        LateralTarget r;
+        int steered = 0, frames = 0;
+        for (double s = 0.0; s <= kSplitTaperEndM; s += kSplitSpeedMps * 0.05, ++frames) {
+            ModelState model = split_road_at(s, -1, 0.05f, 0.9f);
+            const float pull = s < kSplitTaperStartM ? 0.0f : -0.06f;  // 갈라지면 경로가 포켓으로 돈다(1.1 m/s²)
+            for (int i = 0; i < kTrajectorySize; ++i) {
+                model.plan_yaw[i] = pull * model_t_idx(i);
+                model.plan_yaw_rate[i] = pull;
+            }
+            model.action_lat_accel = action;
+            r = planner.update(model, VehicleCanState{}, steering_input(kSplitSpeedMps));
+            steered += r.uses_action;
+        }
+        EXPECT_FLOAT_EQ(r.lane_d_prob, 1.0f) << action;
+        const float request = desired_curvature(r) * v_sq;
+        if (std::fabs(action) < 1.0f) {
+            EXPECT_EQ(steered, frames) << action;
+            EXPECT_EQ(r.model_path_share, 1.0f);
+            EXPECT_NEAR(request, action, 1e-3f) << action;
+        } else {
+            EXPECT_LT(steered, std::isnan(action) ? 1 : 20) << "내내 포켓으로 가려 하면 차선을 섞은 길이 대신한다";
+            EXPECT_NEAR(request, 0.0f, 0.05f) << action;
+        }
+    }
+}
+
+// 왼쪽 포켓에서 차선 풀이가 실패해도(깨진 차선 점) 멀쩡한 action은 계속 조향한다
+TEST(LateralPlanner, ActionModeSurvivesAFailedLaneSolveBesideAPocket) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    LateralPlanner planner(steering);
+    int failed = 0;
+    for (double s = 0.0; s <= kSplitTaperEndM; s += kSplitSpeedMps * 0.05) {
+        ModelState model = split_road_at(s, -1, 0.05f, 0.9f);
+        model.action_lat_accel = 0.0f;
+        const bool broken = s > 0.5 * (kSplitTaperStartM + kSplitTaperEndM) && failed == 0;
+        if (broken) model.lanes[1][10].y = std::numeric_limits<float>::infinity();
+        const LateralTarget r = planner.update(model, VehicleCanState{}, steering_input(kSplitSpeedMps));
+        ASSERT_TRUE(r.uses_action) << s;
+        if (broken) failed += r.lane_d_prob == 0.0f;
+    }
+    EXPECT_EQ(failed, 1) << "풀이가 실패하지 않았으면 이 시험은 아무것도 보지 않는다";
+}
+
+// 끄면 모델의 action이 무엇이든 계획은 한 비트도 바뀌지 않고, 플랜트의 역은 차로 유지 법칙의 몫만 낸다
+TEST(LateralPlanner, WithoutActionModeTheActionIsIgnored) {
+    for (const bool laneless : {false, true}) {
+        SteeringParams steering;
+        steering.laneless_mode = laneless;
+        steering.lane_keeping_law = true;
+        LateralPlanner without(steering), with(steering);
+        for (int i = 0; i < 200; ++i) {
+            ModelState model = split_road_at(i < 100 ? 0.0 : (i - 100) * kSplitSpeedMps * 0.05, -1, 0.05f, 0.9f);
+            model.capture_timestamp_ns = 1'000'000'000ULL + 50'000'000ULL * i;
+            const LateralTarget a = without.update(model, VehicleCanState{}, steering_input(kSplitSpeedMps));
+            model.action_lat_accel = i % 7 ? 0.3f : 1e30f;
+            model.action_accel = -2.0f;
+            const LateralTarget b = with.update(model, VehicleCanState{}, steering_input(kSplitSpeedMps));
+            ASSERT_EQ(b.inverse_torque_share, b.lane_keeping_share) << i;
+            ASSERT_EQ(b.read_earlier_s, 0.0f) << i;
+            ASSERT_FALSE(b.uses_action) << i;
+            ASSERT_EQ(a.lane_keeping_curvature, b.lane_keeping_curvature) << i;
+            ASSERT_TRUE(std::equal(a.psis, a.psis + kLateralControlN, b.psis)) << i;
+            ASSERT_TRUE(std::equal(a.curvatures, a.curvatures + kLateralControlN, b.curvatures)) << i;
+        }
+    }
+}
+
 // 시속 7.2 km로 구르는 차(곡률 curvature)의 프레임. 계획은 그 곡률로 reach_m까지 가고, 두 선(확률 prob)의 가운데는
 // 차에서 middle_y만큼 오른쪽이다.
 constexpr float kCreepMps = 2.0f;
@@ -1241,6 +1695,7 @@ struct Creep {
     LateralPlanner planner;
     LateralPlannerInput in = steering_input(kCreepMps);
     uint64_t capture_ns = 1'000'000'000ULL;
+    float action_lat_accel = std::numeric_limits<float>::quiet_NaN();
     VehicleCanState vehicle{};
     float plan_curvature;   // 계획이 도는 곡률. 차는 in.measured_curvature로 돈다
     float lane_curvature = 0.0f;
@@ -1254,6 +1709,7 @@ struct Creep {
     LateralTarget frame(float reach_m, float prob, float middle_y = 0.0f) {
         ModelState model = straight_lane(kCreepMps, prob);
         model.capture_timestamp_ns = capture_ns += 50'000'000ULL;
+        model.action_lat_accel = action_lat_accel;
         const float curvature = plan_curvature, ahead = static_cast<float>(kCameraAheadM);
         const float stray_yaw = reach_m < 5.0f ? short_yaw : 0.0f, stray_y = reach_m < 5.0f ? short_y : 0.0f;
         for (int i = 0; i < kTrajectorySize; ++i) {
@@ -1321,27 +1777,31 @@ TEST(LateralPlanner, LanelessFollowsClearLanesWhileThePlanIsShort) {
 // 차로 가운데에서 떨어져 가던 길(주차된 차를 비켜 간다)이나 깜빡이를 켜고 꺾기 시작한 길에서는 선이 또렷해도 차로
 // 가운데로 되돌아가지 않고 가던 길을 이어 간다.
 TEST(LateralPlanner, ShortPlansDoNotBringTheCarBackToALaneItWasLeaving) {
-    SteeringParams steering;
-    steering.laneless_mode = true;
-    for (const float middle_y : {0.4f, 0.8f}) {
-        Creep parked_car(steering);
-        parked_car.frames(20, 20.0f, 0.95f, middle_y);
-        for (int i = 0; i < 40; ++i) {
-            const LateralTarget r = parked_car.frame(3.0f, 0.95f, middle_y);
-            ASSERT_TRUE(r.steers_without_plan) << i;
-            ASSERT_EQ(r.model_path_share, 1.0f) << i;
-            ASSERT_NEAR(creep_request(r), 0.0f, 1e-4f) << i << ": 가운데는 오른쪽이다";
+    std::vector<SteeringParams> modes(1);
+    modes[0].laneless_mode = true;
+    modes.push_back({});
+    modes[1].action_mode = true;
+    for (const SteeringParams &steering : modes) {
+        for (const float middle_y : {0.4f, 0.8f}) {
+            Creep parked_car(steering);
+            parked_car.frames(20, 20.0f, 0.95f, middle_y);
+            for (int i = 0; i < 40; ++i) {
+                const LateralTarget r = parked_car.frame(3.0f, 0.95f, middle_y);
+                ASSERT_TRUE(r.steers_without_plan) << i;
+                ASSERT_EQ(r.model_path_share, 1.0f) << i;
+                ASSERT_NEAR(creep_request(r), 0.0f, 1e-4f) << i << ": 가운데는 오른쪽이다";
+            }
         }
-    }
-    const float curvature = 0.012f;  // 핸들 32도: 5 m 앞에서도 차로 가운데와 0.3 m가 안 된다
-    for (const bool signal : {false, true}) {
-        Creep turning_in(steering, curvature);
-        turning_in.vehicle.right_blinker = signal;
-        turning_in.frames(20, 20.0f, 0.95f);
-        const LateralTarget r = turning_in.frames(10, 3.0f, 0.95f);
-        EXPECT_TRUE(r.steers_without_plan);
-        EXPECT_EQ(r.model_path_share, signal ? 1.0f : 0.0f);
-        if (signal) EXPECT_NEAR(creep_request(r), curvature, 0.1f * curvature);
+        const float curvature = 0.012f;  // 핸들 32도: 5 m 앞에서도 차로 가운데와 0.3 m가 안 된다
+        for (const bool signal : {false, true}) {
+            Creep turning_in(steering, curvature);
+            turning_in.vehicle.right_blinker = signal;
+            turning_in.frames(20, 20.0f, 0.95f);
+            const LateralTarget r = turning_in.frames(10, 3.0f, 0.95f);
+            EXPECT_TRUE(r.steers_without_plan);
+            EXPECT_EQ(r.model_path_share, signal ? 1.0f : 0.0f);
+            if (signal) EXPECT_NEAR(creep_request(r), curvature, 0.1f * curvature);
+        }
     }
 }
 
@@ -1509,6 +1969,61 @@ TEST(LateralPlanner, LaneModeKeepsTheLanesWhileThePlanIsShort) {
         const LateralTarget r = bend.frame(3.0f, 0.5f), same = long_plan.frame(20.0f, 0.5f);
         ASSERT_TRUE(r.steers_without_plan && !r.uses_model_path) << i;
         ASSERT_NEAR(creep_request(r), creep_request(same), 0.05f * curvature) << i;
+    }
+}
+
+// Action 모드도 계획이 짧은 동안은 action이 아니라 기억한 길로 간다: 그때의 action은 서려는 것이다
+TEST(LateralPlanner, ActionModeRemembersThePathToo) {
+    const float curvature = 0.03f;
+    SteeringParams steering;
+    steering.action_mode = true;
+    Creep creep(steering, curvature);
+    creep.action_lat_accel = curvature * 2.5f * 2.5f;  // action은 2.5 m/s 밑의 속도를 2.5로 본다
+    ASSERT_TRUE(creep.frames(20, 20.0f, 0.0f).uses_action);
+    creep.action_lat_accel = 0.0f;
+    for (int i = 0; i < 20; ++i) {
+        const LateralTarget r = creep.frame(3.0f, 0.0f);
+        ASSERT_TRUE(r.steers_without_plan) << i;
+        ASSERT_FALSE(r.uses_action) << i;
+        ASSERT_NEAR(creep_request(r), curvature, 0.1f * curvature) << i;
+    }
+    creep.action_lat_accel = curvature * 2.5f * 2.5f;
+    EXPECT_TRUE(creep.frames(12, 20.0f, 0.0f).uses_action);
+}
+
+// Action 모드에서도 계획이 짧은 동안 운전자가 깜빡이 없이 오른쪽으로 돌려 나가면 0.3초 안에 놓는다. 손이 없으면
+// 차선이든 기억한 길이든 끝까지 따라간다.
+TEST(LateralPlanner, ActionModeLetsADriverTurnAwayWhileThePlanIsShort) {
+    SteeringParams steering;
+    steering.action_mode = true;
+    for (const float lanes : {0.95f, 0.0f}) {
+        for (const int hand : {0, 120, 300}) {
+            Creep creep(steering);
+            creep.action_lat_accel = 0.0f;
+            creep.frames(30, 20.0f, lanes);
+            creep.frames(10, 3.0f, lanes);
+            int steered = 0, against = 0;
+            float side = 0.0f, heading = 0.0f, turning = 0.0f;
+            for (int i = 0; i < 80; ++i) {
+                turning = std::min(0.06f, turning + 0.004f);
+                heading += turning * kCreepMps * 0.05f;
+                side += heading * kCreepMps * 0.05f;
+                creep.in.measured_curvature = creep.in.yaw_curvature = turning;
+                creep.vehicle.driver_torque = -hand;
+                const LateralTarget r = creep.frame(3.0f, lanes, -side);
+                const float request = creep_request(r);
+                ASSERT_FALSE(r.steers_without_plan && r.uses_action) << i;
+                steered += r.steers_without_plan;
+                against += r.steers_without_plan && request < turning - 0.0075f;
+                creep.in.desired_curvature = r.steers_without_plan ? request : turning;
+            }
+            if (hand == 0) {
+                EXPECT_GT(against, 20) << lanes << ": 손이 없으면 길로 되돌린다";
+            } else {
+                EXPECT_LE(against, 6) << lanes << " " << hand;
+                EXPECT_LT(steered, 20) << lanes << " " << hand;
+            }
+        }
     }
 }
 

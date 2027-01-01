@@ -80,6 +80,7 @@ VEHICLE_TAB: Dict[str, Any] = {
 #   조향이 동작하지 않아 버튼을 보내지 않는다(controls_ready, pace_buttons).
 STEERING_OFF = when("enabled", False, "steering_off")
 LANELESS = when("laneless_mode", True, "laneless")
+ACTION = when("action_mode", True, "action")  # Action 모드는 laneless_mode를 보지 않는다
 LEARNING = ("auto", "manual")  # 학습기 스위치: 켜면 자동 학습(학습값), 끄면 수동(수동값)
 CRUISE_OFF = (when("enabled", False, "cruise_off"), when("enabled", False, "steering_off_cruise", group="steering"))
 
@@ -108,11 +109,12 @@ PARAM_METADATA: Dict[str, Dict[str, Dict[str, Any]]] = {
                                           unused=(STEERING_OFF,)),
         "angle_offset_deg": number("vehicle_model", "°", 0.01, -10, 10, tab="vehicle", learned=True),
         "lane_path_weight": number("lane_position", "", 0.1, 0.5, 10, unused=(STEERING_OFF,)),
-        "lane_keeping_law": toggle("lane_position", unused=(STEERING_OFF, LANELESS)),
+        "lane_keeping_law": toggle("lane_position", unused=(STEERING_OFF, ACTION, LANELESS)),
         "lane_split_anchor": toggle("lane_position", unused=(STEERING_OFF,)),
         "min_steer_speed_mps": number("basics", "m/s", 0.1, 0.5, 20, unused=(STEERING_OFF,)),
         "path_read_lead_s": number("basics", "s", 0.01, 0, 0.5, unused=(STEERING_OFF,)),
-        "laneless_mode": toggle("path_mode"),
+        "laneless_mode": toggle("path_mode", unused=(ACTION,)),
+        "action_mode": toggle("path_mode"),
     },
     "adaptive_cruise": {
         "enabled": toggle("cruise", unused=CRUISE_OFF[1:]),

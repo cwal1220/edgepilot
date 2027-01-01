@@ -63,8 +63,8 @@ public:
         float path_delay_s = 0.0f;  // 상류 lat_delay. torque_compare_delay가 0일 때 이만큼 전의 요청과 비교한다
         float yaw_rate_rad_s = 0.0f;
         bool yaw_rate_valid = false;
-        // 차로 유지 법칙이 조향하는 몫(LateralTarget::lane_keeping_share). 이만큼의 토크를 inverse_torque가 낸다.
-        float lane_keeping_share = 0.0f;
+        // 토크를 inverse_torque가 내는 몫(LateralTarget::inverse_torque_share)
+        float inverse_share = 0.0f;
         LiveLateralParams live{};
     };
 

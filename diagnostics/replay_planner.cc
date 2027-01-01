@@ -3,7 +3,8 @@
 // 사용: replay_planner [--laneless|--lane] [--exact] [--vehicle] [--steering s.json]
 //                      <out.csv> <events.bin...>
 //   --exact     계획과 지연 보정 곡률을 %a(비트 그대로)로 쓴다. 리팩토링 전후 출력이 비트 단위로 같은지
-//               비교할 때 쓴다. blinker_request, model_path_share, 갈라짐 붙이기와 차로 유지 법칙의 필드는 없다.
+//               비교할 때 쓴다. blinker_request, model_path_share, steers_without_plan, uses_action,
+//               inverse_torque_share, 갈라짐 붙이기와 차로 유지 법칙의 필드는 없다.
 // 지연 보정 곡률(des_replay)은 controlsd처럼 plan 나이를 촬영 시각부터 재고(modeld 지연 포함), 녹화된
 // LearnerState의 경로 지연(lagd를 쓰고 있었으면 그 추정)에 읽기 앞섬(path_read_lead)을 더한 값과 롤을 쓴다.
 // 경로 지연이 없는 예전 녹화는 steer_actuator_delay를 쓴다.
@@ -97,6 +98,7 @@ int main(int argc, char **argv) {
     }
     if (force_laneless) steering.laneless_mode = true;
     if (force_lane) steering.laneless_mode = false;
+    if (force_laneless || force_lane) steering.action_mode = false;
     LateralPlanner planner(steering);
 
     VehicleCanState vehicle{};  // --vehicle이 아니면 깜빡이·개입 없음
@@ -161,7 +163,7 @@ int main(int argc, char **argv) {
                     ? static_cast<float>(static_cast<double>(ms.model_timestamp_ns - ms.capture_timestamp_ns) * 1e-9)
                     : 0.0f;
             const float delay_s = (plan_delay_s > 0.0f ? plan_delay_s : steering.steer_actuator_delay) +
-                                  path_read_lead(t, v, steering.path_read_lead_s);
+                                  path_read_lead(t, v, steering.path_read_lead_s) - t.read_earlier_s;
             float des = prev_des;
             for (int tick = 0; tick < 5; ++tick) {
                 des = lag_adjusted_desired_curvature(t, v, capture_age_s + 0.01f * tick, delay_s, prev_des, roll_rad);

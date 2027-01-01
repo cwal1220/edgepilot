@@ -31,7 +31,7 @@ import numpy as np
 import recording_reader as rr
 
 # ControlState::hud_flags 비트(src/common/ipc_messages.h kHudFlag*)
-HUD_LANELESS = 1 << 0
+HUD_LANELESS = 1 << 0  # Action 모드에서도 켜진다
 HUD_SOFT_DISABLING = 1 << 2
 HUD_STEER_SATURATED = 1 << 3
 HUD_LANE_CHANGE_PENDING = 1 << 4
@@ -39,6 +39,7 @@ HUD_LANE_CHANGING = 1 << 5
 HUD_STEER_PAUSED = 1 << 7
 HUD_STEER_PAUSED_BY_DRIVER = 1 << 8
 HUD_STEERING_PRESSED = 1 << 13
+HUD_ACTION = 1 << 21
 CAN_REJECTED = 1 << 1  # CanRx 프레임 flags의 kCanFrameRejected: Panda가 막은 우리 송신
 LKAS11 = 832
 MDPS_BUS = 1
@@ -160,6 +161,8 @@ def summarize(route: Path) -> dict:
 
     entries = runs(laneless & steering)
     out["laneless_share"] = share(laneless & steering, steering)
+    # Action 모드에서 action이 조향한 몫. laneless_share에서 이것을 빼면 모델 경로가 조향한 몫이다.
+    out["action_share"] = share(((hud & HUD_ACTION) != 0) & steering, steering)
     out["laneless_entries_per_min"] = len(entries) / minutes(steering) if steering.any() else 0.0
 
     presses = press_episodes(c, t, steering, guard, laneless, dt)
@@ -222,7 +225,8 @@ def print_summary(s: dict) -> None:
     if s["not_steering_while_engaged"]:
         listed = ", ".join(f"{k} {v['count']}x {v['seconds']:.0f}s" for k, v in s["not_steering_while_engaged"].items())
         print(f"  engaged but not steering while moving: {listed}")
-    print(f"  laneless {s['laneless_share'] * 100:.1f}% of steering, {s['laneless_entries_per_min']:.2f}/min")
+    action = f" (the model's action {s['action_share'] * 100:.1f}%)" if s["action_share"] > 0 else ""
+    print(f"  laneless {s['laneless_share'] * 100:.1f}% of steering{action}, {s['laneless_entries_per_min']:.2f}/min")
     p = s["presses"]
     print(f"  driver presses {p['episodes']}; opposing without blinker/lane change {p['opposing_without_blinker']} "
           f"({p['opposing_per_hour']:.1f}/h, {p['opposing_in_laneless']} in laneless)")

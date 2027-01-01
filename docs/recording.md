@@ -215,7 +215,7 @@ Record header (16 B):
 | Type | Record | Payload |
 | ---: | --- | ---: |
 | 1, 2 | `CanRx` / `CanTx` | variable CAN batch |
-| 3 | `ModelState` | 2648 B |
+| 3 | `ModelState` | 2656 B |
 | 4 | `ControlState` | 240 B |
 | 5 | `PandaState` | 96 B |
 | 6 | `LearnerState` | 128 B |
@@ -268,9 +268,11 @@ Then one 40 B record per frame: `frame_id`, `capture_timestamp_ns`,
 ## Versions
 
 The version is `kRecordingVersion` in `src/recording/recording_format.h`. It
-changes with any recorded layout. The readers read versions 14 and 15
+changes with any recorded layout. The readers read versions 14 to 16
 (`kOldestReadableRecordingVersion`): version 15 (2026-12-02) only added the GPS
 record, type 9, so a version 14 route is a version 15 route without GPS.
+Version 16 (2027-01-01) only added the model's action, two floats at the end of
+`ModelState` (2648 B before); in an older route they read as NaN.
 
 The 33 routes kept from versions 5 to 13 were rewritten to version 14 on
 2026-10-19 by a one-off tool outside the repository
@@ -281,7 +283,7 @@ mount before version 7 (0 m, 1.22 m) and the calibration source before version
 
 ## Readers
 
-- `tools/model/recording_reader.py` reads versions 14 and 15. It checks each
+- `tools/model/recording_reader.py` reads versions 14 to 16. It checks each
   state payload's size against the struct, so a layout changed without a
   version bump fails instead of decoding garbage. `iter_states` reads the
   record types a tool asks for, one 60 s chunk at a time, into NumPy record

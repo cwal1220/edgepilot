@@ -155,7 +155,7 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     torque_in.yaw_rate_valid = yaw_rate_valid;
     torque_in.path_delay_s = plan_delay_s();
     torque_in.live = live;
-    torque_in.lane_keeping_share = target.lane_keeping_share;
+    torque_in.inverse_share = target.inverse_torque_share;
     if (steering) {
         steer(vehicle_state, torque_in, now_s, steering_pressed, curvature_limited, plan_curvature, &result);
     } else {
@@ -238,7 +238,7 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
                                              const LiveLateralParams &live, float *plan_curvature) {
     const SteeringParams &control_params = config_.steering_params;
     const auto read_delay = [&](const LateralTarget &t) {
-        return plan_delay_s() + path_read_lead(t, speed_mps, control_params.path_read_lead_s);
+        return plan_delay_s() + path_read_lead(t, speed_mps, control_params.path_read_lead_s) - t.read_earlier_s;
     };
     float requested_curvature =
         steering ? lag_adjusted_curvature(target, speed_mps, plan_age_s, read_delay(target))

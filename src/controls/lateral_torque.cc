@@ -188,11 +188,11 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     const float pid_torque = output_lat_accel / tuning.lat_accel_factor;
     float output_torque = pid_torque;
     // 끈 뒤에도 돌려주는 동안(몫이 남아 있는 동안)은 섞는다
-    const float share = in.lane_keeping_share;
-    if (params.lane_keeping_law || share > 0.0f) {
+    const float share = in.inverse_share;
+    if (params.lane_keeping_law || params.action_mode || share > 0.0f) {
         const float inverse = inverse_torque(in, actual_lat_accel, freeze_integrator, output_limit, pid_torque);
         output_torque += share * (inverse - pid_torque);
-        // PID는 자기 몫만큼만 스스로 적분한다. 법칙의 몫까지 적분하면 자신이 지우지 못하는 오차가 쌓인다
+        // PID는 자기 몫만큼만 스스로 적분한다. 역의 몫까지 적분하면 자신이 지우지 못하는 오차가 쌓인다
         if (share > 0.0f)
             i_ = clamp_float(
                 pid_i + (1.0f - share) * (i_ - pid_i) +
@@ -227,7 +227,7 @@ float TorqueController::inverse_torque(const Input &in, float actual_lat_accel, 
     const float correction = clamp_float(gains.kp * error, -gains.p_limit, gains.p_limit) + inverse_i_;
     const float torque = clamp_float((feedforward + correction) / plant, -limit, limit);
     // PID의 몫만큼 그 토크를 따라가, 넘겨받는 순간 토크가 뛰지 않는다
-    inverse_i_ = clamp_float(inverse_i_ + kDtCtrlF / (kInverseFollowS + kDtCtrlF) * (1.0f - in.lane_keeping_share) *
+    inverse_i_ = clamp_float(inverse_i_ + kDtCtrlF / (kInverseFollowS + kDtCtrlF) * (1.0f - in.inverse_share) *
                                               (pid_torque - torque) * plant,
                              -kInverseIntegralLimit, kInverseIntegralLimit);
     return torque;

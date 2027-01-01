@@ -59,9 +59,9 @@ traffic_convention  [1, 2]             float
 -> 12 outputs read by name (out_meta, out_pose, out_road_transform, out_lanes,
    out_lane_prob, out_road_edges, out_lead, out_lead_prob, out_hidden,
    out_plan_motion, out_plan_orient, out_desire_state), placed into the
-   [2576] layout by src/model/model_output_assembly.h; a build's other
-   outputs (out_desire_pred, out_wide_from_device, out_plan_std, out_action)
-   are not read
+   [2580] layout by src/model/model_output_assembly.h; out_action is read
+   where a build has it (Action mode), the other outputs
+   (out_desire_pred, out_wide_from_device, out_plan_std) are not
 ```
 
 This is the Smoked Cheddar graph (openpilot e170f08, 2026-11-24). The heads
@@ -108,7 +108,7 @@ Quantisation, against the same weights in fp32:
 | The plan's mean shift on the NPU, 160 frames | at most 0.0012 in raw plan values after the plan head's bias correction (0.44 before it) |
 | 24 sharp-turn samples, NPU against fp32 slope | pose yaw rate 0.994, plan yaw at 2 s 0.995, plan lateral acceleration at 1 s 1.001, Laneless command 0.985; no sample at the end of a U16 range in the pose or the plan up to 6 s |
 | Desire pulses, 34 samples | the pulsed desire's probability is 0.76 in fp32 and 0.75 on the NPU (they differ by 0.03 at most) |
-| `out_action`, which the runtime does not read | within 1.6 % of its scale per element; one element's mean is off by 0.27 % of its scale, past the model project's own limit, and the build was kept because nothing here reads it |
+| `out_action`, which only Action mode reads (not for this model) | within 1.6 % of its scale per element; one element's mean is off by 0.27 % of its scale, past the model project's own limit, and the build was kept because Lane and Laneless mode do not read it |
 
 - On the sharp-turn samples the plan yaw beyond 6 s, the lane lines and the
   road edges reach the end of their range on 3, 8 and 2 of the 24 samples.

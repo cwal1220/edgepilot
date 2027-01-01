@@ -21,7 +21,7 @@ LEARNER_STATE_MAX_AGE_S = 2.0  # controlsd는 약 20 Hz로 낸다
 LOCALIZATION_STATE_MAX_AGE_S = 2.0  # locationd는 약 10 Hz로 낸다
 RECORD_STATE_MAX_AGE_S = 2.0
 MANAGER_STATE_MAX_AGE_S = 3.0  # 매니저는 1초마다 낸다
-MODEL_STATE_SIZE = 2648
+MODEL_STATE_SIZE = 2656
 CONTROL_STATE_SIZE = 240
 CAMERA_JPEG_HEADER_SIZE = 48  # CameraJpegHeader. JPEG가 바로 뒤에 이어진다
 IMU_BATCH_SIZE = 656  # ImuBatch
@@ -48,7 +48,8 @@ CONTROL_FORMATS = {"timestamp_ns": "<Q", "gear": "<i", "cluster_speed_kph": "<f"
                    "steer_torque_limit": "<i"}
 # ipc_messages.h kHudFlag<이름>의 비트
 HUD_FLAG_BITS = {"Laneless": 0, "SoftDisabling": 2, "LaneChangePending": 4, "LaneChanging": 5, "LaneChangeRight": 6,
-                 "SteerPaused": 7, "BrakeLights": 9, "BlinkerRequestLeft": 18, "BlinkerRequestRight": 19}
+                 "SteerPaused": 7, "BrakeLights": 9, "BlinkerRequestLeft": 18, "BlinkerRequestRight": 19,
+                 "Action": 21}
 GEAR_PARK = 0  # car/can_frame.h kGearPark
 
 

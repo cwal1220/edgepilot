@@ -35,6 +35,8 @@ TEST(ModelOutputParser, Master) {
     raw[kLeadOffset + 1 * kLeadTrajLen * kLeadElementSize] = 7.0f;  // 2 s 뒤의 lead는 읽지 않는다
 
     raw[kDesireStateOffset + 3] = 5.0f;
+    raw[kActionOffset] = 0.7f;
+    raw[kActionOffset + 1] = -1.3f;
     for (int i = 0; i < 3; ++i) {
         raw[kPoseOffset + i] = 20.0f + i;
         raw[kPoseOffset + 6 + i] = std::log(0.05f);
@@ -55,6 +57,8 @@ TEST(ModelOutputParser, Master) {
     ASSERT_GT(parsed.meta.desire_state[3], parsed.meta.desire_state[0]);
     ASSERT_NEAR(parsed.meta.gas_press[1], 1.0f / (1.0f + std::exp(-2.0f)), 1e-6f);
     ASSERT_NEAR(parsed.meta.gas_press[0], 0.5f, 1e-6f) << "로짓 0은 확률 0.5";
+    ASSERT_EQ(parsed.action.lat_accel, 0.7f);
+    ASSERT_EQ(parsed.action.accel, -1.3f);
     ASSERT_NEAR(parsed.pose.trans[2], 22.0f, 1e-6f);
     ASSERT_NEAR(parsed.pose.trans_std[0], 0.05f, 1e-6f);
 }
@@ -213,7 +217,7 @@ TEST(ModelOutputParser, IgnoresTheUnreadBlocks) {
 
     std::vector<float> poisoned = raw;
     int unread = 0;
-    for (int i = 0; i < kModelOutputFloats - kOutputPadding; ++i) {
+    for (int i = 0; i < kActionOffset - kOutputPadding; ++i) {
         if (!unread_slot(i)) continue;
         poisoned[i] = (++unread % 2) ? 1.0e30f : NAN;
     }
@@ -228,14 +232,16 @@ TEST(ModelOutputParser, IgnoresTheUnreadBlocks) {
     EXPECT_NE(std::memcmp(&other.plan, &base.plan, bytes), 0);
 }
 
-// 헤드를 나눈 axmodel 출력을 모으면 2576 레이아웃에서 런타임이 읽는 모든 칸이 정확히 한 번씩 제자리에 온다. 각
+// 헤드를 나눈 axmodel 출력을 모으면 레이아웃에서 런타임이 읽는 모든 칸이 정확히 한 번씩 제자리에 온다. 각
 // 출력에 "가야 할 칸 번호"를 채워 확인한다. 읽지 않는 블록의 칸은 건드리지 않는다.
 TEST(ModelOutputParser, SplitOutputsReassembleLayout) {
     using namespace model_output_assembly;
     std::vector<float> raw(kModelOutputFloats, -1.0f);
     std::vector<int> hits(kModelOutputFloats, 0);
     int total = 0;
-    for (const Part &part : kParts) {
+    std::vector<Part> parts(std::begin(kParts), std::end(kParts));
+    parts.push_back(kActionPart);
+    for (const Part &part : parts) {
         std::vector<float> src(part.count);
         for (int i = 0; i < part.count; ++i) {
             int target = part.offset + i;
@@ -252,7 +258,11 @@ TEST(ModelOutputParser, SplitOutputsReassembleLayout) {
         total += part.count;
     }
     int unread = 0;
-    for (int i = 0; i < kModelOutputFloats - 2; ++i) {
+    for (int i = 0; i < kModelOutputFloats; ++i) {
+        if (i >= kActionOffset - kOutputPadding && i < kActionOffset) {
+            ASSERT_EQ(hits[i], 0) << "패딩 " << i;
+            continue;
+        }
         if (unread_slot(i)) {
             ++unread;
             ASSERT_EQ(hits[i], 0) << "칸 " << i;
@@ -262,7 +272,7 @@ TEST(ModelOutputParser, SplitOutputsReassembleLayout) {
         ASSERT_EQ(hits[i], 1) << "칸 " << i;
         ASSERT_EQ(raw[i], static_cast<float>(i)) << "칸 " << i;
     }
-    EXPECT_EQ(total + unread, kModelOutputFloats - 2) << "패딩 두 칸을 뺀 전부";
+    EXPECT_EQ(total + unread, kModelOutputFloats - kOutputPadding) << "패딩 두 칸을 뺀 전부";
     // plan yaw(knot 20, 열 11)는 방향 출력에서 온다
     EXPECT_EQ(raw[model_output_layout::kPlanOffset + 20 * 15 + 11],
               static_cast<float>(model_output_layout::kPlanOffset + 20 * 15 + 11));

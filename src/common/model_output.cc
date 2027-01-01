@@ -74,6 +74,8 @@ ParsedModelOutput ModelOutputParser::parse(const float *raw) {
     for (int i = 0; i < kMetaPressHorizons; ++i)
         output.meta.gas_press[i] = sigmoid(raw[kMetaOffset + kMetaGasPressIndex + i * kMetaPressStride]);
 
+    output.action = {raw[kActionOffset], raw[kActionOffset + 1]};
+
     const float *pose_src = raw + kPoseOffset;
     for (int i = 0; i < 3; ++i) {
         output.pose.trans[i] = pose_src[i];

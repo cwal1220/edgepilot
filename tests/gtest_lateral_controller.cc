@@ -1888,12 +1888,12 @@ TEST(LateralController, LaneKeepingRequestReplacesItsShare) {
             target.capture_timestamp_ns = 1'000'000'000ULL + 10'000'000ULL * static_cast<uint64_t>(plan_frame);
             if (frame == plan_frame) start = law;
             if (frame >= 100) {
-                target.lane_keeping_share = share;
+                target.lane_keeping_share = target.inverse_torque_share = share;
                 target.lane_keeping_curvature = plan_frame == 100 ? 0.0011f : 0.0009f;
             }
             const LateralControlOutput result = controller.update(replay_path(), target, vehicle, t, frame);
             const float request = target.lane_keeping_curvature;
-            target.lane_keeping_share = 0.0f;
+            target.lane_keeping_share = target.inverse_torque_share = 0.0f;
             const float mpc = mpc_only.update(replay_path(), target, vehicle, t, frame).desired_curvature;
             const float arrived = std::min(1.0f, static_cast<float>(frame - plan_frame + 1) / 5.0f);
             law = frame < 100 ? mpc : start + arrived * (request - start);
@@ -1905,7 +1905,7 @@ TEST(LateralController, LaneKeepingRequestReplacesItsShare) {
     stopped.wheel_speed_fl_kph = stopped.wheel_speed_fr_kph = 0.0f;
     stopped.wheel_speed_rl_kph = stopped.wheel_speed_rr_kph = 0.0f;
     LateralTarget target = replay_target();
-    target.lane_keeping_share = 1.0f;
+    target.lane_keeping_share = target.inverse_torque_share = 1.0f;
     target.lane_keeping_curvature = 0.01f;
     const LateralControlOutput result = idle.update(replay_path(), target, stopped, 1.0, 0);
     EXPECT_FALSE(result.lat_active);
@@ -1923,9 +1923,9 @@ TEST(LateralController, LaneKeepingShareReachesTheTorque) {
         TorqueController::Input in;
         in.active = true;
         in.yaw_rate_valid = true;
-        in.lane_keeping_share = 0.5f * static_cast<float>(law);
+        in.inverse_share = 0.5f * static_cast<float>(law);
         LateralTarget target = replay_target();
-        target.lane_keeping_share = 0.5f * static_cast<float>(law);
+        target.lane_keeping_share = target.inverse_torque_share = 0.5f * static_cast<float>(law);
         target.lane_keeping_curvature = 0.001f;
         double t = 1.0;
         for (int frame = 0; frame < 50; ++frame, t += 0.01) {
@@ -1938,6 +1938,64 @@ TEST(LateralController, LaneKeepingShareReachesTheTorque) {
         }
     }
     EXPECT_GT(std::fabs(torque[2] - torque[0]), 0.03f);
+}
+
+// 법칙 없이 Action 모드가 주는 몫(inverse_torque_share)만으로도 플랜트의 역이 토크를 낸다
+TEST(LateralController, InverseTorqueShareAloneReachesTheTorque) {
+    LateralControllerConfig config;
+    config.force_engaged = true;
+    config.steering_params.action_mode = true;
+    LateralController pid(config), inverse(config);
+    TorqueController same;
+    TorqueController::Input in;
+    in.active = in.yaw_rate_valid = true;
+    in.inverse_share = 1.0f;
+    LateralTarget target = replay_target();
+    target.uses_model_path = true;
+    target.model_path_share = 1.0f;
+    double t = 1.0;
+    float torque = 0.0f, pid_torque = 0.0f;
+    for (int frame = 0; frame < 50; ++frame, t += 0.01) {
+        target.inverse_torque_share = 0.0f;
+        pid_torque = pid.update(replay_path(), target, ready_vehicle(t), t, frame).normalized_output;
+        target.inverse_torque_share = 1.0f;
+        const LateralControlOutput result = inverse.update(replay_path(), target, ready_vehicle(t), t, frame);
+        torque = result.normalized_output;
+        in.speed_mps = result.control_speed_kph / 3.6f;
+        in.desired_curvature = result.desired_curvature;
+        same.update(in, config.steering_params);
+        ASSERT_NEAR(torque, same.normalized_output(), 0.01f) << frame;
+    }
+    EXPECT_GT(std::fabs(torque - pid_torque), 0.03f);
+}
+
+// 계획이 read_earlier_s를 주면 그만큼 덜 앞에서 읽는다. 토크의 몫(inverse_torque_share)만으로는 읽는 시각이 바뀌지
+// 않는다.
+TEST(LateralController, ReadEarlierShortensTheLookAhead) {
+    const float v = 60.0f / 3.6f;
+    for (const float earlier : {0.0f, 0.065f, 0.13f}) {
+        for (const float share : {0.0f, 0.5f, 1.0f}) {
+            LateralTarget target = replay_target();
+            target.uses_model_path = true;
+            target.model_path_share = 1.0f;
+            for (int i = 0; i < kLateralControlN; ++i) {
+                target.psis[i] = 0.02f * (1.0f - std::exp(-model_t_idx(i)));
+                target.curvatures[i] = 0.0f;
+            }
+            target.inverse_torque_share = share;
+            target.read_earlier_s = earlier;
+            LateralControllerConfig config;
+            config.force_engaged = true;
+            config.steering_params.path_read_lead_s = 0.2f;
+            LateralController controller(config);
+            const float read = controller.plan_delay_s() + path_read_lead(target, v, 0.2f) - earlier;
+            double t = 1.0;
+            float desired = 0.0f;
+            for (int frame = 0; frame < 100; ++frame, t += 0.01)
+                desired = controller.update(replay_path(), target, ready_vehicle(t), t, frame).desired_curvature;
+            EXPECT_NEAR(desired, lag_adjusted_curvature(target, v, 0.0f, read), 1e-6f) << earlier << " " << share;
+        }
+    }
 }
 
 }  // namespace

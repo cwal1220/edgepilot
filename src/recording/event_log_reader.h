@@ -5,8 +5,10 @@
 // 전원이 끊긴 마지막 청크)를 만나면 재동기화하지 않고 거기서 끝낸다: 타입이 범위 밖이거나 길이가
 // 1 MiB를 넘거나 레코드 머리·페이로드가 모자라면 truncated()가 참이다.
 
+#include "common/ipc_messages.h"
 #include "recording/recording_format.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -63,7 +65,16 @@ private:
     long long truncated_at_ = -1;
 };
 
-// 고정 크기 상태 레코드(ModelState·ControlState·PandaState·LearnerState·LocalizationState)를 out에 옮긴다. 크기가 다르면 false.
+// v16에서 더한 action 앞까지가 v14·v15의 ModelState다. 없는 action은 NaN으로 읽는다.
+inline bool read_record(const std::vector<char> &payload, ModelState *out) {
+    constexpr size_t kBeforeAction = offsetof(ModelState, action_lat_accel);
+    if (payload.size() != sizeof(ModelState) && payload.size() != kBeforeAction) return false;
+    *out = ModelState();
+    std::memcpy(out, payload.data(), payload.size());
+    return true;
+}
+
+// 고정 크기 상태 레코드(ControlState·PandaState·LearnerState·LocalizationState)를 out에 옮긴다. 크기가 다르면 false.
 template <typename T>
 bool read_record(const std::vector<char> &payload, T *out) {
     if (payload.size() != sizeof(T)) return false;

@@ -33,6 +33,9 @@ ModelState fill_model_state(const ParsedModelOutput &parsed, const OnlineCalibra
     for (int i = 0; i < kDesireLen; ++i) state.desire_state[i] = parsed.meta.desire_state[i];
     for (int i = 0; i < kMetaPressHorizons; ++i) state.gas_press_probs[i] = parsed.meta.gas_press[i];
 
+    state.action_lat_accel = parsed.action.lat_accel;
+    state.action_accel = parsed.action.accel;
+
     state.lead.valid = 1;
     state.lead.probability = parsed.lead.probability;
     state.lead.x = parsed.lead.x;

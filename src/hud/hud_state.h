@@ -27,6 +27,7 @@ struct HudState {
     bool controller_engaged = false;
     bool controller_active = false;
     bool laneless_mode = false;
+    bool action_mode = false;  // laneless_mode와 함께 켜진다
     bool vehicle_fresh = false;
     bool steering_fault = false;
     bool left_blinker = false;

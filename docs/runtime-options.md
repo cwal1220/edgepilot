@@ -49,8 +49,8 @@ processes it starts, so a variable set for the manager reaches every process.
 targets the Smoked Cheddar supercombo core (openpilot e170f08): 5 inputs
 (`input_imgs` and `big_input_imgs` uint8 `[1,12,128,256]`, `desire` `[1,33,8]`,
 `features_buffer` `[1,32,512]`, `traffic_convention` `[1,2]`) and 12 head
-outputs reassembled into 2576 floats; `out_desire_pred`, `out_wide_from_device`,
-`out_plan_std` and `out_action` are not read. Models
+outputs reassembled into 2580 floats; `out_action` is read where the model has
+it, `out_desire_pred`, `out_wide_from_device` and `out_plan_std` are not. Models
 built from the earlier release (desire `[1,25,8]`, features `[1,24,512]`) do
 not load. `modeld` checks
 names, shapes, dtypes, and buffer sizes at startup and refuses any other
@@ -240,7 +240,7 @@ the page in the browser.
 
 | Tab | Address | Holds |
 | --- | --- | --- |
-| Steering | `#steering` | the lane-change card, the path mode (Laneless), the driving model card and the controller tuning; searching it for a moved value links to Vehicle |
+| Steering | `#steering` | the lane-change card, the path mode (Laneless, Action), the driving model card and the controller tuning; searching it for a moved value links to Vehicle |
 | Vehicle | `#vehicle` | the steering values that belong to the car rather than to the controller, the learners' trend and the camera calibration |
 | Vision cruise | `#adaptive_cruise` | `adaptive_cruise.json` |
 | Recording | `#recording` | `recording.json`, and the recording files card: the routes on the SD card with their length and size, the free space, and deleting the selected routes |

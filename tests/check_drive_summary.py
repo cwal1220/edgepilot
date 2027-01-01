@@ -52,7 +52,7 @@ def write_route(root: Path) -> Path:
         c["active_block"] = b"door_open" if s >= 8.0 else b""
         flags = 0
         if 3.0 <= s < 4.0:
-            flags |= ds.HUD_LANELESS
+            flags |= ds.HUD_LANELESS | (ds.HUD_ACTION if s >= 3.5 else 0)
         if 5.0 <= s < 5.5:
             flags |= ds.HUD_STEERING_PRESSED
             c["driver_torque"] = -200
@@ -90,7 +90,7 @@ class DriveSummary(unittest.TestCase):
                             ("LaneChangePending", ds.HUD_LANE_CHANGE_PENDING),
                             ("LaneChanging", ds.HUD_LANE_CHANGING), ("SteerPaused", ds.HUD_STEER_PAUSED),
                             ("SteerPausedByDriver", ds.HUD_STEER_PAUSED_BY_DRIVER),
-                            ("SteeringPressed", ds.HUD_STEERING_PRESSED)):
+                            ("SteeringPressed", ds.HUD_STEERING_PRESSED), ("Action", ds.HUD_ACTION)):
             bit = int(re.search(r"kHudFlag" + name + r" = 1U << (\d+);", IPC).group(1))
             self.assertEqual(value, 1 << bit, name)
         self.assertEqual(ds.CAN_REJECTED, 1 << int(re.search(r"kCanFrameRejected = 1U << (\d+);", IPC).group(1)))
@@ -102,6 +102,7 @@ class DriveSummary(unittest.TestCase):
         self.assertAlmostEqual(s["engaged_share_moving"], 0.7, places=2)
         self.assertEqual(s["disengagements"], [{"t_s": 8.0, "kph": 50.0, "reason": "door_open"}])
         self.assertAlmostEqual(s["laneless_share"], 1 / 7, places=2)
+        self.assertAlmostEqual(s["action_share"], 0.5 / 7, places=2)
         self.assertEqual(s["presses"]["episodes"], 1)
         self.assertEqual(s["presses"]["opposing_without_blinker"], 1, "토크 +100에 운전자 -200")
         self.assertEqual(s["presses"]["opposing_in_laneless"], 0)

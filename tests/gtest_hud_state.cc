@@ -121,12 +121,17 @@ TEST(HudState, ControlStateMapping) {
     ASSERT_TRUE(hud.controller_enabled);
     ASSERT_TRUE(hud.controller_engaged);
     ASSERT_TRUE(hud.laneless_mode);
+    ASSERT_FALSE(hud.action_mode);
     ASSERT_EQ(hud.cluster_speed_kph, 63.5f);
     ASSERT_EQ(hud.apply_torque, -120);
     ASSERT_EQ(hud.departure_alert_type, DepartureAlertType::GreenLight);
     ASSERT_STREQ(hud.active_block, "not_engaged");
+    c.hud_flags |= kHudFlagAction;
+    hud_apply_control_state(c, true, &hud);
+    ASSERT_TRUE(hud.action_mode && hud.laneless_mode);
     hud_apply_control_state(c, false, &hud);
     // 낡은 스냅샷은 HUD를 비우고 control_stale로 표시한다
+    ASSERT_FALSE(hud.action_mode);
     ASSERT_FALSE(hud.controller_enabled);
     ASSERT_FALSE(hud.laneless_mode);
     ASSERT_EQ(hud.cluster_speed_kph, 0.0f);

@@ -268,7 +268,8 @@ comparison.
   simulated car off centre; in the real one paramsd learns it within about 10 s.
 - The pose correction moves the plan's positions but not its yaw, which is
   all the Laneless law reads, so Laneless mode cannot be checked
-  ([Lane-line filter](lane-line-filter.md#how)).
+  ([Lane-line filter](lane-line-filter.md#how)). Nor can Action mode: the
+  recorded action too belongs to where the real car was.
 
 **Coverage.** The hands-off requirement is not a detail: it decides which
 questions the tool can answer.

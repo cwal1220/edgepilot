@@ -385,12 +385,12 @@ persist.
 Library `planning`.
 
 - `lateral_planner.*`: applies openpilot lane probability/width logic and the
-  lateral MPC (Lane mode), or the plan yaw (Laneless mode and Lane mode's
-  model-path stretches), to produce curvature targets. This is the only
-  producer of `LateralTarget`. The MPC starts from its previous solution's
-  curvature with a quarter of the measured curvature mixed in, and its
-  rotation radius is the measured camera lever, capped at 1.5 m (the cap
-  holds below about 60 km/h).
+  lateral MPC (Lane mode), the plan yaw (Laneless mode and Lane mode's
+  model-path stretches) or the model's action (Action mode), to produce
+  curvature targets. This is the only producer of `LateralTarget`. The MPC
+  starts from its previous solution's curvature with a quarter of the measured
+  curvature mixed in, and its rotation radius is the measured camera lever,
+  capped at 1.5 m (the cap holds below about 60 km/h).
 - `lane_split.*`: which line the lane path keeps to while an edge lane widens
   and splits, and the share of that path in Laneless mode beside a left pocket.
   See [Lane splits](lateral-control.md#lane-splits).
@@ -477,8 +477,9 @@ Library `model`, process `modeld`.
   `ax_engine_api.h` declares the API. These are the only files
   under `src/` that touch the NPU.
 - `model_output_assembly.h`: places the split-head axmodel outputs the
-  runtime reads (12 of them) into its 2576-float layout (`model_output.h`,
-  the earlier release's order); each head is quantised over its own range.
+  runtime reads (12 of them, and `out_action`) into its 2580-float layout
+  (`model_output.h`, the earlier release's order); each head is quantised over
+  its own range.
 - `model_temporal.h`: the history queues the NPU core does not carry, sized
   for Smoked Cheddar: 132-tick desire pulses pooled to 33x8, 128 ticks of
   hidden state strided to 32x512, and the 5-frame image history per tower.

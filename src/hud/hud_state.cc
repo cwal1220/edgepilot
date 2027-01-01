@@ -62,6 +62,7 @@ void hud_apply_control_state(const ControlState &control, bool fresh, HudState *
     hud->cruise_active = c.cruise_active != 0;
     const uint32_t flags = c.hud_flags;
     hud->laneless_mode = (flags & kHudFlagLaneless) != 0;
+    hud->action_mode = (flags & kHudFlagAction) != 0;
     hud->brake_hold = (flags & kHudFlagBrakeHold) != 0;
     hud->soft_disabling = (flags & kHudFlagSoftDisabling) != 0;
     hud->steer_saturated = (flags & kHudFlagSteerSaturated) != 0;

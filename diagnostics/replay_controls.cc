@@ -141,7 +141,7 @@ int main(int argc, char **argv) {
     std::vector<Record> tick_records;
     CanBatch can_batch;  // 21.5 KB라 틱마다 새로 만들지 않는다
     unsigned long ticks = 0, sent = 0, compared = 0, same_active = 0, same_engaged = 0, same_desire = 0;
-    // 둘 다 조향 중인 틱에서 경로 출처(Laneless와 차로 유지 법칙의 비트)가 같은지. route params 사본이 보드가 그때 쓴
+    // 둘 다 조향 중인 틱에서 경로 출처(Laneless, Action, 플랜트 역의 비트)가 같은지. route params 사본이 보드가 그때 쓴
     // 것과 다르면(주행 중 웹 콘솔로 바꿈 등) 여기서 드러난다.
     unsigned long both_active = 0, same_source = 0;
     double torque_error = 0.0;
@@ -230,8 +230,8 @@ int main(int argc, char **argv) {
             torque_error += std::abs(state.apply_torque - last_control.apply_torque);
             if (state.active && last_control.active) {
                 ++both_active;
-                same_source +=
-                    ((state.hud_flags ^ last_control.hud_flags) & (kHudFlagLaneless | kHudFlagLaneKeeping)) == 0;
+                same_source += ((state.hud_flags ^ last_control.hud_flags) &
+                                (kHudFlagLaneless | kHudFlagAction | kHudFlagLaneKeeping)) == 0;
             }
         }
         ++ticks;
@@ -245,8 +245,8 @@ int main(int argc, char **argv) {
             torque_error / compared);
     if (both_active > 0) {
         const double source = 100.0 * same_source / both_active;
-        std::printf("while both steer (%lu ticks): path source (Laneless, lane keeping law) %.1f%%\n", both_active,
-                    source);
+        std::printf("while both steer (%lu ticks): path source (Laneless, Action, inverse torque) %.1f%%\n",
+                    both_active, source);
         if (both_active >= 1000 && source < 90.0)
             std::fprintf(stderr,
                          "warning: the path source differs from the recording in more than 10%% of the steering ticks: "

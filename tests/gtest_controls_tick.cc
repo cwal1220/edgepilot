@@ -671,6 +671,38 @@ TEST(ControlsTick, ReloadedParamsReachThePlanner) {
     EXPECT_TRUE(tick.controller().config().steering_params.laneless_mode) << "컨트롤러도 새 값을 쓴다";
 }
 
+// 설정 파일의 action_mode가 모델의 action까지 이어진다: 계획, 목표 곡률, HUD 비트. 끄면 다음 프레임부터 Lane 모드다.
+TEST(ControlsTick, ActionModeFromTheParamsFileSteersByTheAction) {
+    char dir_template[] = "/tmp/edgepilot_action_XXXXXX";
+    ASSERT_NE(mkdtemp(dir_template), nullptr);
+    const std::string path = std::string(dir_template) + "/steering.json";
+    std::ofstream(path) << "{\"action_mode\": true}";
+    ControlParams params;
+    std::string error;
+    ASSERT_TRUE(load_steering_params(path, &params.steering, &error)) << error;
+    ASSERT_TRUE(params.steering.action_mode);
+    std::system(("rm -rf '" + std::string(dir_template) + "'").c_str());
+    ControlsTick tick(params, false, std::string(), std::string());
+    uint64_t now_ns = 1'000'000'000ULL;
+    ControlState state;
+    const auto frame = [&] {
+        ModelState model = lane_model(now_ns);
+        model.action_lat_accel = 0.05f;
+        tick.on_model(model);
+        state = tick.update(static_cast<double>(now_ns) * 1e-9, now_ns);
+        now_ns += 50'000'000ULL;
+    };
+    frame();
+    EXPECT_TRUE(tick.target().uses_action);
+    EXPECT_NEAR(tick.target().curvatures[0], 0.05f / (2.5f * 2.5f), 1e-6f) << "속도를 모르면 2.5 m/s로 나눈다";
+    EXPECT_EQ(state.hud_flags & (kHudFlagAction | kHudFlagLaneless), kHudFlagAction | kHudFlagLaneless);
+    params.steering.action_mode = false;
+    tick.update_params(params);
+    for (int i = 0; i < 40; ++i) frame();
+    EXPECT_FALSE(tick.target().uses_action || tick.target().uses_model_path);
+    EXPECT_EQ(state.hud_flags & (kHudFlagAction | kHudFlagLaneless), 0u);
+}
+
 // 파라미터 파일은 감시자가 1초마다 보는 것으로만 다시 읽힌다: 웹 콘솔은 임시 파일 + rename으로 쓰고 알리지 않는다.
 // 1초가 되기 전에는 보지 않고, 바뀐 뒤 처음 확인에서 읽으며(빠진 키는 지금 값 그대로), 그다음 확인은 바뀐 게 없다.
 TEST(ControlsTick, ParamWatcherPicksUpAnAtomicRewriteWithinASecond) {
@@ -759,6 +791,37 @@ TEST(ControlsTick, LaneKeepingLawSteersFromTheLastTick) {
             if (i == 699) {
                 EXPECT_EQ(marked, law);
             }
+        }
+    }
+}
+
+// 플랜트의 역이 토크를 내는 틱은 법칙이 아니어도(Action 모드) hud_flags 20이 켜진다: lagd는 그 토크로 조향 지연을
+// 배우지 않는다. action이 없어 모델 경로로 조향할 때도 같다.
+TEST(ControlsTick, InverseTorqueIsMarkedWithoutTheLaw) {
+    for (const bool action : {false, true}) {
+        ControlParams params;
+        params.steering.action_mode = true;
+        ControlsTick tick(params, true, {}, {});
+        K7Inputs in;
+        in.speed_kph = 90.0f;
+        uint64_t now_ns = 1'000'000'000ULL;
+        for (int i = 0; i < 600; ++i) {
+            now_ns += 10'000'000ULL;
+            const double now_s = static_cast<double>(now_ns) * 1e-9;
+            tick.on_can_batch(k7_batch(in, now_ns), now_ns, now_s);
+            if (i % 5 == 0) {
+                ModelState model = straight_model(now_ns);
+                if (action) model.action_lat_accel = 0.0f;
+                tick.on_model(model);
+                ASSERT_EQ(tick.target().lane_keeping_share, 0.0f);
+                ASSERT_EQ(tick.target().uses_action, action);
+            }
+            tick.on_panda(panda_state(now_ns, true));
+            tick.on_localization(LocalizationRead{}, now_s);
+            const ControlState state = tick.update(now_s, now_ns);
+            const bool marked = (state.hud_flags & kHudFlagLaneKeeping) != 0;
+            ASSERT_EQ(marked, tick.result().lat_active && tick.target().inverse_torque_share > 0.0f) << i;
+            if (i == 599) EXPECT_TRUE(marked) << action;
         }
     }
 }
