@@ -674,7 +674,7 @@ function stateColor(state) {
 }
 
 function modeText(state) {
-  if (state.active) return state.action ? "ACTION" : state.laneless ? "LANELESS" : "LANE";
+  if (state.active) return state.laneless ? "LANELESS" : "LANE";
   return state.engaged || state.enabled ? "READY" : "OFF";
 }
 

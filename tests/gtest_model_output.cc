@@ -239,9 +239,7 @@ TEST(ModelOutputParser, SplitOutputsReassembleLayout) {
     std::vector<float> raw(kModelOutputFloats, -1.0f);
     std::vector<int> hits(kModelOutputFloats, 0);
     int total = 0;
-    std::vector<Part> parts(std::begin(kParts), std::end(kParts));
-    parts.push_back(kActionPart);
-    for (const Part &part : parts) {
+    for (const Part &part : kParts) {
         std::vector<float> src(part.count);
         for (int i = 0; i < part.count; ++i) {
             int target = part.offset + i;

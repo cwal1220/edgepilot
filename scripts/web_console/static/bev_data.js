@@ -68,7 +68,7 @@ const NEEDS = {
             "desired_curvature", "actual_curvature",
             "normalized_output", "departure_alert_type", "green_light_alert_armed", "hud_flags", "ego_speed_kph",
             "steer_torque_limit"],
-  hud_flags: ["Laneless", "Action", "SoftDisabling", "SteerPaused", "BrakeLights"],
+  hud_flags: ["Laneless", "SoftDisabling", "SteerPaused", "BrakeLights"],
 };
 
 
@@ -198,7 +198,7 @@ function readControl(at, flags, bytes) {
     enabled: u32(at.enabled) !== 0, engaged: u32(at.engaged) !== 0, active: u32(at.active) !== 0,
     // HUD가 빨강으로 그리는 상태: 조향 결함, 3초 뒤 해제 예고
     alarm: u32(at.steering_fault) !== 0 || flag("SoftDisabling"),
-    laneless: flag("Laneless"), action: flag("Action"), paused: flag("SteerPaused"), braking: flag("BrakeLights"),
+    laneless: flag("Laneless"), paused: flag("SteerPaused"), braking: flag("BrakeLights"),
     output: f32(at.normalized_output), speedKph: f32(at.ego_speed_kph),
     // 컨트롤러 출력 한계 / STEER_MAX(hud_state.cc와 같다). 0은 그 값을 싣기 전 녹화라 한계가 STEER_MAX였다
     limit: limitFraction(view.getInt32(at.steer_torque_limit, true)),
@@ -216,8 +216,8 @@ const ageOf = (now, stamp) => stamp ? Number(now - stamp) / 1e9 : Infinity;
 export const modelRelative = (lead, ego, wheel) => ego > 3 ? wheel * (lead / ego - 1) : lead - wheel;
 
 // controlsd가 없거나 낡았을 때 scene()이 쓰는 제어 상태(readControl의 꼴)
-const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false, laneless: false, action: false,
-                    paused: false, braking: false, output: 0, speedKph: NaN, desired: NaN, actual: NaN, alert: 0,
+const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false, laneless: false, paused: false,
+                    braking: false, output: 0, speedKph: NaN, desired: NaN, actual: NaN, alert: 0,
                     armed: false, drive: false, reverse: false, limit: 1};
 
 // 보드 시각 now에서 최신 모델·제어 상태(둘 다 null일 수 있다)의 장면:
@@ -232,7 +232,7 @@ const NO_CONTROL = {enabled: false, engaged: false, active: false, alarm: false,
 //     것), flow {relative: -x · rate (m/s, 광류에서)} 또는 null} 또는 null
 //   leads [{t s, x, v (모델의 것), flow, fx, fv (앞차 추적의 것), trend, level, segment}, ...]: 앞차 카드의
 //     최근 LEAD_HISTORY_S, 거리는 자차 범퍼 기준. BevStream이 채운다(BevStream.addLead)
-//   state {enabled, engaged, active, alarm (조향 결함이나 해제 예고), steering, laneless, action, output}, speedKph
+//   state {enabled, engaged, active, alarm (조향 결함이나 해제 예고), steering, laneless, output}, speedKph
 //   (controlsd가 없으면 NaN)
 //   curvature {desired, actual} (1/m, controlsd처럼 +가 오른쪽), controlsd가 없으면 null
 //   blinkers {left, right} (둘 다면 비상등), controlsd가 없으면 null. controlsd는 램프가 마지막으로 깜박인
@@ -266,7 +266,7 @@ function scene(model, control, now, history = []) {
                   ttc: relative !== null && relative < -0.1 ? Math.max(0, x) / -relative : Infinity,
                   tracked: !!track, raw, flow: flow ? {relative: -flow.x * flow.rate} : null} : null,
     state: {enabled: c.enabled, engaged: c.engaged, active: c.active, alarm: c.alarm, steering: c.active && !c.paused,
-            laneless: c.laneless, action: c.action, output: c.output, limit: c.limit},
+            laneless: c.laneless, output: c.output, limit: c.limit},
     speedKph: c.speedKph,
     camera: shown ? {t: shown.captured, ...shown.camera} : null,
     curvature: Number.isFinite(c.desired) && Number.isFinite(c.actual) ? {desired: c.desired, actual: c.actual} : null,

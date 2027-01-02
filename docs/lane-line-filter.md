@@ -124,7 +124,7 @@ What did not work:
   lane centring on nearly every drive, and the more so the larger τ is. Without
   the compensation, τ 0.1 s raised the lane-centre RMS by 3.5 cm. Laneless mode
   could not be checked this way: the closed-loop replay moves the plan's
-  positions but not its yaw, which is all the laneless law reads.
+  positions but not its yaw, which is all that mode read then.
 
   Since 2026-10-22 the controller blends each new plan in over 50 ms
   instead, from what the previous plan gives (`LateralController`). It is not

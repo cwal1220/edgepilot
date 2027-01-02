@@ -6,9 +6,8 @@
 // 약 0.007 단위로 나왔다. plan yaw·yaw rate(직선에서 수 mrad)가 0 아니면 ±0.007이 되어
 // laneless 곡률이 계단마다 약 0.6 m/s²씩 뛰었다(2026-09-29 실차). 헤드마다, 그리고 plan은
 // 위치·방향·표준편차로 나눠 각자 범위로 양자화한다. 이름은 모델 빌드가 출력에 붙이는 것과 같아야 한다
-// (models/README.md의 계약). 런타임이 읽는 12개를 모은다: 빌드가 내는 out_desire_pred, out_wide_from_device,
-// out_plan_std(plan 표준편차)는 읽는 곳이 없어 요구하지도 복사하지도 않고, 버퍼의 그 자리는 0이다. out_action은 Action
-// 모드만 읽으므로 없어도 되고, 없으면 그 자리는 NaN이다(kActionPart).
+// (models/README.md의 계약). 런타임이 읽는 13개를 모은다: 빌드가 내는 out_desire_pred, out_wide_from_device,
+// out_plan_std(plan 표준편차)는 읽는 곳이 없어 요구하지도 복사하지도 않고, 버퍼의 그 자리는 0이다.
 // axengine에 의존하지 않아 호스트 검사가 레이아웃을 본다.
 
 #include "common/model_output.h"
@@ -51,9 +50,9 @@ constexpr Part kParts[] = {
     {"out_plan_motion", Piece::PlanMotion, model_output_layout::kPlanOffset, kPlanKnots *kPlanMotionWidth},
     {"out_plan_orient", Piece::PlanOrient, model_output_layout::kPlanOffset, kPlanKnots *kPlanOrientWidth},
     {"out_desire_state", Piece::Contiguous, model_output_layout::kDesireStateOffset, kDesireLen},
+    {"out_action", Piece::Contiguous, layout::kActionOffset, layout::kActionSize},
 };
 constexpr int kPartCount = static_cast<int>(sizeof(kParts) / sizeof(kParts[0]));
-constexpr Part kActionPart = {"out_action", Piece::Contiguous, layout::kActionOffset, layout::kActionSize};
 static_assert(layout::kLaneLineSize * 2 == 528 && layout::kRoadEdgeMeanSize * 2 == 264 &&
                   layout::kLeadMeanSize * 2 == 144,
               "split output sizes of the released graph");

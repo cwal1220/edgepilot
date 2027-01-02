@@ -388,9 +388,9 @@ persist.
 Library `planning`.
 
 - `lateral_planner.*`: applies openpilot lane probability/width logic and the
-  lateral MPC (Lane mode), the plan yaw (Laneless mode and Lane mode's
-  model-path stretches) or the model's action (Action mode), to produce
-  curvature targets. This is the only producer of `LateralTarget`. The MPC
+  lateral MPC (Lane mode), the plan yaw (Lane mode's model-path stretches) or
+  the model's action (Laneless mode), to produce curvature targets. This is the
+  only producer of `LateralTarget`. The MPC
   starts from its previous solution's curvature with a quarter of the measured
   curvature mixed in, and its rotation radius is the measured camera lever,
   capped at 1.5 m (the cap holds below about 60 km/h).

@@ -29,7 +29,7 @@ constexpr float kTurnChevronAlpha[] = {0.35f, 0.65f, 1.0f};
 // ---- 상태 → 문구 ----
 
 std::string mode_text(const HudState &hud) {
-    if (hud.controller_active) return hud.action_mode ? "ACTION" : hud.laneless_mode ? "LANELESS" : "LANE";
+    if (hud.controller_active) return hud.laneless_mode ? "LANELESS" : "LANE";
     if (!hud.controller_engaged) return hud.controller_enabled ? "READY" : "OFF";
     if (hud.active_block[0] == '\0') return "READY";
     return engage_block_label(hud.active_block);

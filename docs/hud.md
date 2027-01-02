@@ -106,12 +106,12 @@ The border and the mode chip's dot take the steering state colour:
 | Red | steering fault, Panda fault, or disengaging in 3 s |
 | Amber | waiting for services: a process is down or there is no fresh model |
 | Green | steering in Lane mode |
-| Blue | steering in Laneless or Action mode |
+| Blue | steering in Laneless mode |
 | Grey | engaged but not steering, including the large-angle pause |
 | None | not engaged |
 
-The mode chip reads `LANE`, `LANELESS` or `ACTION` while control is active,
-`READY` or `OFF` when not engaged, and the reason when engaged but blocked.
+The mode chip reads `LANE` or `LANELESS` while control is active, `READY` or
+`OFF` when not engaged, and the reason when engaged but blocked.
 
 ### Top of the screen
 
@@ -148,9 +148,8 @@ The mode chip reads `LANE`, `LANELESS` or `ACTION` while control is active,
   are drawn in Lane mode only. The path is drawn in every mode.
 - Lanes and path fade with distance, out to the end of the plan (10-100 m).
 - The path is translucent white when not engaged, grey when engaged but not
-  steering, and green (Lane) or blue (Laneless, Action) while steering, turning
-  amber as the steering output nears the controller's limit
-  (`steer_torque_max`).
+  steering, and green (Lane) or blue (Laneless) while steering, turning amber
+  as the steering output nears the controller's limit (`steer_torque_max`).
 - The vision lead is a chevron that turns from white to amber, then red, the
   closer it is within 40 m and the faster it closes in. Its label is the
   distance, and the closing speed when it closes in by 3 km/h or more.

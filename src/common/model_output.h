@@ -136,7 +136,7 @@ struct ParsedMeta {
     std::array<float, kMetaPressHorizons> gas_press{};
 };
 
-// 모델의 action(상류 modelV2.action): 지금 낼 횡가속과 종가속(m/s²). 모델에 그 출력이 없으면 NaN이다.
+// 모델의 action(상류 modelV2.action): 지금 낼 횡가속과 종가속(m/s²)
 struct ParsedAction {
     float lat_accel = 0.0f;
     float accel = 0.0f;

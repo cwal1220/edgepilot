@@ -169,7 +169,7 @@ config:
 ---
 flowchart TB
     model["supercombo<br>plan, lanes, lead"] --> lane["lane mode<br>lane-centre path + MPC"]
-    model --> laneless["laneless mode<br>curvature from the plan"]
+    model --> laneless["laneless mode<br>the model's action"]
     lane --> desired["desired curvature<br>jerk-limited, lag-compensated"]
     laneless --> desired
     desired --> torque["torque controller<br>openpilot torque model"]

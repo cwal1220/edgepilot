@@ -93,7 +93,7 @@ the root as well.
 | `gtest_lateral_controller` | The lateral controller: gates and holds, the 85° rule, the driver taking over, how the request is read and smoothed |
 | `gtest_lateral_learners` | paramsd and torqued against their reference formulas, their saved state, and their wiring in controlsd |
 | `gtest_lateral_mpc` | The lateral MPC's solution is optimal ([Verification](../docs/verification.md#lateral-mpc-solver)) |
-| `gtest_lateral_planner` | The planner: Lane, Laneless and Action mode, the handover between them, the limit on the action, lane splits, the MPC's start |
+| `gtest_lateral_planner` | The planner: Lane and Laneless mode, the handover between them, the limit on the model's action, lane splits, the MPC's start |
 | `gtest_lateral_torque` | The torque controller: gains, friction, integrator, learned values, and the lane keeping law's torque |
 | `gtest_lead_flow` | The lead's expansion rate on a synthetic approach |
 | `gtest_lead_tracker` | The lead track: noise, outliers and gaps |

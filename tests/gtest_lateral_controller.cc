@@ -1940,11 +1940,10 @@ TEST(LateralController, LaneKeepingShareReachesTheTorque) {
     EXPECT_GT(std::fabs(torque[2] - torque[0]), 0.03f);
 }
 
-// 법칙 없이 Action 모드가 주는 몫(inverse_torque_share)만으로도 플랜트의 역이 토크를 낸다
+// 법칙 없이 Laneless 모드가 주는 몫(inverse_torque_share)만으로도 플랜트의 역이 토크를 낸다
 TEST(LateralController, InverseTorqueShareAloneReachesTheTorque) {
     LateralControllerConfig config;
     config.force_engaged = true;
-    config.steering_params.action_mode = true;
     LateralController pid(config), inverse(config);
     TorqueController same;
     TorqueController::Input in;

@@ -31,7 +31,7 @@ import numpy as np
 import recording_reader as rr
 
 # ControlState::hud_flags 비트(src/common/ipc_messages.h kHudFlag*)
-HUD_LANELESS = 1 << 0  # Action 모드에서도 켜진다
+HUD_LANELESS = 1 << 0  # 모델의 action으로 조향할 때도 켜진다
 HUD_SOFT_DISABLING = 1 << 2
 HUD_STEER_SATURATED = 1 << 3
 HUD_LANE_CHANGE_PENDING = 1 << 4
@@ -161,7 +161,7 @@ def summarize(route: Path) -> dict:
 
     entries = runs(laneless & steering)
     out["laneless_share"] = share(laneless & steering, steering)
-    # Action 모드에서 action이 조향한 몫. laneless_share에서 이것을 빼면 모델 경로가 조향한 몫이다.
+    # Laneless 모드에서 모델의 action이 조향한 몫. laneless_share에서 이것을 빼면 모델 경로가 조향한 몫이다.
     out["action_share"] = share(((hud & HUD_ACTION) != 0) & steering, steering)
     out["laneless_entries_per_min"] = len(entries) / minutes(steering) if steering.any() else 0.0
 

@@ -187,18 +187,16 @@ int TorqueController::update(const Input &in, const SteeringParams &params) {
     // opendbc torque_from_lateral_accel_linear
     const float pid_torque = output_lat_accel / tuning.lat_accel_factor;
     float output_torque = pid_torque;
-    // 끈 뒤에도 돌려주는 동안(몫이 남아 있는 동안)은 섞는다
+    // 역은 몫이 없는 동안에도 늘 셈해 나가는 토크를 따라가므로, 어느 때 넘겨받아도 토크가 뛰지 않는다
     const float share = in.inverse_share;
-    if (params.lane_keeping_law || params.action_mode || share > 0.0f) {
-        const float inverse = inverse_torque(in, actual_lat_accel, freeze_integrator, output_limit, pid_torque);
-        output_torque += share * (inverse - pid_torque);
-        // PID는 자기 몫만큼만 스스로 적분한다. 역의 몫까지 적분하면 자신이 지우지 못하는 오차가 쌓인다
-        if (share > 0.0f)
-            i_ = clamp_float(
-                pid_i + (1.0f - share) * (i_ - pid_i) +
-                    kDtCtrlF / (kPidFollowS + kDtCtrlF) * (output_torque - pid_torque) * tuning.lat_accel_factor,
-                -accel_limit, accel_limit);
-    }
+    const float inverse = inverse_torque(in, actual_lat_accel, freeze_integrator, output_limit, pid_torque);
+    output_torque += share * (inverse - pid_torque);
+    // PID는 자기 몫만큼만 스스로 적분한다. 역의 몫까지 적분하면 자신이 지우지 못하는 오차가 쌓인다
+    if (share > 0.0f)
+        i_ = clamp_float(
+            pid_i + (1.0f - share) * (i_ - pid_i) +
+                kDtCtrlF / (kPidFollowS + kDtCtrlF) * (output_torque - pid_torque) * tuning.lat_accel_factor,
+            -accel_limit, accel_limit);
 
     normalized_output_ =
         clamp_float(static_cast<float>(kTorqueOutputSign) * output_torque, -output_limit, output_limit);

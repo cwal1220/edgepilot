@@ -57,14 +57,14 @@ constexpr float kActionMinSpeedMps = 2.5f;
 // 곧은 길의 폭은 18 km/h 아래에서 속도의 제곱으로 줄인다(같은 횡가속이 저속에서는 큰 조향각이다). 폭에 걸린 채
 // kActionLostFrames(0.5초)를 넘기면 action이 틀린 것으로 보고, 1초 동안 폭 안에 들 때까지 모델 경로로 조향한다.
 // 30 km/h 위에서는 이 폭에 든 새 계획을 지난 계획과 섞으므로(blend_with_last_path) 잠깐 더 벗어날 수 있다.
-// 크게 틀린 action만 잡는다: 폭 안에서 한쪽으로 계속 틀린 것은 잡지 못한다(docs/lateral-control.md의 Action mode).
+// 크게 틀린 action만 잡는다: 폭 안에서 한쪽으로 계속 틀린 것은 잡지 못한다(docs/lateral-control.md의 Laneless mode).
 constexpr float kActionPlanReadS = 0.68f;
 constexpr float kActionPlanLimitMps2 = 0.35f;
 constexpr float kActionPlanLimitShare = 0.1f;
 constexpr float kActionFullLimitMps = 5.0f;
 constexpr int kActionLostFrames = 10;
 constexpr int kActionBackFrames = 20;
-// Action 모드에서 플랜트의 역이 토크를 내기 시작하는 속도와 다 내는 속도(km/h)
+// Laneless 모드에서 플랜트의 역이 토크를 내기 시작하는 속도와 다 내는 속도(km/h)
 constexpr float kPathInverseStartKph = 28.0f;
 constexpr float kPathInverseFullKph = 32.0f;
 // 넘겨받기 전 3초 동안의 횡가속 한계(m/s²)
@@ -423,8 +423,7 @@ struct LateralPlanner::Impl {
     explicit Impl(const SteeringParams &steering) { update_params(steering); }
 
     void update_params(const SteeringParams &steering) {
-        action_mode = steering.action_mode;
-        laneless_mode = steering.laneless_mode || action_mode;
+        laneless_mode = steering.laneless_mode;
         lane_keeping_on = steering.lane_keeping_law;
         lane_path_weight = steering.lane_path_weight;
         lane_planner.split().set_modes(steering.lane_split_anchor, laneless_mode);
@@ -487,7 +486,7 @@ struct LateralPlanner::Impl {
         if (short_plan_lanes && path_memory.share() <= 0.0) short_plan_lane_share = 1.0;
     }
 
-    // MPC와 모델 경로(Action 모드는 action)가 내는 목표. 차로 유지 법칙과 플랜트 역의 몫은 update가 붙인다.
+    // MPC와 모델 경로나 action이 내는 목표. 차로 유지 법칙과 플랜트 역의 몫은 update가 붙인다.
     LateralTarget plan_target(const ModelState &model, float v_ego, float measured_curvature) {
         // Laneless 모드는 upstream_target으로 끝난다. 왼쪽 포켓이 갈라지는 동안만 아래 Lane 모드 계산으로 차선 경로를
         // 그 몫만큼 섞는다.
@@ -547,7 +546,7 @@ struct LateralPlanner::Impl {
         }
         target.model_path_share = static_cast<float>(model_weight);
         // 왼쪽 포켓 옆에서는 차선 경로를 섞은 이 목표가 action의 한계와 대신할 길이 된다
-        if (action_mode && path_memory.share() <= 0.0 && short_plan_lane_share <= 0.0)
+        if (laneless_mode && path_memory.share() <= 0.0 && short_plan_lane_share <= 0.0)
             steer_by_action(model, v_ego, &target);
         return target;
     }
@@ -598,9 +597,9 @@ struct LateralPlanner::Impl {
         target->lane_keeping_curvature = static_cast<float>(request) / std::max(1.0f, speed_sq);
     }
 
-    // Action 모드에서 토크를 플랜트의 역으로 낼 몫을 정하고, 그 몫만큼 연이은 계획(action의 원호나, action이 틀려 대신
-    // 조향하는 모델 경로)을 섞는다. 다른 모드로 바꾼 뒤에도 남은 몫을 0.5초에 걸쳐 돌려준다. 플랜트는 28 km/h 위의
-    // 완만한 조향에서 쟀으므로 저속, 급커브, 운전자의 손에서는 PID가 낸다.
+    // Laneless 모드에서 토크를 플랜트의 역으로 낼 몫을 정하고, 그 몫만큼 연이은 계획(action의 원호나, action이 틀려
+    // 대신 조향하는 모델 경로)을 섞는다. Lane 모드로 바꾼 뒤에도 남은 몫을 0.5초에 걸쳐 돌려준다. 플랜트는 28 km/h
+    // 위의 완만한 조향에서 쟀으므로 저속, 급커브, 운전자의 손에서는 PID가 낸다.
     void share_with_inverse_torque(const ModelState &model, const LateralPlannerInput &in, LateralTarget *target) {
         const float lat_accel =
             std::max(std::fabs(in.desired_curvature), std::fabs(in.measured_curvature)) * in.v_ego * in.v_ego;
@@ -610,11 +609,11 @@ struct LateralPlanner::Impl {
         // 넘겨받으면, PID를 따라가던 역의 적분항에 그 토크가 남아 뒤에 차를 옆으로 민다(역의 적분은 느려 스스로 지우지
         // 못한다). 넘겨받은 뒤에는 커브와 차선 변경에서도 계속 내지만, 다 내는 속도보다 느린 커브에서는 PID로 돌아간다:
         // 거기서 남은 몫은 빨라지면서 커브 안에서 찬다.
-        const bool can = action_mode && in.lat_active && !in.steering_pressed && fast > 0.0f && mild > 0.0f;
+        const bool can = laneless_mode && in.lat_active && !in.steering_pressed && fast > 0.0f && mild > 0.0f;
         const bool steers = path_quiet_frames > kLaneKeepingQuietFrames && path_inverse_share > 0.5 && fast >= 1.0f;
         path_quiet_frames = can && (steers || lat_accel < kPathQuietAccelMps2) ? path_quiet_frames + 1 : 0;
         // Lane 모드에서 바꿔 왔으면 차로 유지 법칙이 내던 몫에서 바로 이어 간다
-        if (action_mode && lane_keeping.share > path_inverse_share) {
+        if (laneless_mode && lane_keeping.share > path_inverse_share) {
             path_inverse_share = lane_keeping.share;
             path_quiet_frames = std::max(path_quiet_frames, kLaneKeepingQuietFrames + 1);
         }
@@ -788,17 +787,17 @@ struct LateralPlanner::Impl {
         return target;
     }
 
-    // 차선 경로를 섞지 않는 Laneless·Action 모드의 목표
+    // 차선 경로를 섞지 않는 Laneless 모드의 목표
     LateralTarget laneless_target(const ModelState &model, float v_ego, float measured_curvature) {
         LateralTarget target = upstream_target(model, v_ego, measured_curvature);
         // 계획이 짧으면 action도 서려는 것이라 기억한 길로 간다
-        if (action_mode && path_memory.share() <= 0.0) steer_by_action(model, v_ego, &target);
+        if (path_memory.share() <= 0.0) steer_by_action(model, v_ego, &target);
         return target;
     }
 
-    // Action 모드: 모델의 action이 낸 곡률(상류 modelV2.action.desiredCurvature)로 도는 원호를 모델 경로의 자리에
-    // 넣는다. 원호는 어느 시각에서 읽어도 그 곡률이라, 읽기와 섞기, 저속 거르기, 한계는 Laneless 모드의 것 그대로다.
-    // action이 없거나 유한하지 않거나 경로의 요청과 오래 어긋나면 모델 경로로 조향한다.
+    // 모델의 action이 낸 곡률(상류 modelV2.action.desiredCurvature)로 도는 원호를 모델 경로의 자리에 넣는다. 원호는
+    // 어느 시각에서 읽어도 그 곡률이라, 읽기와 섞기, 저속 거르기, 한계는 모델 경로의 것 그대로다. action이 유한하지
+    // 않거나 경로의 요청과 오래 어긋나면 모델 경로로 조향한다.
     void steer_by_action(const ModelState &model, float v_ego, LateralTarget *target) {
         const float speed = std::max(v_ego, kActionMinSpeedMps), speed_sq = speed * speed;
         const float plan_lat_accel = speed_sq * lag_adjusted_curvature(*target, v_ego, 0.0f, kActionPlanReadS);
@@ -879,8 +878,7 @@ struct LateralPlanner::Impl {
     LaneKeeping lane_keeping;
     // 다음 사이클의 초기 curvature. 나머지 초기 상태는 자차 기준 0이다.
     double initial_curvature = 0.0;
-    bool laneless_mode = false;  // Laneless 모드이거나 Action 모드
-    bool action_mode = false;    // SteeringParams::action_mode
+    bool laneless_mode = false;  // SteeringParams::laneless_mode
     // action이 경로의 요청과 어긋난 채 이어진 프레임과 맞은 채 이어진 프레임, 어긋남이 길어 경로로 조향하는 중인지
     int action_far_frames = 0;
     int action_near_frames = 0;

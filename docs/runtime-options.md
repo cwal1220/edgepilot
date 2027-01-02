@@ -240,7 +240,7 @@ the page in the browser.
 
 | Tab | Address | Holds |
 | --- | --- | --- |
-| Steering | `#steering` | the lane-change card, the path mode (Laneless, Action), the driving model card and the controller tuning; searching it for a moved value links to Vehicle |
+| Steering | `#steering` | the lane-change card, the path mode (Laneless), the driving model card and the controller tuning; searching it for a moved value links to Vehicle |
 | Vehicle | `#vehicle` | the steering values that belong to the car rather than to the controller, the learners' trend and the camera calibration |
 | Vision cruise | `#adaptive_cruise` | `adaptive_cruise.json` |
 | Recording | `#recording` | `recording.json`, and the recording files card: the routes on the SD card with their length and size, the free space, and deleting the selected routes |

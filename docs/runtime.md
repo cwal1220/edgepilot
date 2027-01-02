@@ -246,7 +246,7 @@ The processes are described in the order data passes through them.
   `steering_pressed_threshold` (bit 13, bit 15 marks it), which it uses there;
   older ones fall back to a 150 driver-torque threshold and the instant output
   limit. The moments the torque comes from the inverse of the steering plant
-  (the lane keeping law, Action mode) are left out too (bit 20)
+  (the lane keeping law, Laneless mode) are left out too (bit 20)
 - publishes `LocalizationState` to `/dev/shm/edgepilot_localization`; with no
   IMU input it publishes nothing and waits
 - saves the lagd estimate to `params/live_delay.json` every 60 s and on exit,

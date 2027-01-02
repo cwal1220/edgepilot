@@ -717,16 +717,16 @@ TEST(ControlsTick, ReloadedParamsReachThePlanner) {
     EXPECT_TRUE(tick.controller().config().steering_params.laneless_mode) << "컨트롤러도 새 값을 쓴다";
 }
 
-// 설정 파일의 action_mode가 모델의 action까지 이어진다: 계획, 목표 곡률, HUD 비트. 끄면 다음 프레임부터 Lane 모드다.
-TEST(ControlsTick, ActionModeFromTheParamsFileSteersByTheAction) {
+// 설정 파일의 laneless_mode가 모델의 action까지 이어진다: 계획, 목표 곡률, HUD 비트. 끄면 다음 프레임부터 Lane 모드다.
+TEST(ControlsTick, LanelessModeFromTheParamsFileSteersByTheAction) {
     char dir_template[] = "/tmp/edgepilot_action_XXXXXX";
     ASSERT_NE(mkdtemp(dir_template), nullptr);
     const std::string path = std::string(dir_template) + "/steering.json";
-    std::ofstream(path) << "{\"action_mode\": true}";
+    std::ofstream(path) << "{\"laneless_mode\": true}";
     ControlParams params;
     std::string error;
     ASSERT_TRUE(load_steering_params(path, &params.steering, &error)) << error;
-    ASSERT_TRUE(params.steering.action_mode);
+    ASSERT_TRUE(params.steering.laneless_mode);
     std::system(("rm -rf '" + std::string(dir_template) + "'").c_str());
     ControlsTick tick(params, false, std::string(), std::string());
     uint64_t now_ns = 1'000'000'000ULL;
@@ -742,7 +742,7 @@ TEST(ControlsTick, ActionModeFromTheParamsFileSteersByTheAction) {
     EXPECT_TRUE(tick.target().uses_action);
     EXPECT_NEAR(tick.target().curvatures[0], 0.05f / (2.5f * 2.5f), 1e-6f) << "속도를 모르면 2.5 m/s로 나눈다";
     EXPECT_EQ(state.hud_flags & (kHudFlagAction | kHudFlagLaneless), kHudFlagAction | kHudFlagLaneless);
-    params.steering.action_mode = false;
+    params.steering.laneless_mode = false;
     tick.update_params(params);
     for (int i = 0; i < 40; ++i) frame();
     EXPECT_FALSE(tick.target().uses_action || tick.target().uses_model_path);
@@ -841,12 +841,12 @@ TEST(ControlsTick, LaneKeepingLawSteersFromTheLastTick) {
     }
 }
 
-// 플랜트의 역이 토크를 내는 틱은 법칙이 아니어도(Action 모드) hud_flags 20이 켜진다: lagd는 그 토크로 조향 지연을
+// 플랜트의 역이 토크를 내는 틱은 법칙이 아니어도(Laneless 모드) hud_flags 20이 켜진다: lagd는 그 토크로 조향 지연을
 // 배우지 않는다. action이 없어 모델 경로로 조향할 때도 같다.
 TEST(ControlsTick, InverseTorqueIsMarkedWithoutTheLaw) {
     for (const bool action : {false, true}) {
         ControlParams params;
-        params.steering.action_mode = true;
+        params.steering.laneless_mode = true;
         ControlsTick tick(params, true, {}, {});
         K7Inputs in;
         in.speed_kph = 90.0f;

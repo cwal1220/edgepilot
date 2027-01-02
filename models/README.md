@@ -56,18 +56,23 @@ big_input_imgs      [1, 12, 128, 256]  uint8   wide tower, frames t-4 and t
 desire              [1, 33, 8]         float   5 Hz max-pooled desire history (132 ticks)
 features_buffer     [1, 32, 512]       float   5 Hz hidden-state history (128 ticks)
 traffic_convention  [1, 2]             float
--> 12 outputs read by name (out_meta, out_pose, out_road_transform, out_lanes,
+-> 13 outputs read by name (out_meta, out_pose, out_road_transform, out_lanes,
    out_lane_prob, out_road_edges, out_lead, out_lead_prob, out_hidden,
-   out_plan_motion, out_plan_orient, out_desire_state), placed into the
-   [2580] layout by src/model/model_output_assembly.h; out_action is read
-   where a build has it (Action mode), the other outputs
-   (out_desire_pred, out_wide_from_device, out_plan_std) are not
+   out_plan_motion, out_plan_orient, out_desire_state, out_action), placed
+   into the [2580] layout by src/model/model_output_assembly.h; the other
+   outputs (out_desire_pred, out_wide_from_device, out_plan_std) are not read
 ```
 
 This is the Smoked Cheddar graph (openpilot e170f08, 2026-11-24). The heads
 are separate outputs so each gets its own U16 range. The release graph's
 `action_t` input feeds the plan in this model, and the build fixes it to
-`[0.3, 0.3]` inside the axmodel.
+`[0.3, 0.3]` inside the axmodel, for the action's own layers to `[0.68, 0.5]`.
+
+**The action has to be taught for this car.** Laneless mode
+[steers by it](../docs/lateral-control.md#laneless-mode). Every build has the
+output, so `modeld` cannot tell one whose action was not taught: builds before
+71 load and drive in Lane mode, but in Laneless mode they keep the middle of the
+lane far less well. Take such a model off the board.
 
 Both image towers are active: the runtime warps one `1280x720` NV12 frame
 through two calibrated virtual cameras (`medmodel` fl=910 and `sbigmodel`
@@ -87,53 +92,48 @@ in the git history.
 
 ## Current build
 
-The current build (2026-12-05, sha256 `1580f410…`, 41,416,666 bytes) is a
+The current build (2027-01-01, sha256 `fc09f99c…`, 41,416,546 bytes) is a
 student model: it has Smoked Cheddar's graph and was trained by distillation
-in the model project, where it is build 66 (`66_w3cw10cdthah`). Its weights
-are the average of two fine-tunes of one model, the one best at leaving
-junctions and the one smoothest below 30 km/h. It is compiled with the steps
-and the calibration set (208 samples) of the build before it
-([Build](#build)). The car has run it since 2026-12-05. Recorded routes name
-the model they ran by that name or by `supercombo`, with the same sha256.
+in the model project, where it is build 71 (`71_a70w10cdthrgv`). It is build
+70, which the car has run since 2026-12-27, with the 50 tensors of its action
+taught anew to steer this car. On 284 samples every other output is build 70's
+bit for bit. Recorded routes name the model they ran by that name or by
+`supercombo`, with the same sha256.
 
-It replaced build 62 (`62_c3bw10cdthah`, sha256 `3c4b5704…`), the default
-here from 2026-11-30 to 2026-12-08. Build 62 meets the same contract and is
-in the git history.
+It replaced build 66 (`66_w3cw10cdthah`, sha256 `1580f410…`), the default here
+from 2026-12-08 to 2027-01-02, which is in the git history.
 
 Quantisation, against the same weights in fp32:
 
 | Check | Result |
 | --- | --- |
-| Pulsar2 Reference on 32 calibration samples | plan y differs by 0.64 cm at 2 s (at most 3.0) and 1.61 cm at 4 s (at most 5.5), plan x by 0.11 m at 4 s |
-| The plan's mean shift on the NPU, 160 frames | at most 0.0012 in raw plan values after the plan head's bias correction (0.44 before it) |
-| 24 sharp-turn samples, NPU against fp32 slope | pose yaw rate 0.994, plan yaw at 2 s 0.995, plan lateral acceleration at 1 s 1.001, Laneless command 0.985; no sample at the end of a U16 range in the pose or the plan up to 6 s |
-| Desire pulses, 34 samples | the pulsed desire's probability is 0.76 in fp32 and 0.75 on the NPU (they differ by 0.03 at most) |
-| `out_action`, which only Action mode reads (not for this model) | within 1.6 % of its scale per element; one element's mean is off by 0.27 % of its scale, past the model project's own limit, and the build was kept because Lane and Laneless mode do not read it |
+| Pulsar2 Reference on 32 calibration samples | plan y differs by 0.62 cm at 2 s (at most 2.2) and 1.28 cm at 4 s (at most 5.2), plan x by 0.14 m at 4 s |
+| The plan's mean shift on the NPU, 160 frames | at most 0.0011 in raw plan values after the plan head's bias correction (0.29 before it) |
+| The middle of the car's own lane | 0.9 cm RMS at 7 and 12 m, 1.7 cm at 27 m |
+| 24 sharp-turn samples, NPU against fp32 slope | pose yaw rate 1.000, plan yaw at 2 s 0.998, plan lateral acceleration at 1 s 0.999, steering command of the path 0.995 |
+| Desire pulses, 34 samples | the pulsed desire's probability is 0.76 in fp32 and on the NPU (they differ by 0.02 at most) |
+| `out_action`, the lateral acceleration Laneless mode asks for, 160 frames | 5.8 mm/s² RMS, 33 at most, mean −0.2 |
 
-- On the sharp-turn samples the plan yaw beyond 6 s, the lane lines and the
-  road edges reach the end of their range on 3, 8 and 2 of the 24 samples.
-  The check reports these without a limit.
-- On the board (2026-12-05), before the car switched to it, its outputs on 8
-  check samples were the same as `pulsar2 run` on the compiled model, and its
-  answers to lane-change and turn desires matched fp32 (0.94 to 1.00).
-- The clip comparison against fp32 through the whole runtime that build 62
-  had (eight [rehearsals](../docs/rehearsal.md) on 2026-11-29) was not
-  repeated for this build; it shares build 62's compile steps and calibration
-  set.
-- On the road (2026-12-07, Lane mode, 9.6 km of a commute) its lane position
-  against five earlier Lane-mode drives of the same road (|offset| p95 in
-  250 m segments) differed by −2.2 to +2.3 cm, none of it significant.
+- On one of the sharp-turn samples the pitch rate of the pose is 0.00135 rad/s
+  off, where the model project allows 0.00132 (two steps of its grid). Build 70
+  has the same value.
+- On the board (2027-01-02) its outputs on 8 check samples were the same as
+  `pulsar2 run` on the compiled model, and its answers to lane-change and turn
+  desires matched fp32 (0.92 to 1.00).
+- It has not been driven. Build 70 has, in both modes and up to 123 km/h; what
+  is new, steering by the action, has been
+  [judged in simulation](../docs/lateral-control.md#laneless-mode) only.
 
 ## Verification
 
 - At load `modeld` checks every input and output against the
   [contract](#contract).
-- On the board with the camera (2026-12-08, 27 minutes): 20 fps, a `modeld`
-  frame (warp, inputs, NPU run, outputs) takes 19.6 ms on average (19.0 to
-  23.7), with no missed frame and no error. The NPU run alone is 16.9 ms
-  (2026-12-05).
-- On the drive of 2026-12-07 the model answered every desire pulse (5 lane
-  changes, 3 turns).
+- On the board with the camera (2027-01-02, 54 minutes, standing): 20 fps, a
+  `modeld` frame (warp, inputs, NPU run, outputs) takes 15.3 ms on average (14.1
+  to 21.3), with no missed frame and no error. The NPU run alone is 11.3 ms
+  (`ax_run_model`).
+- On a 40 s [rehearsal](../docs/rehearsal.md) in Laneless mode it kept 20 fps
+  and `controlsd` 100 Hz without a miss.
 
 Before replacing the model, compare the new build with the current one: its
 outputs on the board against `pulsar2 run` and fp32, and the same clips
@@ -150,10 +150,10 @@ repository builds an axmodel. What a build has to do for this runtime, and why:
 | --- | --- |
 | Cut the history queues (images, desire, features) off the released graph | they are cheap tensor shuffles; the runtime keeps them on the CPU, and only the network runs on the NPU |
 | Make every head its own output, with the names of `src/model/model_output_assembly.h`, and split the plan into motion, orientation and std | one U16 scale per tensor: with a single `[1, 2576]` output every value had the step of plan x (about 0.007), the plan yaw came out as 0 or ±0.007, and the steering wobbled (2026-09-29 road test) |
-| Fix `action_t` to `[0.3, 0.3]`, openpilot's default, inside the axmodel | the runtime feeds the five inputs of the contract; it applies its own delays after the model |
+| Fix `action_t` to `[0.3, 0.3]`, openpilot's default, inside the axmodel, and to `[0.68, 0.5]` for the action's own layers | the runtime feeds the five inputs of the contract; it applies its own delays to the path after the model, and the action was taught with this look-ahead |
 | uint8 image inputs, U16 activations with MinMax ranges, S8 conv weights, AX620E target, NPU1 | the AX630C's NPU; one core, because the AI-ISP denoiser uses the other |
 | Run the first and third vision Gelu (`node_gelu`, `node_gelu_2`) in FP32 | a compiled U16 Gelu is a table interpolated over its whole calibrated input range, and these two have wide ranges (in the earlier release the first saw −150 to 138); as tables they were most of that build's error on the board |
-| Round the 61 vision conv weights with the layer's output in view (GPTQ with bias correction), then subtract the plan's remaining mean shift on the NPU from the plan head's bias | S8 weights shift the plan's mean: by up to 0.30 in raw plan values after GPTQ, 0.0007 after the subtraction (160 frames) |
+| Round the 61 vision conv weights and the 74 matrix weights behind them with the layer's output in view (GPTQ; bias correction in the vision), then subtract the remaining mean shift of the plan and the action on the NPU from the biases of their heads | S8 weights shift the plan's mean: by up to 0.29 in raw plan values after GPTQ, 0.0011 after the subtraction (160 frames) |
 | Calibrate on recorded drives that include desire pulses and sharp turns | with zero desire only, the desire range is `[0, 0]` and the model ignores a lane change; without sharp turns the ranges clip them |
 
 Three things about Pulsar2 6.0 to know when checking a build:

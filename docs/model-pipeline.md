@@ -225,28 +225,26 @@ big_input_imgs      [1, 12, 128, 256]  uint8   wide tower, same layout
 desire              [1, 33, 8]         float   132-tick 20 Hz pulse history, max-pooled by 4
 features_buffer     [1, 32, 512]       float   hidden states from slots 0, 4, ..., 124 of 128 ticks
 traffic_convention  [1, 2]             float   constant (right-hand traffic)
--> 12 outputs                          float   out_meta ... out_desire_state,
+-> 13 outputs                          float   out_meta ... out_action,
                                                placed into 2580 floats
-   (+ 4 more)                          float   out_action, and three not read
-                                               (see below)
+   (+ 3 more)                          float   not read (see below)
 ```
 
 The heads are separate outputs, with the plan split into motion, orientation,
 and std parts, so each gets its own quantisation range;
-`src/model/model_output_assembly.h` puts the twelve the runtime needs, and
-`out_action` if the model has it, back into the 2580-float layout below. (The
-earlier single `[1, 2576]` output shared one quantisation scale across every
-head and made the steering wobble; it is no longer accepted.)
+`src/model/model_output_assembly.h` puts the thirteen the runtime needs back
+into the 2580-float layout below. (The earlier single `[1, 2576]` output shared
+one quantisation scale across every head and made the steering wobble; it is no
+longer accepted.)
 
 At load `modeld` checks each input's name, element count, dtype and buffer
 size, and the element count and dtype of each output it reads, by name. It
 refuses any other model, so a mismatched axmodel fails loudly instead of
 being misparsed. An output it does not read is logged as unused and neither
 required nor copied: the desire prediction, `out_wide_from_device` and the
-plan's stds. `out_action` (the lateral and longitudinal action upstream steers
-and brakes with) is read where the model has it and not required: only
-[Action mode](lateral-control.md#action-mode) steers from it, and a model
-without it reads as NaN.
+plan's stds. `out_action` is the lateral and longitudinal action upstream steers
+and brakes with: [Laneless mode](lateral-control.md#laneless-mode) steers by the
+first, and the second is only recorded.
 
 ## Model output
 
@@ -286,12 +284,13 @@ flowchart TB
 | hidden state | 1064 | 512 | fed back through `features_buffer` |
 | plan | 1576 | 990 | 33 points x 15 values, mean then log std (the std half is not read and left at 0) |
 | desire state | 2566 | 8 | desire softmax |
-| action | 2576 | 4 | lateral and longitudinal acceleration to ask for now (m/s²); the other two are not used. NaN without `out_action` |
+| action | 2576 | 4 | lateral and longitudinal acceleration to ask for now (m/s²); the other two are not used |
 
 Unlike v0.9.4, the plan is a single hypothesis and each lead time offset has
 its own trajectory. Of the 15 values per plan point, the parser consumes the
-position (0–2) and the yaw (11) and yaw rate (14) that laneless mode steers
-from. The two floats in front of the action are not used.
+position (0–2) and the yaw (11) and yaw rate (14) that the [model
+path](lateral-control.md#model-path) steers by. The two floats in front of the
+action are not used.
 
 ## Related
 

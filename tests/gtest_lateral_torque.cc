@@ -446,21 +446,6 @@ TEST(LateralTorque, NonFiniteInputsGiveZeroTorque) {
     EXPECT_NE(torque.update(torque_in(true, 20.0f, 0.001f, 1.0f), params), 0);
 }
 
-// 역을 쓰는 설정을 켜도 역의 몫이 0이면 토크는 끈 것과 같다
-TEST(LateralTorque, InverseShareZeroIsThePid) {
-    for (bool SteeringParams::*setting : {&SteeringParams::lane_keeping_law, &SteeringParams::action_mode}) {
-        SteeringParams on, off;
-        on.*setting = true;
-        TorqueController a, b;
-        for (int i = 0; i < 1000; ++i) {
-            const float t = 0.01f * static_cast<float>(i);
-            const TorqueController::Input in =
-                torque_in(i % 400 > 30, 20.0f, 0.002f * std::sin(1.3f * t), -10.0f * std::sin(1.3f * t - 0.4f));
-            ASSERT_EQ(a.update(in, on), b.update(in, off)) << i;
-        }
-    }
-}
-
 // 이 속도에서 횡가속 accel(오른쪽이 +)을 만드는 조향각(도)
 float angle_for(const SteeringParams &params, const LiveLateralParams &live, float v, float accel) {
     const VehicleModel model = VehicleModel::make(params, live);
@@ -681,22 +666,20 @@ TEST(LateralTorque, SwitchingTheLaneKeepingLawOffKeepsItsShare) {
     EXPECT_NEAR(b.normalized_output(), 0.3f * none.normalized_output() + 0.7f * all.normalized_output(), 1e-5f);
 }
 
-// Action 모드만 켜도, PID가 조향하는 동안 역의 적분은 나가는 토크를 따라간다(넘겨받을 때 튀지 않게).
-// 차로 유지 법칙을 켠 것과 같고 둘 다 끈 것과 다르다.
-TEST(LateralTorque, ActionModeKeepsTheInverseReady) {
-    SteeringParams action, law, off;
-    action.action_mode = law.lane_keeping_law = true;
-    TorqueController a, b, c;
-    bool same = true;
-    for (int i = 0; i < 600; ++i) {
+// 역의 적분은 PID가 조향하는 동안에도 나가는 토크를 따라간다: 몫이 한 번에 0에서 1로 가도 토크가 뛰지 않는다.
+TEST(LateralTorque, TheInverseIsAlwaysReadyToTakeOver) {
+    const SteeringParams params;
+    TorqueController steering, fresh;
+    int last = 0;
+    for (int i = 0; i < 510; ++i) {
         const float t = 0.01f * static_cast<float>(i);
         TorqueController::Input in = torque_in(true, 20.0f, 0.002f, -8.0f - 2.0f * std::sin(0.4f * t));
         in.inverse_share = i < 500 ? 0.0f : 1.0f;
-        const auto x = a.update(in, action), y = b.update(in, law), z = c.update(in, off);
-        ASSERT_EQ(x, y) << i;
-        same = same && x == z;
+        const int torque = steering.update(in, params);
+        if (i >= 500) ASSERT_NEAR(torque, last, 2) << i;
+        last = torque;
+        if (i >= 500) ASSERT_GT(std::abs(fresh.update(in, params) - torque), 20) << "따라가지 않은 역과 같다";
     }
-    EXPECT_FALSE(same) << "넘겨받은 뒤의 토크가 적분을 따라가게 한 것과 같으면 이 시험은 아무것도 보지 않는다";
 }
 
 }  // namespace

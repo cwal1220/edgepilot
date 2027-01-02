@@ -97,7 +97,7 @@ HUD flags, the wheel angle, the driver torque, the torque controller's
 feed-forward, the tick time and the frames sent. It also reports how often
 engaged, active and desire agree with the recorded `ControlState`, and warns
 when, while both steer, the path source (`Laneless`, `Action`) or the use of the
-steering plant's inverse (the lane keeping law, Action mode) differs in more
+steering plant's inverse (the lane keeping law, Laneless mode) differs in more
 than 10 % of the ticks:
 the route's `params/` copy is taken when the route starts, so a setting changed
 while driving is not in it.

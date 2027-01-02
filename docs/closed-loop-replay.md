@@ -266,10 +266,9 @@ comparison.
   react to the simulated car. lagd's delay is that of the controller that drove
   ([Read lead](lateral-control.md#read-lead)). A lasting side push keeps the
   simulated car off centre; in the real one paramsd learns it within about 10 s.
-- The pose correction moves the plan's positions but not its yaw, which is
-  all the Laneless law reads, so Laneless mode cannot be checked
-  ([Lane-line filter](lane-line-filter.md#how)). Nor can Action mode: the
-  recorded action too belongs to where the real car was.
+- The pose correction moves the plan's positions but neither its yaw nor the
+  model's action, which Laneless mode steers by, so Laneless mode cannot be
+  checked: the recorded action belongs to where the real car was.
 
 **Coverage.** The hands-off requirement is not a detail: it decides which
 questions the tool can answer.

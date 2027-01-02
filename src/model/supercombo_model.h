@@ -42,7 +42,6 @@ private:
     AxEngineSession session_;
     int index_[kInputCount] = {};
     int output_parts_[model_output_assembly::kPartCount] = {};  // kParts 순서대로 세션 출력 번호
-    int action_part_ = -1;                                      // out_action의 세션 출력 번호(없으면 -1)
     bool profile_ = false;                                      // EDGEPILOT_PROFILE: 30프레임마다 단계별 평균 ms
     ModelInputTransform input_transform_;
     ModelInputTransform big_input_transform_;

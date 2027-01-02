@@ -11,7 +11,8 @@
 //   --vehicle   녹화한 CAN(깜빡이·운전자 토크)과 ControlState의 active를 플래너에 준다.
 //               없으면 깜빡이·개입 없음, active로 돌려 차선 변경이 돌지 않는다.
 //   --steering  조향 파라미터 파일(예: route의 params 스냅샷). 없으면 기본값.
-//   --laneless, --lane     파라미터 파일과 상관없이 Laneless 또는 Lane 모드로 돌린다.
+//   --laneless, --lane     파라미터 파일과 상관없이 Laneless 또는 Lane 모드로 돌린다. 모델의 action이 없는
+//               기록(v15까지)에서는 Laneless 모드도 모델 경로로 조향한다.
 #include "car/vehicle_can.h"
 #include "cli_args.h"
 #include "common/ipc_messages.h"
@@ -98,7 +99,6 @@ int main(int argc, char **argv) {
     }
     if (force_laneless) steering.laneless_mode = true;
     if (force_lane) steering.laneless_mode = false;
-    if (force_laneless || force_lane) steering.action_mode = false;
     LateralPlanner planner(steering);
 
     VehicleCanState vehicle{};  // --vehicle이 아니면 깜빡이·개입 없음
