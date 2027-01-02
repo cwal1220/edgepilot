@@ -207,10 +207,13 @@ press whether the car counted it:
 | --- | ---: | ---: |
 | Driver, December drives | 11 | 100% |
 | edgepilot, one frame every 10 ms for 50 ms (until 2026-12-31) | 442 | 63% |
-| edgepilot, repeated every millisecond for 40 ms (since 2026-12-31) | 1240 | 75% |
+| edgepilot, repeated every millisecond for 40 ms (since 2026-12-31) | 2200 | 75% |
 
-The last row is an estimate from how the car slowed and sped up in four drives,
-because the torque does not show single presses 0.2 s apart.
+The last row is an estimate from how the car slowed and sped up in six drives,
+because the torque does not show single presses 0.2 s apart. The lost ones come
+in spells of 1.5 to 3 s, about every ten seconds. Neither the alive counter, the
+time since the cluster's frame, the time between presses, the gear nor the motor
+explains them.
 
 The 37% were lost in runs of up to a minute, whatever the alive counter said.
 What fits: the hybrid controller reads the last `CLU11` it got every 10 ms and

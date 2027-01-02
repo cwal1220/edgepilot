@@ -339,9 +339,9 @@ Libraries `control_core` and `controls`, process `controlsd`.
     driver's buttons, continues the last session after `RES`, and paces
     SET-/RES+ pulses from the vision lead (`modeld`'s lead track and the model's
     lead speed) and the learned cluster/wheel speed ratio.
-  - Behind a lead it looks 2.5 s ahead with a model of the stock cruise, which
-    answers late, and presses the button that brings the stock cruise nearer to
-    the wanted strength ([Lead flow](lead-flow.md#how-it-follows)). If asked
+  - Behind a lead it looks 1.8 s ahead with a model of the stock cruise, which
+    answers late, and presses until the set speed is where the wanted strength
+    needs it ([Lead flow](lead-flow.md#how-it-follows)). If asked
     to, it follows the model's planned speed the same way
     ([Slowing for the road](lead-flow.md#slowing-for-the-road)).
   - The departure detector runs three trackers per stop: close lead, lead

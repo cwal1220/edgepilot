@@ -88,16 +88,14 @@ private:
         bool valid = false;
         // 운전자가 의도한 상한. 운전자의 버튼만 바꾼다.
         float maximum_speed_kph = 0.0f;
-        SetSpeedBelief set_speed;      // 차의 실제 설정 속도
-        float followed_kph = 0.0f;     // 앞차를 마지막으로 따르던 때의 설정 속도
-        bool followed_firmly = false;  // 그때 세게 줄이고 있었다(kFirmKphPerS)
-        double engaged_s = -1.0;       // 크루즈가 걸린 시각
-        double last_press_s = -1.0;    // 우리나 운전자가 마지막으로 누른 시각
-        int last_button = 0;           // 우리가 마지막으로 누른 버튼
-        int unanswered = 0;            // 그쪽으로 이어서 누른 횟수. 차가 따라오면 다시 센다(kMostUnanswered)
-        float answered_kph = 0.0f;     // 그렇게 세기 시작한 속도
-        float counted_kph = 0.0f;      // 평지에서 마지막으로 안 설정에서, 그 뒤 누른 것이 모두 세였을 때의 설정 속도
-        int extra_presses = 0;         // 이미 넉넉히 눌렀는데도 더 누른 횟수
+        SetSpeedBelief set_speed;    // 차의 실제 설정 속도
+        double engaged_s = -1.0;     // 크루즈가 걸린 시각
+        double last_press_s = -1.0;  // 우리나 운전자가 마지막으로 누른 시각
+        int last_button = 0;         // 우리가 마지막으로 누른 버튼
+        float counted_kph = 0.0f;    // 차가 마지막으로 잘 따라온 때부터 누른 것이 모두 세였을 때의 설정 속도
+        int extra_presses = 0;       // 이미 넉넉히 눌렀는데도 더 누른 횟수
+        // 거의 멎은 차에서 그렇게 더 눌러 본 속도. 아니면 NaN
+        float tried_kph = std::numeric_limits<float>::quiet_NaN();
         double waited_from_s = -1.0;   // 이때부터 차가 멎어 있으면 그 속도가 설정 속도다(kHoldingSteadyS)
         double confirmed_s = -1.0;     // 평지에서 천장을 붙잡고 있는 것을 마지막으로 본 시각
         double driver_press_s = -1.0;  // 운전자가 마지막으로 누른 시각. 그 뒤 kDriverSettleS는 자동 명령을 쉰다
@@ -125,7 +123,7 @@ private:
         double first_valid_s = -1.0;  // 이어서 보이기 시작한 시각
         double last_valid_s = -1.0;   // 유효한 앞차를 마지막으로 본 시각
         double confirmed_s = -1.0;    // 앞차로 친 뒤 마지막으로 본 시각
-        void update(const AdaptiveCruiseInput &input);
+        void update(const AdaptiveCruiseInput &input, float own_accel_mps2);
     };
 
     // 클러스터/휠 속도 비. 두 속도가 학습 속도 위일 때 따라가고, 허용 범위를 벗어나면 신호가 깨진
@@ -158,6 +156,7 @@ private:
     struct RoadFollower {
         float need_kph_per_s = 0.0f;  // 계획한 자리에서 계획한 속도가 되는 데 드는 가감속(필터)
         float strength_kph_per_s = 0.0f;
+        bool bend = false;         // 그 길이 굽었다
         bool slowing = false;      // 줄이거나 줄인 속도를 지키고 있다
         bool returning = false;    // 그 뒤 운전자의 속도로 돌아가고 있다
         float start_kph = 0.0f;    // 줄이기 시작한 속도
@@ -168,7 +167,8 @@ private:
         float quiet_s = 0.0f;      // 더 줄일 까닭 없이 지난 시간
         float top_kph = 0.0f;      // 계획한 속도 가운데 가장 빠른 것 - 지금 속도(필터)
         float end_kph = 0.0f;      // 10초 뒤의 속도 - 지금 속도(필터)
-        void update(const AdaptiveCruiseInput &input, float cluster_kph_per_mps, float pull_kph_per_s,
+        // change_kph는 더 누르지 않으면 kAheadS 동안 바뀔 속도다
+        void update(const AdaptiveCruiseInput &input, float cluster_kph_per_mps, float change_kph,
                     float accel_kph_per_s, float maximum_kph, double dt_s);
     };
 
@@ -178,8 +178,8 @@ private:
     void begin_session_if_ready(const AdaptiveCruiseInput &input, const Tick &tick);
     void settle_after_driver(const AdaptiveCruiseInput &input, const Tick &tick);
     float follow_strength(const AdaptiveCruiseInput &input, Tick *tick) const;
-    float wanted_strength(const AdaptiveCruiseInput &input, Tick *tick) const;
-    int pace_buttons(const AdaptiveCruiseInput &input, const Tick &tick, float wanted_kph_per_s, bool active);
+    SetSpeedGoal wanted_strength(const AdaptiveCruiseInput &input, Tick *tick) const;
+    int pace_buttons(const AdaptiveCruiseInput &input, const Tick &tick, const SetSpeedGoal &goal, bool active);
 
     AdaptiveCruiseParams params_;
     Session session_;

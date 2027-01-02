@@ -13,18 +13,18 @@ namespace {
 
 constexpr double kDt = 0.01;
 
-// 이 차: 설정 속도에 1.7초 늦게 답한다. 누르면 짐작에도 알리고, count가 거짓이면 차는 세지 않는다.
+// 이 차. 누르면 짐작에도 알리고, count가 거짓이면 차는 세지 않는다.
 struct Car {
     float speed_kph = 80.0f, set_kph = 80.0f;
-    float pull = 0.0f, seen = 0.0f;  // 가감속과 그 1초 필터(km/h/s)
-    float grade = 0.0f;              // 오르막이 +(km/h/s). 순정이 메우는 몫 밖의 것만 속도에 남는다
+    float pull = 0.0f, built = 0.0f, seen = 0.0f;  // 가감속, 그 가운데 쌓인 몫, 가감속의 1초 필터(km/h/s)
+    float grade = 0.0f;                            // 오르막이 +(km/h/s). 순정이 메우는 몫 밖의 것만 속도에 남는다
     SetSpeedStep step;
     SetSpeedBelief belief;
 
     explicit Car(float kph) : speed_kph(kph), set_kph(kph) { belief.reset(kph); }
 
     void press(int button, bool count = true, int times = 1) {
-        belief.press(button, speed_kph, step, 0.25f);
+        belief.press(button, speed_kph, step, false);
         for (int i = 0; count && i < times; ++i) {
             const bool up = button == kCruiseButtonResume;
             if (up ? set_kph < speed_kph - step.step_kph : set_kph > speed_kph + step.step_kph) set_kph = speed_kph;
@@ -33,7 +33,9 @@ struct Car {
     }
     void run(double seconds) {
         for (double t = 0.0; t < seconds; t += kDt) {
-            pull += (stock_pull_kph_per_s(set_kph - speed_kph) - pull) * static_cast<float>(kDt) / 1.7f;
+            const float asked = stock_pull_kph_per_s(set_kph - speed_kph), dt = static_cast<float>(kDt);
+            built += 0.18f * (asked - pull) * dt;
+            pull += (0.45f * asked + built - pull) * dt / 0.33f;
             const float change = pull + 0.2f * grade;
             speed_kph += change * static_cast<float>(kDt);
             seen += (change - seen) * static_cast<float>(kDt);
@@ -45,10 +47,10 @@ struct Car {
 TEST(StockCruise, ItPullsHarderTheFurtherTheSetSpeedIsAndDistanceIsTheInverse) {
     EXPECT_FLOAT_EQ(stock_pull_kph_per_s(0.0f), 0.0f);
     EXPECT_FLOAT_EQ(stock_pull_kph_per_s(-0.6f), 0.0f) << "조금 빠른 것은 내버려 둔다";
-    EXPECT_NEAR(stock_pull_kph_per_s(5.0f), 1.0f, 0.05f);
-    EXPECT_NEAR(stock_pull_kph_per_s(-5.0f), -1.45f, 0.05f) << "줄이는 쪽이 세다";
-    EXPECT_NEAR(stock_pull_kph_per_s(-30.0f), -4.6f, 0.1f) << "더 벌려도 더 세지지 않는다";
-    for (const float pull : {-4.3f, -3.0f, -1.0f, -0.2f, 0.2f, 1.0f, 2.0f, 4.0f})
+    EXPECT_NEAR(stock_pull_kph_per_s(5.0f), 1.2f, 0.05f);
+    EXPECT_NEAR(stock_pull_kph_per_s(-5.0f), -1.67f, 0.05f) << "줄이는 쪽이 세다";
+    EXPECT_NEAR(stock_pull_kph_per_s(-30.0f), -5.6f, 0.1f) << "더 벌려도 더 세지지 않는다";
+    for (const float pull : {-5.0f, -3.0f, -1.0f, -0.2f, 0.2f, 1.0f, 2.0f, 3.5f})
         EXPECT_NEAR(stock_pull_kph_per_s(stock_distance_kph(pull)), pull, 0.001f);
     EXPECT_GT(stock_distance_kph(-100.0f), -60.0f) << "낼 수 없는 세기에도 끝이 있다";
 }
@@ -63,7 +65,9 @@ TEST(StockCruise, TheBeliefFindsOutHowManyPressesCounted) {
         }
         car.run(4.0);
         EXPECT_NEAR(car.belief.set_kph(), car.set_kph, counted < 6 ? 2.1f : 4.1f) << counted;
-        EXPECT_NEAR(car.belief.pull_kph_per_s(), car.pull, 0.7f) << counted;
+        const float before_kph = car.speed_kph, told_kph = car.belief.speed_change_kph(before_kph, 2.0f);
+        car.run(2.0);
+        EXPECT_NEAR(told_kph, car.speed_kph - before_kph, 1.5f) << counted << ": 2초 뒤의 속도를 내다본다";
     }
 }
 
@@ -89,7 +93,7 @@ TEST(StockCruise, APressAgainstTheMotionIsCountedFromTheSpeed) {
 
     SetSpeedBelief near;
     near.reset(80.0f);
-    near.press(kCruiseButtonResume, 81.5f, SetSpeedStep(), 0.0f);
+    near.press(kCruiseButtonResume, 81.5f, SetSpeedStep(), true);
     EXPECT_NEAR(near.set_kph(), 82.0f, 0.01f);
 }
 
@@ -150,7 +154,7 @@ TEST(StockCruise, ManyPressesLeaveAFiniteBelief) {
         if (i % 3 == 0) car.press(up ? kCruiseButtonResume : kCruiseButtonSet, i % 4 != 0);
         car.run(0.1);
         ASSERT_TRUE(std::isfinite(car.belief.set_kph())) << i;
-        ASSERT_TRUE(std::isfinite(car.belief.pull_kph_per_s())) << i;
+        ASSERT_TRUE(std::isfinite(car.belief.speed_change_kph(car.speed_kph, 2.0f))) << i;
         ASSERT_GE(car.belief.set_kph(), car.step.minimum_kph) << i;
         car.set_kph = std::clamp(car.set_kph, 30.0f, 140.0f);
     }
@@ -158,23 +162,52 @@ TEST(StockCruise, ManyPressesLeaveAFiniteBelief) {
     EXPECT_NEAR(car.belief.set_kph(), car.set_kph, 2.1f);
 }
 
-// 버튼의 값어치: 더 줄여야 하면 SET-가, 더 올려야 하면 RES+가 빗나감을 줄이고, 맞으면 둘 다 늘린다. 줄여야 할 때 덜 줄이는 것이
-// 더 무겁다.
-TEST(StockCruise, ExpectedMissRanksTheButtons) {
+// 순정은 물은 것의 절반쯤만 바로 내고 나머지는 몇 초에 걸쳐 쌓는다. 되돌려도 그만큼 천천히 풀린다.
+TEST(StockCruise, HalfOfThePullComesAtOnceAndTheRestBuildsUp) {
+    StockPull pull;
+    const auto run = [&](float asked, double seconds) {
+        for (double t = 0.0; t < seconds; t += kDt) pull.step(asked, static_cast<float>(kDt));
+    };
+    run(-4.0f, 1.0);
+    EXPECT_NEAR(pull.now, -2.0f, 0.3f);
+    run(-4.0f, 20.0);
+    EXPECT_NEAR(pull.now, -4.0f, 0.1f);
+    run(0.0f, 1.0);
+    EXPECT_NEAR(pull.now, -1.9f, 0.3f) << "설정을 지금 속도로 되돌려도 아직 줄고 있다";
+
+    // 내다본 것과 그렇게 몰아 본 것이 같다
+    const float told_kph = pull.speed_change(2.0f, 2.5f), asked = pull.asked_for(1.0f, 2.5f);
+    StockPull copy = pull;
+    float change_kph = 0.0f;
+    for (double t = 0.0; t < 2.5; t += kDt) {
+        copy.step(2.0f, static_cast<float>(kDt));
+        change_kph += copy.now * static_cast<float>(kDt);
+    }
+    EXPECT_NEAR(told_kph, change_kph, 0.5f);
+    run(asked, 2.5);
+    EXPECT_NEAR(pull.now, 1.0f, 0.1f);
+}
+
+// 바라는 가감속에 드는 설정 속도와, 버튼이 거기에 얼마나 다가가게 하는지
+TEST(StockCruise, TheNeededSetSpeedAndWhatAButtonGains) {
     SetSpeedBelief belief;
     const SetSpeedStep step;
     belief.reset(80.0f);
-    const auto miss = [&](int button, float wanted) { return belief.expected_miss(button, 80.0f, wanted, step); };
-    EXPECT_LT(miss(kCruiseButtonSet, -2.0f), miss(0, -2.0f));
-    EXPECT_GT(miss(kCruiseButtonResume, -2.0f), miss(0, -2.0f));
-    EXPECT_LT(miss(kCruiseButtonResume, 1.0f), miss(0, 1.0f));
-    EXPECT_GT(miss(kCruiseButtonSet, 0.0f), miss(0, 0.0f));
-    EXPECT_GT(miss(kCruiseButtonResume, 0.0f), miss(0, 0.0f));
-    belief.reset(stock_distance_kph(-3.0f) + 80.0f);
-    const float weak = miss(0, -4.0f), strong = miss(0, -2.0f);  // 둘 다 1 km/h/s 빗나간다
-    EXPECT_NEAR(strong, 1.0f, 0.01f);
-    EXPECT_NEAR(weak, 1.6f, 0.01f);
-    EXPECT_FLOAT_EQ(belief.likely_miss(0, 80.0f, -2.0f, step), strong) << "갈래가 하나면 같다";
+    const SetSpeedGoal slow{-2.0f, 2.5f, 100.0f}, fast{2.0f, 2.5f, 100.0f}, keep{0.0f, 2.5f, 100.0f};
+    EXPECT_LT(belief.off_kph(80.0f, slow), -6.0f);
+    EXPECT_GT(belief.off_kph(80.0f, fast), 10.0f);
+    EXPECT_NEAR(belief.off_kph(80.0f, keep), 0.0f, 0.01f);
+    EXPECT_NEAR(belief.gain_kph(kCruiseButtonSet, 80.0f, slow, step), 2.0f, 0.01f) << "멀면 한 칸 그대로";
+    EXPECT_NEAR(belief.gain_kph(kCruiseButtonResume, 80.0f, slow, step), -2.0f, 0.01f);
+    EXPECT_NEAR(belief.gain_kph(kCruiseButtonResume, 80.0f, fast, step), 2.0f, 0.01f);
+    EXPECT_LT(belief.gain_kph(kCruiseButtonSet, 80.0f, keep, step), 0.0f);
+    EXPECT_FLOAT_EQ(belief.needed_kph(80.0f, {2.0f, 2.5f, 83.0f}, step), 83.0f) << "천장은 넘지 않는다";
+    EXPECT_FLOAT_EQ(belief.needed_kph(32.0f, slow, step), step.minimum_kph);
+
+    // 세게 줄이던 중의 RES+는 지금 속도 위로 뛴다: 조금 덜 줄이려는 것이면 오히려 멀어진다
+    belief.reset(60.0f);
+    EXPECT_LT(belief.gain_kph(kCruiseButtonResume, 80.0f, {-3.0f, 2.5f, 100.0f}, step), 0.0f);
+    EXPECT_GT(belief.gain_kph(kCruiseButtonResume, 80.0f, keep, step), 10.0f);
 }
 
 }  // namespace

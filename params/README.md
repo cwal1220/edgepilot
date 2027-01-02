@@ -135,35 +135,37 @@ for a lead and does not speed up until the foot is gone.
 The rules of the button decision are code constants (`adaptive_cruise.cc`,
 `stock_cruise.cc`):
 
-- Behind a lead it looks at both cars 2.5 s ahead and slows or speeds up by the
+- Behind a lead it looks at both cars 1.8 s ahead and slows or speeds up by the
   difference in speed and by the gap error, more when the car comes closer or is
   nearer than wanted, but no more than it takes to arrive at the wanted gap
   ([How it follows](../docs/lead-flow.md#how-it-follows)).
 - With `follow_model_slowdown` it also slows for the speed the model plans 5 to
   10 s ahead, by about 10 km/h at most where the road does not bend and the
-  model does not want to slow down a lot. `RES+` once the car has slowed by
-  2 km/h makes it ignore the model for 10 s, `SET-` ends that ([Slowing for the
-  road](../docs/lead-flow.md#slowing-for-the-road)).
+  model does not want to slow down a lot. Behind a lead it does so only in a
+  bend or where the model wants to be 20 km/h slower than the lead. `RES+` once
+  the car has slowed by 2 km/h makes it ignore the model for 10 s, `SET-` ends
+  that ([Slowing for the road](../docs/lead-flow.md#slowing-for-the-road)).
 - The stock cruise pulls harder the further its set speed is from the current
-  speed. So the distance between them sets the strength: 14 km/h below for the
-  default slow-down, 10 km/h above for the speed-up, and about 22 km/h below
-  when it has to slow as hard as it can.
+  speed, and half of its pull takes seconds to build up. So the distance between
+  them sets the strength: for the default slow-down 22 km/h below at first and
+  11 later, for the speed-up 19 km/h above at first and 9 later. It never goes
+  more than 22 km/h below.
 - A press lasts 40 ms, which is how long the driver's shortest counted press
   lasts, and `pandad` repeats it every millisecond so that the car misses fewer
   ([Cruise buttons](../docs/k7-panda-port.md#cruise-buttons)). It still misses
   about a quarter.
-- `SET-` can follow every 0.2 s, the pace of a driver tapping fast, and `RES+`
-  every 0.3 s.
+- A press can follow every 0.2 s, the pace of a driver tapping fast.
 - A lead within 60 m counts at once, a farther one once it has been seen for
-  1.5 s. One that drops out is kept for 0.6 s. Then the car holds its current
-  speed, or keeps its set speed if it was slowing hard, and 2 s after the lead
-  is gone the set speed goes back up to the driver's
-  ([why](../docs/lead-flow.md#coming-back-to-the-drivers-speed)).
-- It presses when that brings the stock cruise nearer to the wanted strength by
-  0.2 km/h/s. Behind a lead it takes 0.7 right after a press and 0.3 from 1.5 s
-  on, and 0.5 more to turn back within 3 s, so noise in the lead measurement
-  does not send `SET-` and `RES+` in turn. When it has to slow by more than
-  1.5 km/h/s, it presses `SET-` for the slightest gain and no `RES+`.
+  1.5 s. One that drops out is kept for 0.6 s. Then nothing is pressed, and 1 s
+  after the lead was last seen the set speed goes back up to the driver's, 2 s
+  after a lead that was slower than the car, and not while a slower car is in
+  view ([why](../docs/lead-flow.md#coming-back-to-the-drivers-speed)).
+- It presses when the set speed is more than 1 km/h from where the wanted
+  strength needs it. Behind a lead it takes 2 km/h to slow down and 3.5 to speed
+  up, and 2 more to turn back within 3 s, so noise in the lead measurement does
+  not send `SET-` and `RES+` in turn. While it has to slow by more than 0.5
+  km/h/s, it presses no `RES+`. On the way back to the driver's speed the last
+  step waits until the car is within 4 km/h.
 - This car does not report the set speed on CAN, and a press may not count. So
   the controller keeps several possible set speeds and weighs them by how the
   car speeds up and slows down ([How it
@@ -172,20 +174,20 @@ The rules of the button decision are code constants (`adaptive_cruise.cc`,
     car is more than 2 km/h beyond it: after `RES+` in a slow-down the set speed
     is 2 km/h above the current speed ([What a press
     does](../docs/lead-flow.md#how-the-stock-cruise-answers)).
-  - Presses that did not reach the car show up this way, and are repeated. After
-    8 presses one way that the car does not follow, it waits 3 to 20 s before
-    each further one. While it slows for a lead or the plan it goes on with
-    `SET-`.
+  - Presses that did not reach the car show up this way, and are repeated. Once
+    the set speed would be 24 km/h beyond where it must be if every press had
+    counted, it waits 3 to 20 s before each further one. While it slows for a
+    lead or the plan it goes on with `SET-`.
   - On a slope over 3.5%, measured with the body's acceleration sensor, a car
     that cannot hold its speed must not pile up presses. There it presses
     nothing once the driver's speed was held on the flat, and on the way back to
-    it at most 12 times more than it takes if every press counts.
+    it at most 12 times beyond 4 km/h more than it takes if every press counts.
   - None of it counts until 3 s after the accelerator is released: the driver's
     pedal is not the set speed.
 - If the steering or the vision cruise stops in the middle of a slow-down, the
   stock cruise keeps the set speed it has at that moment and goes on slowing to
-  it: about 22 km/h below the car's speed when it slowed as hard as it can, else
-  up to 14. In the middle of a speed-up it is up to 10 km/h above.
+  it: up to about 22 km/h below the car's speed. In the middle of a speed-up it
+  is up to 19 km/h above, but not above the driver's speed.
 - The set speed cannot go under 30 km/h. At 30 the stock cruise ignored `SET-`
   23 times in the driver's test of 2026-12-31, and it ignores a `SET` below
   30 km/h (twice in the recordings). `RES` after such a `SET` goes back to the
@@ -537,7 +539,7 @@ upstream's values:
 | `path_read_lead_s` | 0 | sway every 2 to 3 s at speed: raise it; the car then cuts further inside in curves |
 | `steering_angle_deadzone_deg`, `torque_straight_kp_scale` | 0, 1 | wheel shakes at about 2 Hz on slow straights: raise the first, lower the second |
 | `min_steer_speed_mps` | 0.5 | raise it if the MDPS does not follow at low speed. It is told 60 km/h while steering, so opendbc's `minSteerSpeed` need not apply |
-| `max_acceleration_kph_per_s`, `max_deceleration_kph_per_s` | 1.5 | raise them if the vision cruise is slow to follow. The code assumes the K7's stock cruise (`kPullPerKph`, `kFullPullKphPerS`, 2 km/h per press) |
+| `max_acceleration_kph_per_s`, `max_deceleration_kph_per_s` | 1.5 | raise them if the vision cruise is slow to follow. The code assumes the K7's stock cruise (the constants of `stock_cruise.cc`, 2 km/h per press) |
 
 `torque_kp` and `lane_path_weight` come last: in [simulated
 cars](../docs/lateral-control.md#another-car) with other steering motors, other
