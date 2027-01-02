@@ -48,13 +48,12 @@ processes it starts, so a variable set for the manager reaches every process.
 `modeld <supercombo.axmodel>` takes one argument, the model. The runtime
 targets the Smoked Cheddar supercombo core (openpilot e170f08): 5 inputs
 (`input_imgs` and `big_input_imgs` uint8 `[1,12,128,256]`, `desire` `[1,33,8]`,
-`features_buffer` `[1,32,512]`, `traffic_convention` `[1,2]`) and 12 head
-outputs reassembled into 2580 floats; `out_action` is read where the model has
-it, `out_desire_pred`, `out_wide_from_device` and `out_plan_std` are not. Models
-built from the earlier release (desire `[1,25,8]`, features `[1,24,512]`) do
-not load. `modeld` checks
-names, shapes, dtypes, and buffer sizes at startup and refuses any other
-axmodel rather than misreading it.
+`features_buffer` `[1,32,512]`, `traffic_convention` `[1,2]`) and 13 head
+outputs, `out_action` among them, reassembled into 2580 floats;
+`out_desire_pred`, `out_wide_from_device` and `out_plan_std` are not read.
+Models built from the earlier release (desire `[1,25,8]`, features
+`[1,24,512]`) do not load. `modeld` checks names, shapes, dtypes, and buffer
+sizes at startup and refuses any other axmodel rather than misreading it.
 
 | Variable | Default | Effect |
 | --- | --- | --- |

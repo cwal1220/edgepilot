@@ -216,7 +216,6 @@ public:
         split.right_prob = right_prob_eff_;
         split.outer_left_prob = outer_left_prob_.value();
         split.outer_right_prob = outer_right_prob_.value();
-        split.lines_clear = mean_switch_probability() > kFallbackEnterProbability;
         split.blinker = blinker;
         split.lane_change = lane_change_scale_ >= 1.0 ? 0 : lane_change_left_ ? -1 : 1;
         split_.update(split);
@@ -488,11 +487,14 @@ struct LateralPlanner::Impl {
 
     // MPC와 모델 경로나 action이 내는 목표. 차로 유지 법칙과 플랜트 역의 몫은 update가 붙인다.
     LateralTarget plan_target(const ModelState &model, float v_ego, float measured_curvature) {
-        // Laneless 모드는 upstream_target으로 끝난다. 왼쪽 포켓이 갈라지는 동안만 아래 Lane 모드 계산으로 차선 경로를
-        // 그 몫만큼 섞는다.
+        // Laneless 모드는 laneless_target으로 끝난다. 왼쪽 깜빡이를 켜고 포켓으로 들어가는 동안만 아래 Lane 모드 계산으로
+        // 차선 경로를 그 가중만큼 섞는다.
         bool use_model_path = true;
         if (laneless_mode) {
-            const double lane_share = std::max(lane_planner.split().laneless_share(v_ego), short_plan_lane_share);
+            // 교차로에서 천천히 꺾는 것은 모델에 맡긴다
+            const double pocket_share =
+                lane_planner.split().weight() * interp(v_ego * 3.6f, {25.0f, 35.0f}, {0.0f, 1.0f});
+            const double lane_share = std::max(pocket_share, short_plan_lane_share);
             // 내려온 몫에는 0 대신 부동소수 찌꺼기(1e-16)가 한 프레임 남을 수 있다
             if (!(lane_share > 1e-6)) return laneless_target(model, v_ego, measured_curvature);
             plan_mix = 1.0 - lane_share;
@@ -514,6 +516,8 @@ struct LateralPlanner::Impl {
         LateralTarget model_target;
         if (model_weight > 0.0) {
             model_target = plan_yaw_target(model, v_ego);
+            if (laneless_mode && path_memory.share() <= 0.0 && short_plan_lane_share <= 0.0)
+                steer_by_action(model, v_ego, &model_target);
             std::array<double, kLateralControlN> times{}, model_curvatures{};
             for (int i = 0; i < kLateralControlN; ++i) {
                 times[i] = model_t_idx_double(i);
@@ -545,9 +549,7 @@ struct LateralPlanner::Impl {
             target.target_y_m = mix(target.target_y_m, model_target.target_y_m);
         }
         target.model_path_share = static_cast<float>(model_weight);
-        // 왼쪽 포켓 옆에서는 차선 경로를 섞은 이 목표가 action의 한계와 대신할 길이 된다
-        if (laneless_mode && path_memory.share() <= 0.0 && short_plan_lane_share <= 0.0)
-            steer_by_action(model, v_ego, &target);
+        target.uses_action = model_target.uses_action;
         return target;
     }
 
@@ -707,8 +709,8 @@ struct LateralPlanner::Impl {
             if (lane_probability > kFallbackExitProbability) laneless_buffer = false;
         }
         const bool use_model_path = laneless_buffer;
-        // 모델 경로 구간의 목표는 Laneless 모드와 같은 계산(plan_yaw_target)이다: 모델 경로 위치를 Lane MPC로 따라가면
-        // 저속 회전에서 덜 꺾고 늦는다(docs/lateral-control.md의 Model path). MPC는 늘 차선 경로를 따르고 둘 사이의
+        // 모델 경로 구간의 목표는 plan의 방향각으로 낸다(plan_yaw_target): 모델 경로 위치를 Lane MPC로 따라가면 저속
+        // 회전에서 덜 꺾고 늦는다(docs/lateral-control.md의 Model path). MPC는 늘 차선 경로를 따르고 둘 사이의
         // 인계만 출력(psi·곡률)에서 섞는다. 전환 순간에도 차선의 몫은 절반이라 한 프레임에 바꾸면 튄다.
         const double mix_target = use_model_path ? 1.0 : 0.0;
         const double mix_step = (mix_target > plan_mix ? kPlanMixOutRatePerS : kPlanMixInRatePerS) * kDtMdl;
@@ -772,24 +774,16 @@ struct LateralPlanner::Impl {
         target->blinker_request = desire_helper.blinker_request();
     }
 
-    // Laneless 모드 = openpilot 메인의 get_curvature_from_plan. 차선과 MPC 없이 모델 plan의 yaw와 yaw rate를 그대로
-    // 목표로 넘기고(왼쪽 포켓이 갈라지는 동안만 plan_target이 차선 경로를 섞는다), 컨트롤러의 lag_adjusted_curvature가
-    // 같은 식 2·ψ(t_d)/(v·t_d) − ψ̇(0)/v를 t_d = 조향 지연 + plan 나이 + 읽기 앞섬에서 적용한다.
-    LateralTarget upstream_target(const ModelState &model, float v_ego, float measured_curvature) {
-        LateralTarget target = plan_yaw_target(model, v_ego);
-        // 차선 모드로 돌아가면 낡은 MPC 해가 아니라 지금 곡률에서 출발한다.
+    // Laneless 모드의 목표: 차선과 MPC 없이 모델의 action, 그것을 쓸 수 없으면 모델 경로(plan_yaw_target)
+    LateralTarget laneless_target(const ModelState &model, float v_ego, float measured_curvature) {
+        // Lane 모드로 돌아가면 낡은 MPC 해가 아니라 지금 곡률에서 출발한다
         laneless_buffer = false;
         low_probability_frames = 0;
         plan_mix = 1.0;
         mpc.reset();
         initial_curvature = measured_curvature;
         invalid_count = 0;
-        return target;
-    }
-
-    // 차선 경로를 섞지 않는 Laneless 모드의 목표
-    LateralTarget laneless_target(const ModelState &model, float v_ego, float measured_curvature) {
-        LateralTarget target = upstream_target(model, v_ego, measured_curvature);
+        LateralTarget target = plan_yaw_target(model, v_ego);
         // 계획이 짧으면 action도 서려는 것이라 기억한 길로 간다
         if (path_memory.share() <= 0.0) steer_by_action(model, v_ego, &target);
         return target;
@@ -817,7 +811,6 @@ struct LateralPlanner::Impl {
         for (int i = 0; i < kLateralControlN; ++i) target->psis[i] = action_yaw(curvature, v_ego, i);
         std::fill_n(target->curvatures, kLateralControlN, curvature);
         target->uses_action = true;
-        target->model_path_share = 1.0f;
     }
 
     // 곡률 curvature로 도는 원호의 i번째 시각 방향각. lag_adjusted_curvature가 어느 시각에서 읽어도 그 곡률이 나온다.
@@ -825,7 +818,9 @@ struct LateralPlanner::Impl {
         return curvature * std::max(v_ego, kMinCurvatureSpeedMps) * model_t_idx(i);
     }
 
-    // openpilot 메인 get_curvature_from_plan 목표. 상태를 바꾸지 않아 Lane 모드의 모델 경로 구간도 쓴다.
+    // 모델 경로의 목표. openpilot 메인의 get_curvature_from_plan처럼 모델 plan의 yaw와 yaw rate를 그대로 넘기고,
+    // 컨트롤러의 lag_adjusted_curvature가 같은 식 2·ψ(t_d)/(v·t_d) − ψ̇(0)/v를 t_d = 조향 지연 + plan 나이 + 읽기
+    // 앞섬에서 적용한다. Lane 모드의 모델 경로 구간과, action의 한계와 대신할 길이 쓴다.
     LateralTarget plan_yaw_target(const ModelState &model, float v_ego) const {
         constexpr double kMinSpeed = 1.0;  // openpilot drive_helpers.MIN_SPEED
         const double speed = std::max<double>(v_ego, kMinSpeed);

@@ -24,14 +24,6 @@ constexpr double kRefNarrowRcS = 0.5;
 constexpr double kRefWidenRcS = 3.0;
 constexpr int kRefLostFrames = 20;
 constexpr double kMaxDistanceM = 150.0;  // 이보다 길게 넓으면 갈라짐이 아니라 넓은 차로로 본다
-// Laneless 모드의 몫(laneless_share). kLanelessMinKph까지는 모델 경로만 쓰고(더 느리면 경로가 급하게 꺾인다) 그 위
-// kLanelessFadeInKph에서 다 켠다. 갈라짐이 끝난 뒤 kLanelessHoldS 동안 더 따르고 초당 kLanelessReleasePerS로 놓는다:
-// 모델 경로는 이때도 포켓 쪽으로 치우쳐 있다.
-constexpr double kLanelessMinKph = 25.0;
-constexpr double kLanelessFadeInKph = 10.0;
-constexpr double kLanelessHoldS = 1.5;
-constexpr double kLanelessReleasePerS = 1.0;
-constexpr double kLanelessAfterLeftM = 150.0;  // 왼쪽으로 가려 한 뒤 오른쪽 선에 붙이지 않는 거리(m)
 
 }  // namespace
 
@@ -42,24 +34,17 @@ double LaneSplit::reference_width(double learned_width_m) const {
     return std::min(kMaxLaneWidthM, learned_width_m);
 }
 
-double LaneSplit::laneless_share(double v_ego) const {
-    return laneless_share_ * std::clamp((v_ego * 3.6 - kLanelessMinKph) / kLanelessFadeInKph, 0.0, 1.0);
-}
-
 // 붙일 쪽, 목표 가중, 가중, 기준 폭 순서다. 기준 폭은 이번 프레임에 갈라지는 중인지(active_)를 보고 멈추므로 가중
 // 다음에 갱신한다. 꺼지면 목표 가중이 0이라 남은 가중이 초당 kRatePerS로 빠진다.
 void LaneSplit::update(const LaneSplitInput &in) {
-    const bool going_left = in.lane_change < 0 || anchor_side_ < 0;
-    after_left_m_ = going_left ? 0.0 : after_left_m_ + std::max(0.0, in.v_ego) * kDtMdl;
     update_side(in);
     const double excess = in.ahead_width_m - reference_width(in.learned_width_m);  // 앞 폭이 기준 폭을 넘은 만큼(m)
     const double target = target_weight(in, excess);
-    update_weight(target);
+    // Laneless 모드는 왼쪽 깜빡이를 켜고 포켓으로 들어갈 때만 붙인다. 갈라지는 중이라는 것(active_)은 그대로 안다.
+    const bool follows = !laneless_ || (in.blinker < 0 && left_edge_);
+    update_weight(follows ? target : 0.0);
     active_ = target > 0.0 || weight_ > 0.0;
     update_reference(in);
-    const bool only_left_of_wide =
-        excess > kExcessStartM && in.right_prob <= kLineMinProb && in.left_prob > kLineMinProb;
-    update_laneless_share(in, only_left_of_wide);
 }
 
 // 도로 끝 차로인지 보고 붙일 쪽을 정한다. 가장 왼쪽 차로는 오른쪽 선에, 가장 오른쪽 차로는 왼쪽 선에 붙인다(갈라져
@@ -71,11 +56,6 @@ void LaneSplit::update_side(const LaneSplitInput &in) {
     right_edge_ = edge(in.outer_right_prob, right_edge_);
     wanted_side_ = left_edge_ == right_edge_ ? 0 : left_edge_ ? 1 : -1;
     if (in.blinker != 0 && (in.blinker < 0 ? left_edge_ : right_edge_)) wanted_side_ = in.blinker;
-    if (!laneless_) return;
-    // Laneless 모드는 오른쪽 끝의 갈라짐(1차로 도로에서 오른쪽 깜빡이를 켠 것도)에는 붙이지 않는다. 운전자가 왼쪽으로
-    // 가려 한 뒤 kLanelessAfterLeftM 동안은 오른쪽 선에도 붙이지 않는다: 깜빡이를 켜고 포켓으로 들어간 차를 직진 차로로
-    // 되돌리게 된다. 그동안은 모델 경로다.
-    if (wanted_side_ > 0 ? right_edge_ || after_left_m_ < kLanelessAfterLeftM : !left_edge_) wanted_side_ = 0;
 }
 
 // 목표 가중: 넘친 폭이 kExcessStartM이면 0, kExcessFullM이면 1. 붙일 쪽이 없거나, 차선 변경 중이거나, 붙일 선이 흐리면
@@ -122,35 +102,4 @@ void LaneSplit::update_reference(const LaneSplitInput &in) {
     }
     const double rc = in.near_width_m < ref_width_m_ ? kRefNarrowRcS : kRefWidenRcS;
     ref_width_m_ += kDtMdl / (rc + kDtMdl) * (in.near_width_m - ref_width_m_);
-}
-
-// Laneless 모드의 차선 경로 몫(laneless_share_). 갈라지는 동안 가중을 따라 오르고, 가중이 빠지기 시작하면
-// kLanelessHoldS만큼 그대로 둔 뒤 kLanelessReleasePerS로 가중까지 내린다. 유지는 직진 차로를 지키던 때만 한다.
-// 다음이면 기다리지 않고 kRatePerS로 내린다:
-// - 차로가 아직 넓은데 왼쪽 선만 또렷하다(only_left_of_wide): 차선 경로가 포켓의 바깥 선을 따라 끌려간다.
-// - 두 선이 흐리다(Lane 모드가 모델 경로로 가는 판정값).
-// - 왼쪽 선에 붙어 있었거나 왼쪽 깜빡이를 켰다: 경계선이 보일 때 유지하면 직진 차로로 되돌린다.
-// - 차선을 바꾸거나 기능을 껐다.
-void LaneSplit::update_laneless_share(const LaneSplitInput &in, bool only_left_of_wide) {
-    if (!laneless_) {
-        laneless_share_ = laneless_hold_s_ = 0.0;
-        return;
-    }
-    if (weight_ > 0.0 && weight_ >= laneless_share_) {
-        laneless_share_ = weight_;
-        laneless_hold_s_ = kLanelessHoldS;
-        laneless_side_ = anchor_side_;
-        return;
-    }
-    const bool keep_through_lane = enabled_ && laneless_side_ > 0 && in.blinker >= 0 && !only_left_of_wide &&
-                                   in.lane_change == 0 && in.lines_clear;
-    double rate = kLanelessReleasePerS;
-    if (!keep_through_lane) {
-        laneless_hold_s_ = 0.0;
-        rate = kRatePerS;
-    } else if (laneless_hold_s_ > 0.0) {
-        laneless_hold_s_ -= kDtMdl;
-        return;
-    }
-    laneless_share_ = std::max(weight_, laneless_share_ - rate * kDtMdl);
 }

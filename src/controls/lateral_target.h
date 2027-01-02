@@ -36,13 +36,13 @@ struct LateralTarget {
     uint64_t capture_timestamp_ns = 0;
     bool mpc_solution_valid = false;
     // 이 계획이 모델(plan 방향각이나 action)에서 왔다: Laneless 모드이거나, Lane 모드에서 차선이 흐려 모델 경로로 간
-    // 구간이다. 설정(SteeringParams::laneless_mode)과 다르다. 두 모드가 왼쪽 포켓에서 차선 경로를 섞는 동안에도
-    // 참이다.
+    // 구간이다. 설정(SteeringParams::laneless_mode)과 다르다. Laneless 모드가 왼쪽 깜빡이를 켜고 포켓으로 들어가며
+    // 차선 경로를 섞는 동안에도 참이다.
     bool uses_model_path = false;
-    // 모델의 action으로 낸 계획이다(Laneless 모드). 방향각과 곡률이 action의 곡률로 도는 원호다.
+    // 모델의 action으로 낸 계획이다(Laneless 모드). 차선 경로를 섞지 않으면 방향각과 곡률이 그 곡률로 도는 원호다.
     bool uses_action = false;
-    // psis와 curvatures에서 모델 경로의 몫(0~1). 나머지는 차선 경로다. 두 경로를 오가는 동안과 왼쪽 포켓에서만 0과 1
-    // 사이다. 읽기 앞섬(drive_helpers.h의 path_read_lead)이 쓴다.
+    // psis와 curvatures에서 모델(경로나 action)의 몫(0~1). 나머지는 차선 경로다. 둘을 오가는 동안만 0과 1 사이다. 읽기
+    // 앞섬(drive_helpers.h의 path_read_lead)이 쓴다.
     float model_path_share = 0.0f;
     // 모델 계획이 짧아 쓸 수 없어도(PathAvailability) 이 목표로 조향할 수 있다: 아주 느릴 때 기억한 길로 가거나
     // (planning/path_memory) 또렷한 차선으로 간다.
@@ -73,8 +73,7 @@ struct LateralTarget {
     float lane_right_prob = 0.0f;
     float lane_left_std = 0.0f;
     float lane_right_std = 0.0f;
-    // 경로에서 차선의 몫(0~1). 모델 경로(uses_model_path)면 0이고, Laneless 모드가 왼쪽 포켓에서 차선 경로를 섞는
-    // 동안만 0보다 크다.
+    // 경로에서 차선의 몫(0~1). 모델 경로(uses_model_path)면 0이고, Laneless 모드가 차선 경로를 섞는 동안만 0보다 크다.
     float lane_d_prob = 0.0f;
     // 차로 갈라짐 붙이기의 가중(0~1)과 붙인 쪽(+1 오른쪽 선, -1 왼쪽 선, 0 없음). 제어에는 쓰지 않는다
     // (replay_closed_loop CSV의 spw, sps, sref).

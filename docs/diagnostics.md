@@ -100,7 +100,9 @@ when, while both steer, the path source (`Laneless`, `Action`) or the use of the
 steering plant's inverse (the lane keeping law, Laneless mode) differs in more
 than 10 % of the ticks:
 the route's `params/` copy is taken when the route starts, so a setting changed
-while driving is not in it.
+while driving is not in it. A Laneless drive from before 2027-01-02 always
+differs: the model's path steered it, where the action would now, which builds
+before 71 were not taught and files up to version 15 do not have.
 A route engaged before recording started needs `--force-engaged`. The cruise
 state is estimated from the driver's SET/RES, so to look at the cruise, start
 the replay before that session begins.

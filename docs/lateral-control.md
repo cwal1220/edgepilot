@@ -28,7 +28,7 @@ Each rule, where it lives, and where its evidence is:
 | --- | --- | --- |
 | Lane probability falls with lane width from 4.5 to 5.5 m (upstream 4 to 5 m) | `lateral_planner.cc`, lane probabilities | [Lane width](#lane-width) |
 | An edge lane that widens keeps to the line that continues, or with a fresh blinker toward the split follows it | `lane_split.*`, `LaneSplit::update` | [Lane splits](#lane-splits) |
-| Laneless mode follows that lane path too, but only while a left pocket opens beside the leftmost lane and for 1.5 s after | `lane_split.*`, `laneless_share` | [Left pockets in Laneless mode](#left-pockets-in-laneless-mode) |
+| Laneless mode follows that lane path only into a left pocket, with the left blinker on | `lane_split.*`, `plan_target` | [Left pockets in Laneless mode](#left-pockets-in-laneless-mode) |
 | The switch to the model path reads the smallest lane std of the last 0.5 s, on a 0.25 to 0.5 band | `lateral_planner.cc`, `switch_std_mod` | [Lane std](#lane-std) |
 | Without lanes the target is the plan-yaw law, mixed in over 0.5 s and out over 0.25 s | `lateral_planner.cc`, `update_path_source` | [Model path](#model-path) |
 | Rolling below 18 km/h, a plan shorter than 5 m no longer pauses steering: the path the car was on is remembered and followed, by the lane lines where they lead the same way | `path_memory.*`, `update_short_plan_lanes` | [Path memory](#path-memory) |
@@ -162,81 +162,59 @@ out.
 
 ### Left pockets in Laneless mode
 
-The model's path drifts toward a left-turn pocket while it opens, and Laneless
-mode has nothing against it. On the same road on 2026-11-29 (61) and
-2026-12-26 (69) the car left the through lane's centre by more than 40 cm at
-the same places, up to 1.1 m at 62 km/h, two different models alike.
+The model's path drifts toward a left-turn pocket while it opens. Steered by
+it, as Laneless mode was until 2027-01-02, the car left the through lane's
+centre by more than 40 cm at the same places on 2026-11-29 (61) and 2026-12-26
+(69), up to 1.1 m at 62 km/h. So from 2026-12-26 the mode followed the anchored
+lane path of [Lane splits](#lane-splits) beside every left pocket. The
+[action](#laneless-mode) of model 71 keeps the through lane by itself, and only
+the other half of that rule is left: the way into the pocket.
 
-So while a pocket opens beside the leftmost lane, Laneless mode follows the
-anchored lane path of [Lane splits](#lane-splits), solved by the same lane MPC
-and mixed with the model's path by the anchor weight. When the weight starts
-to fall the share stays for 1.5 s and then goes back to the model over 1 s.
-It is off below 25 km/h and full from 35. The setting is Lane mode's,
-`lane_split_anchor`; with it off, the command is bit-identical to the model
-path.
+With a fresh left blinker while the leftmost lane widens, the mode follows the
+left line into the pocket, as Lane mode does: the same lane path by the same
+lane MPC, mixed with the action by the anchor weight, in and out over 0.5 s.
+It is off below 25 km/h and full from 35: in a slow turn with the blinker on the
+lane path asked for 0.4 m/s² less than the model.
+When the divider appears, the blinker goes off, a lane change starts or the left
+line fades, the action takes over again. Without a left blinker, or with
+`lane_split_anchor` off, the command is the action's, bit for bit.
 
-It hands back to the model without the wait, in 0.5 s, when
+Judged in a closed loop on recorded pictures, with the model looking at the
+picture of the displaced car, the runtime's own planner and a simple car (0.25 s
+delay, 0.15 s lag), at 36 left pockets of 12 drives (2026-12-02 to 2027-01-01,
+34 to 71 km/h):
 
-- a lane change starts, or both lines are faint (then after the smoothing of
-  the line probabilities, 0.8 s in all);
-- the lane is still wide and only its left line is clear: the lane path would
-  follow that line, the pocket's outer one (0.7 m to the left in a synthetic
-  replay). When both lines fade at the pocket, as they mostly do on the
-  recordings, it waits;
-- a left blinker comes on after the divider.
-
-A fresh left blinker while the lane widens turns the anchor round, as in Lane
-mode: the path follows the left line toward the pocket. Unlike Lane mode it
-does not go on to follow the through lane from there. When the divider appears
-or the blinker goes off the model's path takes over in 0.5 s, and for 150 m
-after the last move to the left (that anchor, or a lane change) the right line
-is not followed. The left line of a car that has not crossed yet becomes the
-divider, and a driver who pushed the wheel into the pocket may still have the
-blinker on in a lane that is still widening.
-
-Closed-loop replay, largest distance from the through lane's centre at the
-four splits of 2026-12-26, cm:
-
-| Split | Model path | With the lane path | Lane mode |
+| | Action | Action, old rule | Lane mode |
 | --- | ---: | ---: | ---: |
-| 1 | 52 | 28 (28–38) | 32 |
-| 2 | 63 | 45 (45–46) | 45 |
-| 3 | 114 | 46 (46–70) | 45 |
-| 4 | 55 | 30 (28–32) | 30 |
+| Largest distance from the through lane's middle toward the pocket, mean | 30 cm | 28 cm | 26 cm |
+| The same, median | 22 cm | 22 cm | 18 cm |
+| Places with more than 40 cm | 10 | 9 | 5 |
+| Largest jerk of the car, mean | 1.2 m/s³ | 1.5 m/s³ | 1.4 m/s³ |
 
-The through lane itself shifts right by about 0.65 m at the third. At the
-first the wheel turns faster than before (14 against 9 °/s).
+So with the action the old rule was worth 2 cm. At two of the places it kept the
+car 21 and 26 cm nearer, at 31 it made less than 5 cm, and the car steered less
+smoothly. By the model's path alone the car went 42 cm toward the pocket at 14
+places of one road (2026-12-26 and 12-27), by the action 17. Pushed 0.5 m toward
+the pocket where it begins to open, the car is back within 15 cm of the middle
+after 4 s at all 14, with and without the rule.
 
-`replay_closed_loop` moves the model's positions with the simulated car but
-not its yaw, so in Laneless mode nothing brings that car back. These figures
-come from a copy of the tool in which the model plans its way back from the
-offset over 3.5 s, the time measured on the recordings (the range is 2.5 to
-5 s). That is an assumption about the model, and the rule was chosen on these
-drives, so it still has to be confirmed on the road.
+The simulator of [Laneless mode](#laneless-mode) agrees at 36 lanes that open to
+the left (17 drives, 33 of the places on drives the action was taught on). The
+largest distance from the middle beside the line that goes on is 25.0 cm on
+average with the rule, 25.2 without it (95 % interval of the difference −2.9 to
++3.5) and 33.9 in Lane mode.
 
-On eight Laneless drives (103 min, mostly town, no motorway) it moved the car
-by more than 30 cm 14 times: 12 closer to the lane's centre, two the same.
-Among the smaller moves two places got worse, 48 to 53 and 8 to 14 cm.
+With the left blinker on from 3 s before the pocket and no hand on the wheel,
+the car got more than 1 m to the left, and so into the pocket, at 7 of the 14
+places of 2026-12-26 and 12-27, in Lane mode at 7 and without the rule at none.
+It came as far with the blinker on only 1 s before. So the blinker alone takes
+the car into about half of the pockets in either mode; a push on the wheel
+starts a lane change. In 29 drives (16 h, December 2026) replayed in Laneless
+mode the rule acted for more than a second six times, at 41 to 54 km/h.
 
-- Without the hold the third split came out between 51 and 101 cm depending on
-  the assumed return time: the model's path still leans toward the pocket when
-  the divider appears. Holds of 1.5, 3 and 5 s gave the same result.
-- Anchoring the rightmost lane too made five places worse, exit ramps and
-  right-turn lanes among them (up to 93 cm away from the ramp the model was
-  taking), so Laneless mode leaves that side alone.
-
-The left blinker was replayed by switching it on, hands off, at 15 pockets the
-seven drives and the one of 2026-12-26 had passed in the through lane. The car
-moved toward the pocket as far as in Lane mode (within 5 cm at 12, 7–17 cm
-less at 3), but when the divider came into view it was past the divider's line
-at only 2 of the 15. What the model would have seen from there is not known.
-Handing over to the model there instead of holding lowers the pull back to the
-right from 0.78 to 0.55 m/s² on average (at one pocket it stays 1.45).
-So the blinker alone does not reliably take the car into a pocket in either
-mode; a push on the wheel starts the lane change. In 27 drives (15 h) replayed
-in Laneless mode the rule acted for more than a second four times: once on a
-blinker set early for the next junction, once on a one-touch blinker, which
-moved the car 0.2 m left and back, and twice where the driver took the wheel.
+The right side is left to the model in this mode: anchoring the rightmost lane
+made five places worse by the model's path, exit ramps and right-turn lanes
+among them.
 
 ### Lane std
 
@@ -463,7 +441,9 @@ car over the next 0.45 s, and below 2.2 m/s², and falls to none at 30 km/h,
 0.4 m and 2.7 m/s². Outside these limits, in a lane change, while the driver
 turns the wheel (`steering_pressed_threshold`; a resting hand is not enough)
 and on the model path the MPC and the PID take over within 0.5 s, and so they
-do when the law is switched off or Laneless mode is chosen while it steers.
+do when the law is switched off while it steers. When Laneless mode is chosen
+while it steers, the action takes its request over within 0.5 s and the
+inverse goes on giving the torque.
 `controlState.hud_flags` bit 20 marks the ticks in which its torque is sent
 ([Laneless mode](#laneless-mode) marks its own too); lagd does not learn from
 them and keeps the delay it has saved, so switch the law on only after lagd has
@@ -571,8 +551,8 @@ is that over `max(2.5, v)²`. What a [model path](#model-path) goes through
 applies to it too: the request between plans, the slow low-pass, the limits,
 lane changes through the desire input, the [remembered path](#path-memory)
 while the plan is short. Until 2027-01-02 the mode steered by the yaw of the
-model's path. Steering by the action has only been judged in simulation
-(2027-01-01), not driven.
+model's path. Steering by the action has only been measured in simulation so
+far.
 
 **Why.** A path has to serve every look-ahead and is trained to be a path. The
 action is one number for one moment, and only it reads the last part of the
@@ -609,14 +589,18 @@ go with it, for the action and for the model path that steers in its place:
   planned bend is not late. The turn comes from the wheel 0.1 s before, because
   the yaw-rate sensor is 0.1 to 0.4°/s off. A plan that differs too much is
   another road and is not blended (1 m/s² by its heading or its curvature
-  alone, which two arcs reach at 0.5 m/s²).
+  alone, which two arcs reach at 0.5 m/s²). Replayed with the action of build 71
+  on 43 minutes of recorded pictures, the torque moves 28 to 33 % more at 1 to
+  3 Hz without the blending.
 - **A quiet start.** It comes in over 1 s once the car has gone nearly straight
-  (below 0.5 m/s²) for 3 s, and then stays in bends and lane changes. Taken over
-  in a bend, the inverse's integral would keep the bend's torque and push the
-  car outward for some 10 s after it. At 28 to 32 km/h, where it has only a part
-  of the torque, a bend sends it back to the start: otherwise it came in inside
-  the bend as the car sped up. Under the driver's hand, in bends over 2.45 m/s²
-  (its part falls from 2.2) and at lower speed the PID takes over within 0.5 s.
+  (below 0.5 m/s²) for 3 s, and then stays in bends and lane changes. Chosen
+  while the lane keeping law steers, the mode goes on from the law's share
+  without the wait. Taken over in a bend, the inverse's integral would keep the
+  bend's torque and push the car outward for some 10 s after it. At 28 to
+  32 km/h, where it has only a part of the torque, a bend sends it back to the
+  start: otherwise it came in inside the bend as the car sped up. Under the
+  driver's hand, in bends over 2.45 m/s² (its part falls from 2.2) and at lower
+  speed the PID takes over within 0.5 s.
 
 lagd does not learn while the inverse gives the torque (`controlState.hud_flags`
 bit 20, as with the law).
@@ -648,12 +632,13 @@ same error took it 0.5 to 0.6 m aside at 13 to 30 km/h and 0.3 to 0.4 m above,
 and off the road in 10 % of the windows instead of 1 %; an error of 0.15 m/s²
 took it 0.3 and 0.2 m aside.
 
-**Beside a left pocket** the path can be wrong and the action right. There the
-limit is taken from the [mixed path](#left-pockets-in-laneless-mode), which
-keeps the through lane, and that path steers when the action is lost. Held to
-the bare path, in a simple closed loop with a path that heads 1.2 m into the
-pocket at 62 km/h, an action that kept the through lane was pulled 0.92 m aside
-(now 0.26 m) and a missing one 0.96 m (now 0.37 m).
+**Beside a left pocket** the path can be wrong and the action right, and the
+limit pulls the action toward the path. On recorded pictures that hardly
+matters, because the path stays in the lane as long as the car does: at 43 left
+pockets the action was held back by more than 0.1 m/s² in 2 % of the time and
+the path steered in 1 %. With a made-up path that heads 1.2 m into the pocket at
+62 km/h whatever the car does, an action that kept the through lane was pulled
+0.92 m aside.
 
 **How it was judged.** On recorded images in the simulator that shifts the
 camera's view with the car: 18 drives that no model was trained on (365
@@ -700,8 +685,9 @@ trade, and Lane mode stays the default.
   asks on average for what the car's own steering did: it would stand 0.7 cm
   further right at 30 to 60 km/h and 2.0 cm above. That shows no lasting error;
   it says nothing about sway or crossings.
-- **Lanes that open to the right** took the car more than 40 cm aside at 4 %
-  of 25 places (Lane mode 12 %, by the path 8 %, openpilot's action 72 %).
+- **Lanes that open to the left**, mostly turning pockets, took the car more
+  than 40 cm aside at 4 % of 25 places (Lane mode 12 %, by the path 8 %,
+  openpilot's action 72 %). Until 2027-01-02 this line said to the right.
 - **The action or the torque?** Against 70's own path through the same torque
   path: 3 % nearer the centre, 16 % less sway below 30 km/h and 8 % less jerk,
   but 5 % more wheel below 30 km/h and 6 % more lateral acceleration. Most of
@@ -720,8 +706,8 @@ trade, and Lane mode stays the default.
 The request is read from the plan at lagd's delay plus the plan's age plus a
 lead (`path_read_lead_s`, 0.2 s). The model path takes all of it at every speed,
 the lane path none up to 50 km/h and all of it from 80 km/h (`path_read_lead` in
-`drive_helpers.h`), and a plan that mixes the two, while Lane mode goes from one
-to the other or beside a left pocket in Laneless mode, takes its share of each:
+`drive_helpers.h`), and a plan that mixes the two, while the car goes from one
+to the other, takes its share of each:
 with 0.2 s at every speed, 16 instead of 8 of 54 turns under a 200 m radius came
 within 20 cm of the inner line in replay. openpilot 0.9 added 0.2 s to its fixed
 delay; today's, with lagd, adds nothing.

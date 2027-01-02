@@ -38,7 +38,7 @@ inline float interp_lateral(float x, const float *values) {
 // 계획을 읽는 시각에 더하는 앞섬(초). lead_s(SteeringParams::path_read_lead_s)가 짧으면 주기 2~3초의 옆 교란을 더
 // 키우고 길면 커브 안쪽으로 더 들어간다. 차선 경로에는 kLaneLeadStartKph부터 더하기 시작해 kLaneLeadFullKph부터 다
 // 더한다: 저속 급커브에서는 일찍 꺾은 만큼 안쪽 선에 붙는다(docs/lateral-control.md의 Read lead). 두 경로를 섞은
-// 계획(그 사이를 오가는 동안, Laneless 모드의 왼쪽 포켓)에는 두 앞섬도 그 몫대로 섞는다.
+// 계획(그 사이를 오가는 동안)에는 두 앞섬도 그 몫대로 섞는다.
 constexpr float kLaneLeadStartKph = 50.0f;
 constexpr float kLaneLeadFullKph = 80.0f;
 inline float path_read_lead(const LateralTarget &target, float speed_mps, float lead_s) {

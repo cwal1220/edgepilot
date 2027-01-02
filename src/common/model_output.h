@@ -112,7 +112,7 @@ struct ModelPoint {
 struct ParsedPlan {
     std::array<ModelPoint, kTrajectorySize> points{};
     // T_FROM_CURRENT_EULER z / ORIENTATION_RATE z (rad, rad/s). openpilot 메인의
-    // get_curvature_from_plan이 쓰는 값이다(laneless 모드).
+    // get_curvature_from_plan이 쓰는 값이다(모델 경로의 조향).
     std::array<float, kTrajectorySize> yaw{};
     std::array<float, kTrajectorySize> yaw_rate{};
 };

@@ -53,7 +53,7 @@ More recorded drives, drawn the same way:
 ## Highlights
 
 - **supercombo on the NPU.** openpilot's Smoked Cheddar driving model, compiled
-  with Pulsar2, runs on one AX630C NPU core in 19.6 ms a frame, inside the
+  with Pulsar2, runs on one AX630C NPU core in 15.3 ms a frame, inside the
   20 Hz budget ([Model pipeline](docs/model-pipeline.md)).
 - **Hardware all the way to the model.** The GDC warps each camera frame
   straight from a CMM frame ring into the model views, and IVPS scales it onto
@@ -151,10 +151,10 @@ gantt
     todayMarker off
     section One frame
     capture + ISP into the frame ring, about 24 ms :0, 24ms
-    modeld frame (GDC warp, inputs, NPU 16.9 ms, outputs), 19.6 ms :24, 20ms
-    model output, about 44 ms :milestone, 44, 0ms
-    wait for the next controlsd tick, up to 10 ms :44, 10ms
-    steering command, within 54 ms :milestone, 54, 0ms
+    modeld frame (GDC warp, inputs, NPU 11.3 ms, outputs), 15.3 ms :24, 15ms
+    model output, about 39 ms :milestone, 39, 0ms
+    wait for the next controlsd tick, up to 10 ms :39, 10ms
+    steering command, within 49 ms :milestone, 49, 0ms
 ```
 
 ### Lateral control

@@ -61,7 +61,8 @@ struct SteeringParams {
     // action이 낸 곡률로 조향한다. 30 km/h 위의 토크는 PID 대신 핸들 플랜트의 역(TorqueController::inverse_torque)이
     // 낸다. 모델의 action도 그 역도 이 차에 맞춘 것이다.
     bool laneless_mode = false;
-    // 도로 끝 차로가 넓어지며 갈라질 때 두 선의 가운데 대신 이어지는 선을, 그쪽 깜빡이를 켰으면 갈라지는 쪽 선을 따른다
+    // 도로 끝 차로가 넓어지며 갈라질 때 두 선의 가운데 대신 이어지는 선을, 그쪽 깜빡이를 켰으면 갈라지는 쪽 선을 따른다.
+    // Laneless 모드에서는 왼쪽 깜빡이를 켜고 왼쪽 포켓으로 들어갈 때만 쓴다
     bool lane_split_anchor = true;
 };
 

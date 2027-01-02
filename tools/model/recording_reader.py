@@ -216,7 +216,7 @@ MODEL_STATE = np.dtype([
     ("gas_press_probs", "<f4", (6,)),
     ("flow_calibration", FLOW_CALIBRATION_STATE), ("calibration_source", CALIBRATION_SOURCE_STATE),
     ("lead_flow", LEAD_FLOW_STATE), ("lead_track", LEAD_TRACK_STATE),
-    ("action_lat_accel", "<f4"), ("action_accel", "<f4"),  # m/s², 모델에 없거나 v15까지의 녹화면 NaN
+    ("action_lat_accel", "<f4"), ("action_accel", "<f4"),  # m/s², v15까지의 녹화면 NaN
 ])
 assert MODEL_STATE.itemsize == 2656
 MODEL_STATE_BEFORE_ACTION = MODEL_STATE.fields["action_lat_accel"][1]  # v15까지의 ModelState 크기

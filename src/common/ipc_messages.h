@@ -266,7 +266,7 @@ struct ModelState {
     LeadState lead;
     PoseState pose;
     CalibrationState calibration;
-    // plan의 yaw·yaw rate(laneless 모드가 openpilot 메인처럼 곡률을 만든다).
+    // plan의 yaw·yaw rate. 모델 경로로 조향할 때 openpilot 메인처럼 곡률을 만든다.
     float plan_yaw[kTrajectorySize] = {};
     float plan_yaw_rate[kTrajectorySize] = {};
     // 이 프레임 워프에 쓴 카메라 장착(웹 기기 설정, modeld가 천천히 옮긴 값). 모델 점은 이만큼 오른쪽 가상 카메라

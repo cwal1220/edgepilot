@@ -32,8 +32,8 @@ On the board one frame takes:
 | Stage | Time on the board |
 | --- | --- |
 | warp step, both views (wall time, GDC calls and the YUV6 unpack) | ~3 ms |
-| NPU inference (one core, NPU1) | ~16.9 ms |
-| whole `modeld` frame | ~19.6 ms |
+| NPU inference (one core, NPU1) | ~11.3 ms |
+| whole `modeld` frame | ~15.3 ms |
 
 `EDGEPILOT_PROFILE=1` prints the average wall time of the warp, input, NPU and
 output stages every 30 frames. The warp step waits for both views'
@@ -203,9 +203,10 @@ Its queues are longer than the earlier release's (desire 132 ticks instead of
 100, features 128 instead of 96), so axmodels built from the earlier release
 (sha256 `65a08adc…` at the source) and the models trained from it no longer
 load. The release graph's `action_t` input feeds the plan, lead and action
-heads in this model; the build fixes it to openpilot's default `[0.3, 0.3]`
-inside the axmodel (moving it to the board's delays, about `[0.53, 0.875]`,
-changes plan y by 0.4 cm at 2 s and 1.2 cm at 4 s on average). The axmodel is
+heads in this model; the build fixes it inside the axmodel, to openpilot's
+default `[0.3, 0.3]` for the plan and the lead (moving it to the board's delays,
+about `[0.53, 0.875]`, changes plan y by 0.4 cm at 2 s and 1.2 cm at 4 s on
+average) and to `[0.68, 0.5]` for the action's own layers. The axmodel is
 built in a separate model project;
 [Build](../models/README.md#build) lists what its build does for this runtime.
 

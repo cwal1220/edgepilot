@@ -658,32 +658,33 @@ TEST(LateralPlanner, LaneSplitFollowsAFreshBlinkerTowardTheEdge) {
     EXPECT_LT(late.max_step, 0.06f) << "쪽을 바꿀 때 경로가 건너뛰지 않는다";
 }
 
-// Laneless 모드의 갈라짐 테스트. 모델은 줄곧 왼쪽(포켓)으로 돌려 하고(model_yaw_rate), 같은 프레임을
-// lane_split_anchor를 켠 플래너와 끈 플래너에 준다.
+// Laneless 모드의 갈라짐 테스트. 같은 프레임을 lane_split_anchor를 켠 플래너와 끈 플래너에 준다. 모델의 action은
+// action이고, 모델 경로는 줄곧 왼쪽(포켓)으로 돈다.
 struct LanelessPair {
-    explicit LanelessPair(const SteeringParams &steering = {})
-        : on(laneless(steering, true)), off(laneless(steering, false)) {}
+    LanelessPair() : on(laneless(true)), off(laneless(false)) {}
 
-    static SteeringParams laneless(SteeringParams steering, bool split_anchor) {
+    static SteeringParams laneless(bool split_anchor) {
+        SteeringParams steering;
         steering.laneless_mode = true;
         steering.lane_split_anchor = split_anchor;
         return steering;
     }
 
-    void frame(ModelState model, const VehicleCanState &vehicle = {}, float v_ego = kSplitSpeedMps,
-               bool pressed = false) {
+    void frame(ModelState model, const VehicleCanState &vehicle = {}, bool pressed = false,
+               float v_ego = kSplitSpeedMps) {
         for (int i = 0; i < kTrajectorySize; ++i) {
-            model.plan_yaw[i] = model_yaw_rate * model_t_idx(i);
-            model.plan_yaw_rate[i] = model_yaw_rate;
+            model.plan_yaw[i] = -0.005f * model_t_idx(i);
+            model.plan_yaw_rate[i] = -0.005f;
         }
+        model.action_lat_accel = action;
         const LateralPlannerInput in = pressed ? steering_pushed_input(v_ego) : steering_input(v_ego);
         const float previous = share();
         with_anchor = on.update(model, vehicle, in);
-        model_only = off.update(model, vehicle, in);
+        action_only = off.update(model, vehicle, in);
         max_share_step = std::max(max_share_step, std::fabs(share() - previous));
     }
 
-    // 가장 왼쪽 차로를 테이퍼 끝까지 달린다(왼쪽 포켓이 다 벌어져 차선 경로만 따르는 상태)
+    // 가장 왼쪽 차로를 테이퍼 끝까지 달린다(왼쪽 포켓이 다 벌어진 상태)
     void drive_to_pocket(const VehicleCanState &vehicle = {}, float outer_right = 0.9f) {
         for (double s = 0.0; s <= kSplitTaperEndM; s += kSplitSpeedMps * 0.05)
             frame(split_road_at(s, -1, 0.05f, outer_right), vehicle);
@@ -691,16 +692,17 @@ struct LanelessPair {
 
     float share() const { return with_anchor.lane_d_prob; }
 
-    // 끈 플래너와 명령에 쓰는 값이 모두 같은가(모델 경로 그대로)
+    // 끈 플래너와 명령에 쓰는 값이 모두 같은가(action 그대로)
     bool same_command() const {
-        return std::equal(with_anchor.psis, with_anchor.psis + kLateralControlN, model_only.psis) &&
-               std::equal(with_anchor.curvatures, with_anchor.curvatures + kLateralControlN, model_only.curvatures) &&
-               with_anchor.uses_model_path == model_only.uses_model_path;
+        return std::equal(with_anchor.psis, with_anchor.psis + kLateralControlN, action_only.psis) &&
+               std::equal(with_anchor.curvatures, with_anchor.curvatures + kLateralControlN, action_only.curvatures) &&
+               with_anchor.uses_model_path == action_only.uses_model_path &&
+               with_anchor.uses_action == action_only.uses_action;
     }
 
     LateralPlanner on, off;
-    LateralTarget with_anchor, model_only;
-    float model_yaw_rate = -0.02f;
+    LateralTarget with_anchor, action_only;
+    float action = 0.0f;
     float max_share_step = 0.0f;
 };
 
@@ -708,67 +710,24 @@ float desired_curvature(const LateralTarget &target) {
     return lag_adjusted_curvature(target, kSplitSpeedMps, 0.0f, 0.6f);
 }
 
-// Laneless 모드의 lane_split_anchor: 가장 왼쪽 차로 옆에 왼쪽 포켓이 갈라지는 동안만 모델 경로 대신 오른쪽 선에서
-// 넓어지기 전 폭의 절반을 따른다. 갈라짐이 끝나고(경계선이 보인다) 1.5초 유지한 뒤 1초에 걸쳐 모델 경로로 돌아간다.
-TEST(LateralPlanner, LanelessKeepsTheThroughLaneBesideALeftPocket) {
-    LanelessPair pair;
-    for (double s = 0.0; s < 100.0; s += kSplitSpeedMps * 0.05) {
-        pair.frame(split_road_at(s, -1, 0.05f, 0.9f));
-        ASSERT_TRUE(pair.same_command()) << s << " m: 갈라지기 전에는 모델 경로 그대로";
-    }
-    pair.drive_to_pocket();
-    EXPECT_FLOAT_EQ(pair.share(), 1.0f);
-    EXPECT_LT(desired_curvature(pair.model_only), -1e-3f) << "모델은 포켓 쪽으로 돈다";
-    EXPECT_NEAR(desired_curvature(pair.with_anchor), 0.0f, 1e-4f) << "직진 차로의 가운데에 있으므로 곧게 간다";
-    EXPECT_TRUE(pair.with_anchor.uses_model_path) << "HUD는 그대로 LANELESS";
-    EXPECT_TRUE(pair.with_anchor.mpc_solution_valid);
-
-    // 경계선이 그어져 폭이 원래대로다. 바깥 왼쪽 선은 포켓의 왼쪽 선이다.
-    int held = 0, released = 0;
-    for (; held < 100; ++held) {
-        pair.frame(split_road_at(0.0, 0, 0.9f, 0.9f));
-        if (pair.share() < 1.0f) break;
-    }
-    for (; released < 100 && pair.share() > 0.0f; ++released) pair.frame(split_road_at(0.0, 0, 0.9f, 0.9f));
-    EXPECT_NEAR(held * 0.05, 1.5, 0.11);
-    EXPECT_NEAR(released * 0.05, 1.0, 0.11);
-    EXPECT_TRUE(pair.same_command()) << "다 돌아오면 모델 경로 그대로";
-    EXPECT_LE(pair.max_share_step, 0.1001f) << "들어갈 때도 나올 때도 한 번에 바꾸지 않는다";
-
-    // 다 오르기 전에 갈라짐이 끝나도(몫 0.1, 0.2, ...) 몫이 0인 첫 프레임부터 모델 경로 그대로다. 0.05씩 뺀 몫에는
-    // 부동소수 찌꺼기가 남는다.
-    const ModelState straight = split_road_at(0.0, 0, 0.05f, 0.9f),
-                     wide = split_road_at(kSplitTaperEndM, -1, 0.05f, 0.9f);
-    for (int rising = 1; rising < 10; ++rising) {
-        LanelessPair part;
-        for (int i = 0; i < 60; ++i) part.frame(straight);
-        for (int i = 0; i < rising; ++i) part.frame(wide);
-        ASSERT_GT(part.share(), 0.0f);
-        for (int i = 0; i < 80; ++i) {
-            part.frame(straight);
-            if (part.share() == 0.0f) ASSERT_TRUE(part.same_command()) << rising << ", " << i;
-        }
-    }
-}
-
-// 왼쪽 포켓이 아니면 Laneless 모드의 명령은 한 비트도 바뀌지 않는다: 오른쪽 끝 차로(출구 램프, 우회전 차로), 가운데
-// 차로, 1차로 도로, 저속.
-TEST(LateralPlanner, LanelessSplitActsOnlyBesideALeftPocket) {
+// Laneless 모드는 왼쪽 깜빡이 없이는 갈라지는 차로에서도 action 그대로다(한 비트도 바뀌지 않는다): 왼쪽 포켓 옆의 직진
+// 차로, 오른쪽 끝 차로(출구 램프, 우회전 차로), 1차로 도로. 왼쪽이 도로 끝이 아니면 왼쪽 깜빡이에도 그렇다.
+TEST(LateralPlanner, LanelessKeepsToTheActionWhereLanesSplit) {
     struct Case {
         const char *name;
         int side;
         float outer_left, outer_right;
         int blinker;
-        float v_ego;
     };
     const Case cases[] = {
-        {"오른쪽 끝 차로", 1, 0.9f, 0.05f, 0, kSplitSpeedMps},
-        {"오른쪽 끝 차로 + 오른쪽 깜빡이", 1, 0.9f, 0.05f, 1, kSplitSpeedMps},
-        {"가운데 차로", -1, 0.9f, 0.9f, 0, kSplitSpeedMps},
-        {"1차로 도로", -1, 0.05f, 0.05f, 0, kSplitSpeedMps},
-        {"1차로 도로 + 오른쪽 깜빡이", 1, 0.05f, 0.05f, 1, kSplitSpeedMps},
-        {"오른쪽 끝 차로 + 왼쪽 깜빡이", 1, 0.9f, 0.05f, -1, kSplitSpeedMps},
-        {"24 km/h", -1, 0.05f, 0.9f, 0, 24.0f / 3.6f},
+        {"왼쪽 포켓 옆", -1, 0.05f, 0.9f, 0},
+        {"왼쪽 포켓 옆 + 오른쪽 깜빡이", -1, 0.05f, 0.9f, 1},
+        {"오른쪽 끝 차로", 1, 0.9f, 0.05f, 0},
+        {"오른쪽 끝 차로 + 오른쪽 깜빡이", 1, 0.9f, 0.05f, 1},
+        {"오른쪽 끝 차로 + 왼쪽 깜빡이", 1, 0.9f, 0.05f, -1},
+        {"가운데 차로 + 왼쪽 깜빡이", -1, 0.9f, 0.9f, -1},
+        {"1차로 도로", -1, 0.05f, 0.05f, 0},
+        {"1차로 도로 + 오른쪽 깜빡이", 1, 0.05f, 0.05f, 1},
     };
     for (const Case &c : cases) {
         LanelessPair pair;
@@ -776,66 +735,15 @@ TEST(LateralPlanner, LanelessSplitActsOnlyBesideALeftPocket) {
         vehicle.left_blinker = c.blinker < 0;
         vehicle.right_blinker = c.blinker > 0;
         for (double s = 0.0; s <= kSplitTaperEndM + 20.0; s += kSplitSpeedMps * 0.05) {
-            pair.frame(split_road_at(s, c.side, c.outer_left, c.outer_right), vehicle, c.v_ego);
+            pair.frame(split_road_at(s, c.side, c.outer_left, c.outer_right), vehicle);
             ASSERT_TRUE(pair.same_command()) << c.name << ", " << s << " m";
+            ASSERT_TRUE(pair.with_anchor.uses_action) << c.name << ", " << s << " m";
         }
     }
 }
 
-// 25 km/h에서 35 km/h까지 차선 경로의 몫이 차속을 따라 는다.
-TEST(LateralPlanner, LanelessSplitFadesInWithSpeed) {
-    LanelessPair pair;
-    pair.drive_to_pocket();
-    const ModelState pocket = split_road_at(kSplitTaperEndM, -1, 0.05f, 0.9f);
-    for (const auto &[kph, share] : {std::pair{35.0f, 1.0f}, {30.0f, 0.5f}, {27.5f, 0.25f}, {25.0f, 0.0f}}) {
-        pair.frame(pocket, VehicleCanState{}, kph / 3.6f);
-        EXPECT_NEAR(pair.share(), share, 1e-4f) << kph << " km/h";
-    }
-}
-
-// 직진 차로를 따르거나 유지하는 중이라도 차선을 바꾸거나, 두 선이나 오른쪽 선이 흐려지거나, 경계선이 그어진 뒤 왼쪽
-// 깜빡이를 켜거나, 기능을 끄면 유지 시간을 기다리지 않고 모델 경로로 돌아간다. 오른쪽 선만 흐려졌을 때 기다리면 남은
-// 왼쪽 선(포켓의 바깥 선)을 따라 포켓 쪽으로 0.7 m 끌려간다.
-TEST(LateralPlanner, LanelessSplitLetsGoAtOnce) {
-    const ModelState pocket = split_road_at(kSplitTaperEndM, -1, 0.05f, 0.9f);
-    const ModelState divided = split_road_at(0.0, 0, 0.9f, 0.9f);
-    ModelState faint = pocket;
-    for (float &probability : faint.lane_probabilities) probability = 0.05f;
-    VehicleCanState left_blinker, right_change;
-    left_blinker.left_blinker = true;
-    right_change.right_blinker = true;
-    right_change.driver_torque = -300;
-    const auto frames_to_release = [](LanelessPair &pair, const ModelState &model, const VehicleCanState &vehicle,
-                                      bool pressed) {
-        int frames = 0;
-        for (; frames < 100 && pair.share() > 0.0f; ++frames) pair.frame(model, vehicle, kSplitSpeedMps, pressed);
-        EXPECT_TRUE(pair.same_command());
-        return frames;
-    };
-    ModelState right_faint = pocket, right_noisy = pocket;
-    right_faint.lane_probabilities[2] = 0.3f;
-    right_noisy.lane_stds[2] = 0.3f;
-    LanelessPair holding, change, lost, right_lost, right_std, switched_off;
-    for (LanelessPair *pair : {&holding, &change, &lost, &right_lost, &right_std, &switched_off}) {
-        pair->drive_to_pocket();
-        ASSERT_FLOAT_EQ(pair->share(), 1.0f);
-    }
-    for (int i = 0; i < 15; ++i) holding.frame(divided);
-    ASSERT_FLOAT_EQ(holding.share(), 1.0f) << "경계선이 그어진 뒤 0.75초: 유지하는 중";
-    EXPECT_LE(frames_to_release(holding, divided, left_blinker, false), 12) << "유지하는 중 왼쪽 깜빡이";
-    EXPECT_LE(frames_to_release(change, pocket, right_change, true), 13) << "오른쪽으로 차선 변경";
-    EXPECT_LE(frames_to_release(lost, faint, VehicleCanState{}, false), 15) << "차선이 흐려짐: 판정값이 내려간 뒤";
-    EXPECT_LE(frames_to_release(right_lost, right_faint, VehicleCanState{}, false), 15) << "오른쪽 선만 흐려짐";
-    EXPECT_LE(frames_to_release(right_std, right_noisy, VehicleCanState{}, false), 15) << "오른쪽 선의 std만 커짐";
-    SteeringParams off;
-    off.laneless_mode = true;
-    off.lane_split_anchor = false;
-    switched_off.on.update_params(off);
-    EXPECT_LE(frames_to_release(switched_off, pocket, VehicleCanState{}, false), 11) << "기능을 끔";
-}
-
-// 왼쪽 깜빡이를 켜면 Laneless 모드도 Lane 모드처럼 왼쪽 선을 따라 포켓으로 간다. 모델은
-// 곧게 가려 하므로 옮겨 가는 것은 차선 경로다.
+// 왼쪽 깜빡이를 켜면 Laneless 모드도 Lane 모드처럼 왼쪽 선을 따라 포켓으로 간다. action은 곧게 가려 하므로 옮겨 가는
+// 것은 차선 경로다.
 TEST(LateralPlanner, LanelessFollowsALeftBlinkerIntoThePocket) {
     const ModelState pocket = split_road_at(kSplitTaperEndM, -1, 0.05f, 0.9f);
     VehicleCanState left_blinker;
@@ -844,60 +752,63 @@ TEST(LateralPlanner, LanelessFollowsALeftBlinkerIntoThePocket) {
         EXPECT_FLOAT_EQ(pair.share(), 1.0f) << name;
         EXPECT_NEAR(pair.with_anchor.target_y_m, -0.7f, 0.1f) << name << ": 왼쪽 선에서 넓어지기 전 폭의 절반";
         EXPECT_LT(desired_curvature(pair.with_anchor), -1e-3f) << name;
-        EXPECT_NEAR(desired_curvature(pair.model_only), 0.0f, 1e-6f) << name;
-        EXPECT_LE(pair.max_share_step, 0.1001f) << name;
+        EXPECT_NEAR(desired_curvature(pair.action_only), 0.0f, 1e-6f) << name;
+        EXPECT_LE(pair.max_share_step, 0.1001f) << name << ": 한 번에 바꾸지 않는다";
+        EXPECT_TRUE(pair.with_anchor.uses_model_path) << name << ": HUD는 그대로 LANELESS";
+        EXPECT_TRUE(pair.with_anchor.mpc_solution_valid) << name;
     };
     LanelessPair early, one_lane, late;
-    for (LanelessPair *pair : {&early, &one_lane, &late}) pair->model_yaw_rate = 0.0f;
     early.drive_to_pocket(left_blinker);
     expect_pocket(early, "갈라지기 전에 켬");
     one_lane.drive_to_pocket(left_blinker, 0.05f);
     expect_pocket(one_lane, "1차로 도로");
 
-    // 직진 차로를 따르던 중에 켠다: 0.5초에 놓고 0.5초에 왼쪽 선으로 옮긴다. 끄면 직진 차로로 되돌리지 않고 모델 경로다.
-    late.drive_to_pocket();
-    ASSERT_NEAR(late.with_anchor.target_y_m, 0.0f, 0.08f);
-    for (int i = 0; i < 25; ++i) late.frame(pocket, left_blinker);
-    expect_pocket(late, "갈라지는 중에 켬");
-    for (int i = 0; i < 25; ++i) late.frame(pocket);
-    EXPECT_EQ(late.share(), 0.0f) << "갈라지는 중에 끔";
-    EXPECT_TRUE(late.same_command());
-
-    // 포켓의 경계선이 보이면 유지하지 않는다: 아직 넘지 못한 차의 왼쪽 선이 그 경계선이라, 직진 차로로 되돌리게 된다
-    int released = 0;
-    for (; released < 100 && early.share() > 0.0f; ++released)
-        early.frame(split_road_at(0.0, 0, 0.05f, 0.9f), left_blinker);
-    EXPECT_LE(released, 11);
-
-    // 왼쪽 깜빡이를 켜고 핸들을 밀어 포켓으로 간 뒤에도 차로는 넓고 깜빡이는 켜져 있다(차선 변경에 쓴 깜빡이):
-    // 직진 차로로 되돌리지 않는다. 150 m 뒤에는 새 포켓에서 다시 한다.
-    VehicleCanState push = left_blinker;
-    push.driver_torque = 300;
-    ModelState open_side = pocket;  // 왼쪽 도로 끝이 가깝지 않다
-    open_side.road_edge_stds[0] = 0.9f;
-    // 조금 벌어졌을 때 옮긴다: 기준 폭은 차선 변경 뒤 다시 잡으므로, 그 뒤에도 더 벌어져야 붙이려 한다
-    ModelState changing = split_road_at(kSplitTaperStartM, -1, 0.05f, 0.9f);
-    changing.road_edge_stds[0] = 0.9f;
-    const ModelState narrow = changing;
-    changing.desire_state[static_cast<int>(Desire::LaneChangeLeft)] = 0.9f;
-    // 벌어지기 전에 밀기 시작한다: 왼쪽 선에 붙은 적이 없어 차선 변경만이 왼쪽으로 가려 한 표시다
-    ModelState before = split_road_at(0.0, 0, 0.05f, 0.9f);
-    before.road_edge_stds[0] = 0.9f;
-    LanelessPair pushed;
-    for (int i = 0; i < 40; ++i) pushed.frame(before);
-    for (int i = 0; i < 30; ++i)
-        pushed.frame(i < 4 ? before : changing, i < 8 ? push : left_blinker, kSplitSpeedMps, i < 8);
-    ASSERT_EQ(pushed.with_anchor.desire, Desire::LaneChangeLeft);
-    for (int i = 0; i < 60 && pushed.with_anchor.desire != Desire::None; ++i) pushed.frame(narrow, left_blinker);
-    ASSERT_EQ(pushed.with_anchor.desire, Desire::None) << "차선 변경이 끝났다";
-    for (int i = 0; i < 10; ++i) pushed.frame(narrow, left_blinker);
-    for (int i = 0; i < 100; ++i) {
-        pushed.frame(open_side, left_blinker);
-        ASSERT_TRUE(pushed.same_command()) << i;
+    // 25 km/h 밑에서는 모델에 맡기고 35 km/h부터 다 따른다
+    for (const auto &[kph, share] : {std::pair{35.0f, 1.0f}, {30.0f, 0.5f}, {25.0f, 0.0f}}) {
+        early.frame(pocket, left_blinker, false, kph / 3.6f);
+        EXPECT_NEAR(early.share(), share, 1e-4f) << kph << " km/h";
     }
-    for (int i = 0; i < 100; ++i) pushed.frame(split_road_at(0.0, 0, 0.05f, 0.9f));
-    pushed.drive_to_pocket();
-    EXPECT_FLOAT_EQ(pushed.share(), 1.0f) << "다음 포켓";
+    EXPECT_TRUE(early.same_command());
+
+    // 갈라지는 중에 켜면 0.5초에 옮겨 가고, 끄면 0.5초에 돌아온다
+    late.drive_to_pocket();
+    for (int i = 0; i < 11; ++i) late.frame(pocket, left_blinker);
+    expect_pocket(late, "갈라지는 중에 켬");
+    for (int i = 0; i < 11; ++i) late.frame(pocket);
+    EXPECT_TRUE(late.same_command()) << "갈라지는 중에 끔";
+    EXPECT_LE(late.max_share_step, 0.1001f);
+}
+
+// 포켓으로 가던 중이라도 경계선이 보이거나, 차선을 바꾸거나, 왼쪽 선이 흐려지거나, 기능을 끄면 action으로 돌아간다.
+// 경계선이 보일 때 아직 넘지 못한 차의 왼쪽 선은 그 경계선이다.
+TEST(LateralPlanner, LanelessLeavesThePocketPathAtOnce) {
+    const ModelState pocket = split_road_at(kSplitTaperEndM, -1, 0.05f, 0.9f);
+    VehicleCanState left_blinker, push;
+    left_blinker.left_blinker = true;
+    push = left_blinker;
+    push.driver_torque = 300;
+    ModelState left_faint = pocket, open_side = pocket;
+    left_faint.lane_probabilities[1] = 0.3f;
+    open_side.road_edge_stds[0] = 0.9f;  // 왼쪽 도로 끝이 가깝지 않다: 밀면 차선 변경이 시작된다
+    const auto frames_to_release = [](LanelessPair &pair, const ModelState &model, const VehicleCanState &vehicle,
+                                      bool pressed) {
+        int frames = 0;
+        for (; frames < 100 && pair.share() > 0.0f; ++frames) pair.frame(model, vehicle, pressed);
+        EXPECT_TRUE(pair.same_command());
+        EXPECT_LE(pair.max_share_step, 0.1001f);
+        return frames;
+    };
+    LanelessPair divided, change, lost, switched_off;
+    for (LanelessPair *pair : {&divided, &change, &lost, &switched_off}) {
+        pair->drive_to_pocket(left_blinker);
+        ASSERT_FLOAT_EQ(pair->share(), 1.0f);
+    }
+    EXPECT_LE(frames_to_release(divided, split_road_at(0.0, 0, 0.05f, 0.9f), left_blinker, false), 11) << "경계선";
+    EXPECT_LE(frames_to_release(change, open_side, push, true), 13) << "밀어서 차선 변경";
+    EXPECT_EQ(change.with_anchor.desire, Desire::LaneChangeLeft);
+    EXPECT_LE(frames_to_release(lost, left_faint, left_blinker, false), 15) << "왼쪽 선이 흐려짐";
+    switched_off.on.update_params(LanelessPair::laneless(false));
+    EXPECT_LE(frames_to_release(switched_off, pocket, left_blinker, false), 11) << "기능을 끔";
 }
 
 // 두 선이 또렷한 직선 차로의 프레임. 차로 가운데는 차에서 middle_y만큼 오른쪽에 있고, 앞으로 1 m마다 slope만큼 더
@@ -1567,8 +1478,8 @@ TEST(LateralPlanner, ActionLimitReadsThePathWhereTheCarWill) {
     EXPECT_NEAR(lag_adjusted_curvature(r, v, 0.0f, 0.5f) * v * v, path + 0.35f + 0.1f * path, 0.01f);
 }
 
-// 왼쪽 포켓에서 섞는 차선 경로에는 플랜트 역의 덜 앞서 읽기와 섞기가 닿지 않는다: 차선 경로만 따르는 동안은 역의 몫이
-// 없는 계획(조향하지 않을 때)과 같은 경로를 같은 시각에 읽고, 토크만 역이 낸다.
+// 왼쪽 깜빡이를 켜고 포켓으로 가는 차선 경로에는 플랜트 역의 덜 앞서 읽기와 섞기가 닿지 않는다: 차선 경로만 따르는
+// 동안은 역의 몫이 없는 계획(조향하지 않을 때)과 같은 경로를 같은 시각에 읽고, 토크만 역이 낸다.
 TEST(LateralPlanner, LanelessLeavesThePocketPathAlone) {
     SteeringParams steering;
     steering.laneless_mode = true;
@@ -1576,13 +1487,15 @@ TEST(LateralPlanner, LanelessLeavesThePocketPathAlone) {
     const LateralPlannerInput in = steering_input(kSplitSpeedMps);
     LateralPlannerInput idle = in;
     idle.lat_active = false;
+    VehicleCanState left_blinker;
+    left_blinker.left_blinker = true;
     uint64_t capture_ns = 1'000'000'000ULL;
     LateralTarget a, b;
     const auto frame = [&](double s) {
         ModelState model = split_road_at(s, -1, 0.05f, 0.9f);
         model.capture_timestamp_ns = capture_ns += 50'000'000ULL;
-        a = plain.update(model, VehicleCanState{}, idle);
-        b = inverse.update(model, VehicleCanState{}, in);
+        a = plain.update(model, left_blinker, idle);
+        b = inverse.update(model, left_blinker, in);
     };
     for (int i = 0; i < 100; ++i) frame(0.0);
     EXPECT_EQ(b.inverse_torque_share, 1.0f);
@@ -1597,55 +1510,22 @@ TEST(LateralPlanner, LanelessLeavesThePocketPathAlone) {
     }
 }
 
-// 왼쪽 포켓 옆에서 모델 경로가 포켓으로 가도 action의 한계와 대신할 길은 차선 경로를 섞은 길이다. 직진 차로를 지키는
-// action은 걸리지 않고, action이 없거나 포켓으로 가면 직진 차로에서 한계만큼만 벗어난다.
-TEST(LateralPlanner, TheActionKeepsTheThroughLaneBesideALeftPocket) {
-    SteeringParams steering;
-    steering.laneless_mode = true;
-    const float v_sq = kSplitSpeedMps * kSplitSpeedMps;
-    const float nan = std::numeric_limits<float>::quiet_NaN();
-    for (const float action : {0.1f, 0.0f, -2.0f, nan}) {
-        LateralPlanner planner(steering);
-        LateralTarget r;
-        int steered = 0, frames = 0;
-        for (double s = 0.0; s <= kSplitTaperEndM; s += kSplitSpeedMps * 0.05, ++frames) {
-            ModelState model = split_road_at(s, -1, 0.05f, 0.9f);
-            const float pull = s < kSplitTaperStartM ? 0.0f : -0.06f;  // 갈라지면 경로가 포켓으로 돈다(1.1 m/s²)
-            for (int i = 0; i < kTrajectorySize; ++i) {
-                model.plan_yaw[i] = pull * model_t_idx(i);
-                model.plan_yaw_rate[i] = pull;
-            }
-            model.action_lat_accel = action;
-            r = planner.update(model, VehicleCanState{}, steering_input(kSplitSpeedMps));
-            steered += r.uses_action;
-        }
-        EXPECT_FLOAT_EQ(r.lane_d_prob, 1.0f) << action;
-        const float request = desired_curvature(r) * v_sq;
-        if (std::fabs(action) < 1.0f) {
-            EXPECT_EQ(steered, frames) << action;
-            EXPECT_EQ(r.model_path_share, 1.0f);
-            EXPECT_NEAR(request, action, 1e-3f) << action;
-        } else {
-            EXPECT_LT(steered, std::isnan(action) ? 1 : 20) << "내내 포켓으로 가려 하면 차선을 섞은 길이 대신한다";
-            EXPECT_NEAR(request, 0.0f, 0.05f) << action;
-        }
-    }
-}
-
-// 왼쪽 포켓에서 차선 풀이가 실패해도(깨진 차선 점) 멀쩡한 action은 계속 조향한다
-TEST(LateralPlanner, LanelessSurvivesAFailedLaneSolveBesideAPocket) {
+// 포켓으로 가는 동안 차선 풀이가 실패하면(깨진 차선 점) 그 프레임은 action이 조향한다
+TEST(LateralPlanner, LanelessSurvivesAFailedLaneSolveOnTheWayIntoAPocket) {
     SteeringParams steering;
     steering.laneless_mode = true;
     LateralPlanner planner(steering);
+    VehicleCanState left_blinker;
+    left_blinker.left_blinker = true;
     int failed = 0;
     for (double s = 0.0; s <= kSplitTaperEndM; s += kSplitSpeedMps * 0.05) {
         ModelState model = split_road_at(s, -1, 0.05f, 0.9f);
         model.action_lat_accel = 0.0f;
         const bool broken = s > 0.5 * (kSplitTaperStartM + kSplitTaperEndM) && failed == 0;
         if (broken) model.lanes[1][10].y = std::numeric_limits<float>::infinity();
-        const LateralTarget r = planner.update(model, VehicleCanState{}, steering_input(kSplitSpeedMps));
-        ASSERT_TRUE(r.uses_action) << s;
-        if (broken) failed += r.lane_d_prob == 0.0f;
+        const LateralTarget r = planner.update(model, left_blinker, steering_input(kSplitSpeedMps));
+        ASSERT_TRUE(r.mpc_solution_valid) << s;
+        if (broken) failed += r.lane_d_prob == 0.0f && r.uses_action;
     }
     EXPECT_EQ(failed, 1) << "풀이가 실패하지 않았으면 이 시험은 아무것도 보지 않는다";
 }

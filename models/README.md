@@ -120,9 +120,10 @@ Quantisation, against the same weights in fp32:
 - On the board (2027-01-02) its outputs on 8 check samples were the same as
   `pulsar2 run` on the compiled model, and its answers to lane-change and turn
   desires matched fp32 (0.92 to 1.00).
-- It has not been driven. Build 70 has, in both modes and up to 123 km/h; what
+- It has been driven since 2027-01-02, without a recording so far. Its path is
+  that of build 70, which has been driven in both modes and up to 123 km/h; what
   is new, steering by the action, has been
-  [judged in simulation](../docs/lateral-control.md#laneless-mode) only.
+  [measured in simulation](../docs/lateral-control.md#laneless-mode) only.
 
 ## Verification
 

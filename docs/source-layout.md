@@ -395,8 +395,8 @@ Library `planning`.
   curvature mixed in, and its rotation radius is the measured camera lever,
   capped at 1.5 m (the cap holds below about 60 km/h).
 - `lane_split.*`: which line the lane path keeps to while an edge lane widens
-  and splits, and the share of that path in Laneless mode beside a left pocket.
-  See [Lane splits](lateral-control.md#lane-splits).
+  and splits (in Laneless mode only the left one, into a pocket with the blinker
+  on). See [Lane splits](lateral-control.md#lane-splits).
 - `path_memory.*`: the last plan the car steered by, moved with the car, for
   rolling on when the model's plan is too short to steer by. See [Path
   memory](lateral-control.md#path-memory).
