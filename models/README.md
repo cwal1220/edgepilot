@@ -127,18 +127,19 @@ Quantisation, against the same weights in fp32:
 - In `pulsar2 run`, which the board repeats bit for bit, its answers to
   lane-change and turn desires match fp32 (0.92 to 1.00).
 - It has not been driven yet. Its path is that of build 70, which has been
-  driven in both modes and up to 123 km/h; what is new, steering by the action,
-  has been [measured in simulation](../docs/lateral-control.md#laneless-mode)
-  only.
+  driven in both modes and up to 123 km/h. Steering by the action was first
+  driven on 2027-01-02, with build 71; for build 72 it has been [measured in
+  simulation](../docs/lateral-control.md#laneless-mode) only.
 
 ## Verification
 
 - At load `modeld` checks every input and output against the
   [contract](#contract).
-- On the board with the camera (2027-01-02, build 71, which has the same graph,
-  54 minutes, standing): 20 fps, a `modeld` frame (warp, inputs, NPU run,
-  outputs) takes 15.3 ms on average (14.1 to 21.3), with no missed frame and no
-  error. The NPU run alone is 11.3 ms (`ax_run_model`).
+- On the board with the camera, standing (2027-01-02): 20 fps, a `modeld` frame
+  (warp, inputs, NPU run, outputs) takes 14.8 ms on average (14.4 to 15.7, 2
+  minutes). Build 71, which has the same graph, took 15.3 ms over 54 minutes
+  (14.1 to 21.3). Neither missed a frame. The NPU run alone is 11.3 ms
+  (`ax_run_model`), some time after a boot also 16.9 ms, for both builds.
 - On a 40 s [rehearsal](../docs/rehearsal.md) in Laneless mode it kept 20 fps
   and `controlsd` 100 Hz without a miss.
 

@@ -549,7 +549,7 @@ which lateral acceleration to ask for now (`out_action[0]`), and the curvature
 is that over `max(2.5, v)²`. What a [model path](#model-path) goes through
 applies to it too: the request between plans, the limits, lane changes through
 the desire input. Until 2027-01-02 the mode steered by the yaw of the model's
-path. Steering by the action has only been measured in simulation so far.
+path.
 
 **Why.** A path has to serve every look-ahead and is trained to be a path. The
 action is one number for one moment, and only it reads the last part of the
@@ -680,6 +680,30 @@ So the action took the path's place: a quarter less side acceleration and less
 jerk for 1 cm at 30 to 60 km/h and behind crossings. A third of that centimetre
 comes from one crossing with road works at night. Against Lane mode it is a
 trade, and Lane mode stays the default.
+
+**On the road** the mode was driven for 54 minutes on 2027-01-02, with build 71
+and the code of that day. Against five drives each in the two other ways (models
+69 and 70), hands off, compared at the same speed and the same bend; ± is the
+standard error over those drives:
+
+| By the action, against | the path | Lane mode + law |
+| --- | ---: | ---: |
+| Lateral acceleration, 0.3 to 0.7 Hz, above 60 km/h | **−35 ± 8 %** | −13 ± 7 % |
+| The same at 30–60 km/h | −10 ± 6 % | −4 ± 6 % |
+| Distance from the lane's centre, RMS, above 60 km/h (cm) | −0.2 ± 0.4 | +0.1 ± 0.6 |
+| The same at 30–60 km/h | +1.3 ± 0.3 | +0.9 ± 0.2 |
+
+- Above 60 km/h the roads were not the same ones, and most of that time comes
+  from one drive. The gyroscope alone gives −41 % and −9 %. In town, on 10 km
+  that were driven both ways, the action sways as much as the path.
+- The 22 % less side acceleration than in Lane mode at 30 to 60 km/h and the
+  centimetre behind crossings that the simulation had shown are not seen on the
+  road. The centimetre in the lane is.
+- There was no fault and no missed frame. The driver corrected the wheel 8
+  times, too few to compare.
+- In a long right-hand bend at 51 to 56 km/h the car went 25 to 35 cm to the
+  inside for 12 s. The action does not know where the car is in the lane, so
+  nothing takes such an error out.
 
 - **Another car:** with 20 % less or 25 % more force for the same torque, or
   with 0.1 s more delay, the simulated car shows the same differences.
