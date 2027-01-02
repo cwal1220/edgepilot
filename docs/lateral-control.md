@@ -39,7 +39,6 @@ Each rule, where it lives, and where its evidence is:
 | In Laneless mode the request is the model's own action, near what its path asks for; above 28 to 32 km/h the inverse of the steering plant gives the torque, and each plan is blended with the last | `steer_by_action`, `share_with_inverse_torque`, `blend_with_last_path` | [Laneless mode](#laneless-mode) |
 | The path is read 0.2 s beyond the learned delay, the lane path only at speed (none at 50 km/h, all from 80; a mixed path by its share) | `path_read_lead_s`, `drive_helpers.h` | [Read lead](#read-lead) |
 | The request moves from one plan to the next over 50 ms | `LateralController::update_target_blend` | [Request between plans](#request-between-plans) |
-| Below 30 km/h the model path's request is low-passed on straights (0.25 s up to 20 km/h) | `LateralController::smooth_slow_model_path` | [Slow model-path command](#slow-model-path-command) |
 | The integrator is cleared while steering is inactive | `TorqueController::update` | [Integrator](#integrator) |
 | The PID compares the wheel with the request of 0.3 s ago, and after a pause ignores the error for as long | `torque_compare_delay` | [Torque controller](#torque-controller) |
 | Lower gain and a friction dead zone on slow straights | `torque_straight_kp_scale`, `steering_angle_deadzone_deg` | [Low-speed wheel shake](#low-speed-wheel-shake) |
@@ -548,10 +547,9 @@ drives:
 Laneless mode steers the way openpilot master steers: the model itself says
 which lateral acceleration to ask for now (`out_action[0]`), and the curvature
 is that over `max(2.5, v)²`. What a [model path](#model-path) goes through
-applies to it too: the request between plans, the slow low-pass, the limits,
-lane changes through the desire input. Until 2027-01-02 the mode steered by the
-yaw of the model's path. Steering by the action has only been measured in
-simulation so far.
+applies to it too: the request between plans, the limits, lane changes through
+the desire input. Until 2027-01-02 the mode steered by the yaw of the model's
+path. Steering by the action has only been measured in simulation so far.
 
 **Why.** A path has to serve every look-ahead and is trained to be a path. The
 action is one number for one moment, and only it reads the last part of the
@@ -673,6 +671,11 @@ against the same model steered by the yaw of its path, as the mode did before:
 | Lateral jerk against the path's, 30–60 / above 60 km/h | | −6 / −15 % | |
 | Windows of 730 in which the car leaves the road | 5 | 6 | 6 |
 
+Both tables are of model 71 with the low-pass on slow requests that the code
+then had. Model 72 without it, on the same drives: 6.6 cm instead of 6.5 at
+8–30 km/h, 1.6 % nearer the centre at 30–60 and 1.5 % further above (within the
+scatter), and 8 % less wheel at 8–30 km/h.
+
 So the action took the path's place: a quarter less side acceleration and less
 jerk for 1 cm at 30 to 60 km/h and behind crossings. A third of that centimetre
 comes from one crossing with road works at night. Against Lane mode it is a
@@ -774,47 +777,24 @@ left.
 
 ### Slow model-path command
 
-On the model path below 30 km/h the request carries the plan's noise at about 2
-Hz, where the wheel shakes too: on straights at 15 to 29 km/h the request moved
-0.62° RMS at 1.5 to 2.5 Hz (as wheel angle) and the wheel 0.79°.
+On the model path below 30 km/h the request carried the plan's noise at about 2
+Hz, where the wheel shakes too. From 2026-12-24 to 2027-01-02 it was low-passed
+there on straights (0.25 s, `smooth_slow_model_path`): replay of 56 drives cut
+the request's part at 1.5 to 2.5 Hz from 0.62° to 0.26° of wheel, and on the
+road the wheel moved 36 % less there.
 
-The request is low-passed there (`smooth_slow_model_path`): 0.25 s up to 20
-km/h, falling to none at 30 km/h, and to none as the request or the last output
-goes from 0.006 to 0.015 1/m, so turns keep the plain request. The lane path is
-never smoothed. carrot's filter (`4e9f9869`) keeps 0.10 s at every speed and
-curvature; that raised the error in turns by 4 % and is left out. A swing from
-one side to the other passes the filter twice and crosses the middle 0.16 s
-later (median of 23).
+The networks have become calmer since. In the board's own output that part fell
+from 0.3 to 0.4° (early November) to 0.2° (model 66) and 0.13° (69) at 15 to 29
+km/h. The action of model 71, which was taught with the filter in the loop,
+still trembled by 0.4 to 0.6° below 22 km/h and needed it. From model 72 on the
+action is taught without the filter and with a cost on that trembling: 0.22 to
+0.25° instead of 0.54 to 0.57° at 8 to 22 km/h, near the plan's own 0.17 to
+0.19°. So the filter went. Without it model 72 moves the wheel 8 % less at 8 to
+30 km/h than 71 with it, and trembles as much at 1 to 3 Hz.
 
-Until 2026-12-28 Laneless mode also read the request at least 4 m ahead. With
-the low-pass that changed nothing from 15 km/h up; below it, in simulation, it
-held a slow weave of the wheel (0.1 to 0.6 Hz, 10 to 45 % more without it). It
-went with its two settings, because Lane mode never had it.
-
-After a pause the request stays plain until the torque controller uses its error
-again (0.3 s, `torque_compare_delay`). While steering rests the request is the
-wheel's own curvature; low-passed from there, it was what the error was then
-taken against, and mostly pushed the wheel back into the turn: the mean torque
-0.3 to 0.8 s after the release moved by more than 10 units in 7 of 16 releases,
-in 5 of them into the turn, and in none now.
-
-56 drives from 2026-10-18 to 12-23, replayed through the controller with and
-without it (2026-12-24):
-
-| Measure, 15 to 29 km/h | Plain | Low-passed |
-| --- | --- | --- |
-| Request at 1.5 to 2.5 Hz on model-path straights (1,060 s, 31 drives) | 0.62° | 0.26° |
-| The same on the Lane-mode drives of December (36 s, 4 drives) | 0.48° | 0.27° |
-| Request against the driver's curvature in turns, median (646 s) | 0.218 m/s² | 0.219 m/s² |
-| The same while a turn builds, median (133 s) | 0.149 m/s² | 0.162 m/s² |
-
-The noise fell on all 26 drives with 8 s or more of such straights, by 17 to 64
-%. At 5 to 15 km/h it fell by 37 %; from 29 km/h nothing changes. In closed-
-loop replay of the 46 Lane-mode drives the lane path kept its tracking error
-and lane-centre RMS (12.8 and 12.7 cm at 15 to 30 km/h). Closed-loop replay
-cannot move the model path, so how much calmer the wheel gets shows only on the
-road: driven since 2026-12-26, the wheel moved 36 % less at 1.4 to 2.6 Hz where
-the plan was noisy (−59 to +1 %; 33 windows of 2 s before, 40 after).
+**Do not use this code with model 71 or older in Laneless mode**: the wheel then
+moves about a third more at low speed. Lane mode takes the model's path only
+where no lines are seen, and hardly notices (4 % more at 1 to 3 Hz).
 
 ### Torque controller
 

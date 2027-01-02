@@ -252,10 +252,6 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
             blend.previous, speed_mps, plan_age_s + blend.previous_extra_age_s, read_delay(blend.previous));
         if (std::isfinite(previous)) requested_curvature = previous + blend.weight * (requested_curvature - previous);
     }
-    // 조향을 다시 시작한 뒤 토크 제어기가 오차를 쓰지 않는 동안의 요청은 거르지 않는다. 곧 비교 대상이 되는데, 거르면
-    // 쉬던 핸들의 곡률에 머물러 P가 핸들을 그쪽으로 민다.
-    const bool smooth = steering && target.uses_model_path && !torque_controller_.ignores_error();
-    requested_curvature = smooth_slow_model_path(smooth, speed_mps, requested_curvature);
     // 차로 유지 법칙의 요청도 계획 사이를 50 ms에 걸쳐 옮겨 간다. 섞어서 낸 요청이 아니라 법칙 쪽의 직전 요청에서
     // 출발한다: 몫이 일부일 때 섞은 요청에서 출발하면 계획마다 요청이 되돌아가 토크가 20 Hz로 튄다.
     if (steering && target.lane_keeping_share > 0.0f) {
@@ -267,22 +263,6 @@ float LateralController::requested_curvature(const LateralTarget &target, const 
     }
     *plan_curvature = requested_curvature;
     return requested_curvature;
-}
-
-// 모델 경로로 가는 저속 직진에서는 프레임마다 흔들리는 작은 명령에 저속의 큰 비례 이득이 곱해져 핸들이 약 2 Hz로
-// 떨린다. 그 명령만 1차 저역통과로 거른다: 시정수 0.25초를 20 km/h까지 다 쓰고 30 km/h에서 0으로 줄이며, 명령(지금 값과
-// 직전 출력 중 큰 쪽)의 곡률이 0.006에서 0.015 /m로 가며 0으로 줄인다. 회전과 30 km/h 위, 모델 경로로 조향하지 않는
-// 틱에는 명령 그대로다(docs/lateral-control.md의 Slow model-path command).
-float LateralController::smooth_slow_model_path(bool on, float speed_mps, float plain) {
-    constexpr float kTimeConstantS = 0.25f;
-    const float previous = slow_command_;
-    const float time_constant =
-        on ? kTimeConstantS * interp(speed_mps * 3.6f, {20.0f, 30.0f}, {1.0f, 0.0f}) *
-                 interp(std::max(std::fabs(plain), std::fabs(previous)), {0.006f, 0.015f}, {1.0f, 0.0f})
-           : 0.0f;
-    slow_command_ =
-        time_constant > 0.0f ? previous + kDtCtrlF / (time_constant + kDtCtrlF) * (plain - previous) : plain;
-    return slow_command_;
 }
 
 // 토크 제어기의 진단값을 결과에 옮긴다.

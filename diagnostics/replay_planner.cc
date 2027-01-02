@@ -32,8 +32,8 @@
 
 namespace {
 
-// 지연을 반영한 plan 곡률을 클립한다. plan이 무효면 0. 컨트롤러는 그 사이에 목표 혼합(50 ms), 저속 모델 경로의 평활과
-// 85도 묶음도 하고 차로 유지 법칙의 요청도 섞으므로, 이 값은 그것들을 뺀 근사다.
+// 지연을 반영한 plan 곡률을 클립한다. plan이 무효면 0. 컨트롤러는 그 사이에 목표 혼합(50 ms)과 85도 묶음도 하고 차로
+// 유지 법칙의 요청도 섞으므로, 이 값은 그것들을 뺀 근사다.
 float lag_adjusted_desired_curvature(const LateralTarget &target, float speed_mps, float plan_age_s,
                                      float steer_actuator_delay_s, float prev_curvature, float roll_rad) {
     if (!target.valid) return 0.0f;

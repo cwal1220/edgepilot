@@ -725,7 +725,7 @@ struct LateralPlanner::Impl {
     }
 
     // 모델의 action이 낸 곡률(상류 modelV2.action.desiredCurvature)로 도는 원호를 모델 경로의 자리에 넣는다. 원호는
-    // 어느 시각에서 읽어도 그 곡률이라, 읽기와 섞기, 저속 거르기, 한계는 모델 경로의 것 그대로다. action이 유한하지
+    // 어느 시각에서 읽어도 그 곡률이라, 읽기와 섞기, 한계는 모델 경로의 것 그대로다. action이 유한하지
     // 않거나 경로의 요청과 오래 어긋나면 모델 경로로 조향한다.
     void steer_by_action(const ModelState &model, float v_ego, LateralTarget *target) {
         const float speed = std::max(v_ego, kActionMinSpeedMps), speed_sq = speed * speed;

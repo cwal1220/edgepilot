@@ -144,9 +144,6 @@ private:
     float requested_curvature(const LateralTarget &target, const VehicleCanState &vehicle_state, float speed_mps,
                               float plan_age_s, bool steering, bool yaw_rate_valid, const LiveLateralParams &live,
                               float *plan_curvature);
-    // 모델 경로 저속 직진의 명령 평활(requested_curvature의 한 단계). on은 모델 경로 계획으로 조향 중이고
-    // 토크 제어기가 오차를 쓰는 틱이고, plain은 앞 단계까지의 목표 곡률이다. 그 밖의 틱과 속도·곡률에서는 plain 그대로다.
-    float smooth_slow_model_path(bool on, float speed_mps, float plain);
     // 조향 중인 틱의 토크. torque_in은 update가 채운 토크 제어기 입력(조향 여부·핸들 조작·안전 한계는 여기서 정한다).
     void steer(const VehicleCanState &vehicle_state, const TorqueController::Input &torque_in, double now_s,
                bool steering_pressed, bool curvature_limited, float plan_curvature, LateralControlOutput *result);
@@ -194,8 +191,6 @@ private:
     Engagement engagement_;  // 결합 상태 기계(버튼, 해제·결합 거부, Panda 유예, 해제 예고)
     TorqueController torque_controller_;
     TargetBlend target_blend_;
-    // smooth_slow_model_path의 직전 출력(평활하지 않은 틱에는 그 틱의 목표 곡률)
-    float slow_command_ = 0.0f;
     // 차로 유지 법칙 쪽의 직전 요청. 법칙이 조향하지 않는 틱에는 직전에 낸 요청을 따라간다
     float lane_keeping_request_ = 0.0f;
     LiveLateralParams live_{};

@@ -90,7 +90,7 @@ the root as well.
 | `gtest_json_value` | The small JSON reader |
 | `gtest_lane_keeping_law` | The lane keeping law: fixed requests for fixed inputs, and its behaviour on a simple car |
 | `gtest_lane_line_filter` | The lane-line filter, and the golden output it shares with the web console |
-| `gtest_lateral_controller` | The lateral controller: gates and holds, the 85° rule, the driver taking over, how the request is read and smoothed |
+| `gtest_lateral_controller` | The lateral controller: gates and holds, the 85° rule, the driver taking over, how the request is read and blended between plans |
 | `gtest_lateral_learners` | paramsd and torqued against their reference formulas, their saved state, and their wiring in controlsd |
 | `gtest_lateral_mpc` | The lateral MPC's solution is optimal ([Verification](../docs/verification.md#lateral-mpc-solver)) |
 | `gtest_lateral_planner` | The planner: Lane and Laneless mode, the handover between them, the limit on the model's action, lane splits, the MPC's start |

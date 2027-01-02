@@ -83,8 +83,6 @@ public:
     // 유한하지 않은 입력(오차·피드포워드·이득) 때문에 토크 0을 낸 틱 수(처음부터 센다)
     uint64_t nonfinite_ticks() const { return nonfinite_ticks_; }
     float actual_curvature() const { return actual_curvature_; }
-    // 마지막 틱에 오차를 쓰지 않았는가: 비활성이거나, 조향을 다시 시작한 뒤 비교 지연이 아직 지나지 않았다.
-    bool ignores_error() const { return ignores_error_; }
     // ESP12 요레이트 곡률(차로 유지 법칙의 입력과 주행 로그)
     float actual_curvature_yaw() const { return actual_curvature_yaw_; }
 

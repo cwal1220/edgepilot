@@ -28,7 +28,7 @@ constexpr float kMostFromTrackMps = 1.0f;
 constexpr std::array<int, 5> kRoadPlanIdx = {23, 25, 27, 29, kTrajectorySize - 1};
 constexpr int kRoadSoonIdx = 19;
 
-// 플래너가 읽는 모델 값이 모두 쓸 만한가. 깨진 값 하나가 요청을 끝까지 꺾은 채로 두거나 차선 필터에 남을 수 있다.
+// 플래너가 읽는 모델 값이 모두 쓸 만한가. 깨진 값 하나가 요청을 잠깐 꺾거나 차선 필터에 남을 수 있다.
 // action은 플래너가 따로 본다.
 bool readable(const ModelState &model) {
     const auto sound = [](float value) { return std::fabs(value) < 1000.0f; };  // 녹화의 가장 큰 값은 계획의 329 m다

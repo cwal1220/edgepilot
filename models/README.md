@@ -70,9 +70,12 @@ are separate outputs so each gets its own U16 range. The release graph's
 
 **The action has to be taught for this car.** Laneless mode
 [steers by it](../docs/lateral-control.md#laneless-mode). Every build has the
-output, so `modeld` cannot tell one whose action was not taught: builds before
-71 load and drive in Lane mode, but in Laneless mode they keep the middle of the
-lane far less well. Take such a model off the board.
+output, so `modeld` cannot tell one whose action does not fit: builds before 72
+load and drive in Lane mode, but not well in Laneless mode. Those before 71 keep
+the middle of the lane far less well, and 71 needs the low-pass that this code
+no longer has ([Slow model-path
+command](../docs/lateral-control.md#slow-model-path-command)). Take such a model
+off the board, or stay in Lane mode with it.
 
 Both image towers are active: the runtime warps one `1280x720` NV12 frame
 through two calibrated virtual cameras (`medmodel` fl=910 and `sbigmodel`
@@ -92,16 +95,20 @@ in the git history.
 
 ## Current build
 
-The current build (2027-01-01, sha256 `fc09f99c…`, 41,416,546 bytes) is a
+The current build (2027-01-02, sha256 `9df9fa12…`, 41,416,554 bytes) is a
 student model: it has Smoked Cheddar's graph and was trained by distillation
-in the model project, where it is build 71 (`71_a70w10cdthrgv`). It is build
-70, which the car has run since 2026-12-27, with the 50 tensors of its action
-taught anew to steer this car. On 284 samples every other output is build 70's
-bit for bit. Recorded routes name the model they ran by that name or by
-`supercombo`, with the same sha256.
+in the model project, where it is build 72 (`72_d70w10cdthrgv`). It is build
+70, which the car ran from 2026-12-27, with the 50 tensors of its action taught
+anew to steer this car. On 284 samples every other output is build 70's bit for
+bit. Recorded routes name the model they ran by that name or by `supercombo`,
+with the same sha256.
 
-It replaced build 66 (`66_w3cw10cdthah`, sha256 `1580f410…`), the default here
-from 2026-12-08 to 2027-01-02, which is in the git history.
+It replaced build 71 (`71_a70w10cdthrgv`, sha256 `fc09f99c…`), which is in the
+git history. The two differ in the action alone: 71's was taught with a low-pass
+on slow requests in the controller, 72's without it, so it is calmer by itself
+([Slow model-path
+command](../docs/lateral-control.md#slow-model-path-command)). In Lane mode they
+drive the same.
 
 Quantisation, against the same weights in fp32:
 
@@ -112,27 +119,26 @@ Quantisation, against the same weights in fp32:
 | The middle of the car's own lane | 0.9 cm RMS at 7 and 12 m, 1.7 cm at 27 m |
 | 24 sharp-turn samples, NPU against fp32 slope | pose yaw rate 1.000, plan yaw at 2 s 0.998, plan lateral acceleration at 1 s 0.999, steering command of the path 0.995 |
 | Desire pulses, 34 samples | the pulsed desire's probability is 0.76 in fp32 and on the NPU (they differ by 0.02 at most) |
-| `out_action`, the lateral acceleration Laneless mode asks for, 160 frames | 5.8 mm/s² RMS, 33 at most, mean −0.2 |
+| `out_action`, the lateral acceleration Laneless mode asks for, 160 frames | 5.8 mm/s² RMS, 33 at most, mean +0.3 |
 
-- On one of the sharp-turn samples the pitch rate of the pose is 0.00135 rad/s
-  off, where the model project allows 0.00132 (two steps of its grid). Build 70
-  has the same value.
-- On the board (2027-01-02) its outputs on 8 check samples were the same as
-  `pulsar2 run` on the compiled model, and its answers to lane-change and turn
-  desires matched fp32 (0.92 to 1.00).
-- It has been driven since 2027-01-02, without a recording so far. Its path is
-  that of build 70, which has been driven in both modes and up to 123 km/h; what
-  is new, steering by the action, has been
-  [measured in simulation](../docs/lateral-control.md#laneless-mode) only.
+- On one of the sharp-turn samples the pitch rate of the pose, which does not
+  steer, is 0.00135 rad/s off, two steps of its grid. Builds 70 and 71 have the
+  same value.
+- In `pulsar2 run`, which the board repeats bit for bit, its answers to
+  lane-change and turn desires match fp32 (0.92 to 1.00).
+- It has not been driven yet. Its path is that of build 70, which has been
+  driven in both modes and up to 123 km/h; what is new, steering by the action,
+  has been [measured in simulation](../docs/lateral-control.md#laneless-mode)
+  only.
 
 ## Verification
 
 - At load `modeld` checks every input and output against the
   [contract](#contract).
-- On the board with the camera (2027-01-02, 54 minutes, standing): 20 fps, a
-  `modeld` frame (warp, inputs, NPU run, outputs) takes 15.3 ms on average (14.1
-  to 21.3), with no missed frame and no error. The NPU run alone is 11.3 ms
-  (`ax_run_model`).
+- On the board with the camera (2027-01-02, build 71, which has the same graph,
+  54 minutes, standing): 20 fps, a `modeld` frame (warp, inputs, NPU run,
+  outputs) takes 15.3 ms on average (14.1 to 21.3), with no missed frame and no
+  error. The NPU run alone is 11.3 ms (`ax_run_model`).
 - On a 40 s [rehearsal](../docs/rehearsal.md) in Laneless mode it kept 20 fps
   and `controlsd` 100 Hz without a miss.
 
