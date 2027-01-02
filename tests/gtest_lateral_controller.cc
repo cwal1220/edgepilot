@@ -462,9 +462,9 @@ TEST(LateralController, PathFlickerDebounce) {
     ASSERT_EQ(active_after, 1) << "경로가 계속 유효하면 홀드 뒤 다시 활성이 된다";
 }
 
-// 아주 느릴 때 플래너가 계획 없이 조향할 수 있다고 하면(기억한 길, 또렷한 차선) 짧은 경로에도 쉬지 않고, 경로가
-// 돌아와도 0.5초를 기다리지 않는다. 모델이 끊기면 그래도 막고, 서면 전처럼 정차로 쉰다.
-TEST(LateralController, ATargetWithoutThePlanSteersThroughAShortPath) {
+// 서려고 늦추는 차의 계획은 원래 짧다: 느리면 짧은 계획에도 쉬지 않는다. 빠르면 쉬고, 모델이 끊기면 느려도 막고,
+// 서면 정차로 쉰다.
+TEST(LateralController, AShortPlanSteersWhileTheCarIsSlow) {
     LateralControllerConfig config;
     config.force_engaged = true;
     LateralController controller(config);
@@ -472,33 +472,26 @@ TEST(LateralController, ATargetWithoutThePlanSteersThroughAShortPath) {
     bad.usable_for_steering = false;
     bad.reach_m = 3.0f;
     double t = 1.0;
-    float kph = 7.0f;
-    const auto step = [&](const PathAvailability &path, bool without_plan) {
+    const auto step = [&](const PathAvailability &path, float kph) {
         VehicleCanState vehicle = ready_vehicle(t);
         vehicle.wheel_speed_fl_kph = vehicle.wheel_speed_fr_kph = kph;
         vehicle.wheel_speed_rl_kph = vehicle.wheel_speed_rr_kph = kph;
-        LateralTarget target = replay_target();
-        target.steers_without_plan = without_plan;
-        const auto r = controller.update(path, target, vehicle, t, 0);
+        const auto r = controller.update(path, replay_target(), vehicle, t, 0);
         t += 0.01;
         return r;
     };
-    for (int i = 0; i < 50; ++i) ASSERT_TRUE(step(replay_path(), false).lat_active) << i;
-    for (int i = 0; i < 50; ++i) {
-        const LateralControlOutput r = step(bad, true);
-        ASSERT_TRUE(r.lat_active && r.path_usable) << i;
-        ASSERT_EQ(r.active_block, BlockReason::None) << i;
-    }
-    for (int i = 0; i < 5; ++i) ASSERT_TRUE(step(replay_path(), false).lat_active) << i;
-    EXPECT_EQ(step(bad, false).active_block, BlockReason::PathInvalid);
-    for (int i = 0; i < 60; ++i) step(bad, true);
-    ASSERT_TRUE(step(bad, true).lat_active);
+    for (int i = 0; i < 50; ++i) ASSERT_TRUE(step(replay_path(), 7.0f).lat_active) << i;
+    for (const float kph : {17.0f, 10.0f, 7.0f, 5.0f, 3.5f})
+        for (int i = 0; i < 100; ++i) ASSERT_TRUE(step(bad, kph).lat_active) << kph << ", " << i;
+    for (int i = 0; i < 50; ++i) step(bad, 19.0f);
+    EXPECT_EQ(step(bad, 19.0f).active_block, BlockReason::PathInvalid);
+    for (int i = 0; i < 60; ++i) step(bad, 7.0f);
+    ASSERT_TRUE(step(bad, 7.0f).lat_active);
     PathAvailability lost = bad;
     lost.model_lost = true;
-    EXPECT_EQ(step(lost, true).active_block, BlockReason::ModelLost);
-    kph = 0.0f;
+    EXPECT_EQ(step(lost, 7.0f).active_block, BlockReason::ModelLost);
     LateralControlOutput r;
-    for (int i = 0; i < 100; ++i) r = step(bad, false);
+    for (int i = 0; i < 100; ++i) r = step(bad, 0.0f);
     EXPECT_EQ(r.active_block, BlockReason::Stopped);
     EXPECT_EQ(r.apply_torque, 0);
 }

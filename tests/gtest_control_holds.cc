@@ -1,5 +1,5 @@
 // 조향 경로 게이트(모델 plan의 도달 거리와 점 수)와 문서화된 안전 홀드 두 개(control_holds: Panda 헬스 공백은 100
-// ms까지, 잘못된 plan 프레임은 150 ms까지). 경계값은 docs/source-layout.md의 Control safety holds와 같다.
+// ms까지, 너무 짧은 plan 프레임은 150 ms까지). 경계값은 docs/source-layout.md의 Control safety holds와 같다.
 #include "common/ipc_messages.h"
 #include "common/model_output.h"
 #include "controls/control_holds.h"
@@ -45,9 +45,6 @@ TEST(ControlHolds, ModelPathAdapter) {
     ASSERT_FALSE(short_path.usable_for_steering);
     ASSERT_FALSE(short_path.model_lost) << "모델 끊김이 아니라 짧은 경로";
 
-    // path_from_plan은 나이를 보지 않는다
-    EXPECT_TRUE(path_from_plan(state).usable_for_steering);
-    EXPECT_FALSE(path_from_plan(short_state).usable_for_steering);
     EXPECT_TRUE(path_from_model_state(state, 9'000'000'000ULL, 250'000'000ULL).model_lost);
 }
 
@@ -140,7 +137,7 @@ TEST(ControlHolds, EveryPandaConditionBlocks) {
     }
 }
 
-// 문서화된 안전 홀드 2: 잘못된 plan 프레임은 150 ms까지 마지막 유효 경로로
+// 문서화된 안전 홀드 2: 너무 짧은 plan 프레임은 150 ms까지 마지막 유효 경로로
 // 덮고, 모델 freshness 타임아웃은 그대로 하드 게이트다.
 TEST(ControlHolds, PathInvalidHold) {
     const uint64_t timeout_ns = 250'000'000ULL;

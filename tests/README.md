@@ -75,7 +75,7 @@ the root as well.
 | `gtest_calibration_source` | Which calibration drives the warp, and which changes wait for a disengagement |
 | `gtest_camera_stream` | The request file that keeps `streamd` sending |
 | `gtest_car` | The CAN frames edgepilot sends against opendbc's packer, the torque limiter against opendbc and the Panda, and the decoding of the K7's CAN |
-| `gtest_control_holds` | The path gate, and the holds for a Panda health gap and a malformed plan |
+| `gtest_control_holds` | The path gate, and the holds for a Panda health gap and a plan that is too short |
 | `gtest_controls_tick` | Whole controlsd ticks fed with K7 CAN, a model and the Panda's state: engaging, disengaging, alerts, cruise, learners, parameters |
 | `gtest_departure_alert` | The lead-departure and green-light alerts at a stop, and what must not set them off |
 | `gtest_desire_helper` | Lane changes started by the wheel or the web console, turns, and what cancels them |
@@ -104,7 +104,6 @@ the root as well.
 | `gtest_nmea` | The GPS sentences, and when a fix sets the clock |
 | `gtest_panda_can_codec` | Packing and unpacking the Panda's USB CAN stream |
 | `gtest_panda_firmware` | The firmware image checks, and the frames we send against the firmware's own safety code |
-| `gtest_path_memory` | The remembered path while the plan is short: how it moves with the car, when it takes over, hands back and is given up |
 | `gtest_projection` | Road points on the screen |
 | `gtest_recording` | A route on disk: chunks, index, manifest, parameters, storage limits |
 | `gtest_stock_cruise` | The stock cruise's answer to a set speed, and the estimate of the set speed from the buttons and the car's movement |

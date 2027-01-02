@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <string>
 
 namespace {
@@ -153,6 +154,8 @@ public:
                 ModelState model = straight_model(now_ns_);
                 model.calibration.status = static_cast<uint32_t>(calibration_);
                 model.lead = lead_;
+                for (IpcPoint &point : model.plan) point.x *= plan_scale_;
+                if (broken_field_ >= 0) *model_field(&model, broken_field_) = broken_value_;
                 tick_.on_model(model);
             }
             tick_.on_panda(panda_state(now_ns_, panda_allows));
@@ -177,6 +180,13 @@ public:
     void feed_model(bool on) { feed_model_ = on; }
     void calibration(CalibrationStatus status) { calibration_ = status; }
     void lead(const LeadState &lead) { lead_ = lead; }
+    void plan_scale(float scale) { plan_scale_ = scale; }
+    // 모델 프레임의 값 하나를 깨뜨린다(음수면 그만둔다). 앞의 kModelFieldsRead개는 플래너가 읽는 값이다.
+    static constexpr int kModelFieldsRead = 11, kModelFields = 14;
+    void break_model(int field, float value) {
+        broken_field_ = field;
+        broken_value_ = value;
+    }
     // update_learners가 내준 torqued 저장 수
     int torque_writes() const { return torque_writes_; }
 
@@ -185,7 +195,19 @@ private:
     unsigned ticks_ = 0;
     bool feed_model_ = true;
     CalibrationStatus calibration_ = CalibrationStatus::Calibrated;
+    static float *model_field(ModelState *model, int field) {
+        float *const at[kModelFields] = {
+            &model->plan[32].x,     &model->plan[3].y,       &model->plan_yaw[3],     &model->plan_yaw_rate[0],
+            &model->lanes[1][2].y,  &model->lanes[2][32].y,  &model->lane_stds[2],    &model->lane_probabilities[1],
+            &model->road_edge_stds[0], &model->desire_state[3], &model->lane_stds[1], &model->lanes[0][5].y,
+            &model->road_edges[1][5].y, &model->lane_stds[0]};
+        return at[field];
+    }
+
     LeadState lead_;
+    int broken_field_ = -1;
+    float broken_value_ = 0.0f;
+    float plan_scale_ = 1.0f;
     ControlsTick tick_;
     int torque_writes_ = 0;
 };
@@ -244,6 +266,41 @@ TEST(ControlsTick, EngagesOnSetAndDisengagesWhenADoorOpens) {
     ASSERT_EQ(state.engaged, 0) << "문 열림은 즉시 해제한다";
     ASSERT_EQ(state.active, 0);
     ASSERT_EQ(state.disengage_event_id, 1);
+}
+
+// 깨진 값이 든 모델 프레임은 오지 않은 것과 같다: 두 프레임이면 직전 계획으로 이어 가고, 길어지면 모델이 끊긴 것으로
+// 쉬며, 돌아오면 깨진 값은 어디에도 남지 않는다. 플래너가 읽지 않는 값은 보지 않는다.
+TEST(ControlsTick, ABrokenModelFrameIsAsIfItNeverCame) {
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    for (const bool laneless : {false, true})
+        for (const float broken : {std::numeric_limits<float>::quiet_NaN(), kInf, -kInf, 1100.0f, -1100.0f})
+            for (int field = 0; field < Drive::kModelFields; ++field) {
+                ControlParams params;
+                params.steering.laneless_mode = laneless;
+                Drive drive(params);
+                K7Inputs in;
+                in.speed_kph = 15.0f;
+                drive.press(kCruiseButtonSet, in);
+                ASSERT_EQ(drive.run(3.0, in).active, 1);
+                drive.break_model(field, broken);
+                EXPECT_EQ(drive.run(0.1, in).active, 1) << field;
+                EXPECT_LT(std::fabs(drive.tick().result().desired_curvature), 1e-3f) << field;
+                const bool read = field < Drive::kModelFieldsRead;
+                EXPECT_STREQ(drive.run(0.5, in).active_block, read ? "model_lost" : "") << field;
+                drive.break_model(-1, 0.0f);
+                EXPECT_EQ(drive.run(1.0, in).active, 1) << field;
+                EXPECT_LT(std::fabs(drive.tick().result().desired_curvature), 1e-3f) << field;
+            }
+}
+
+// 시속 130 km의 계획은 쓸 만한 값이다
+TEST(ControlsTick, AFastPlanIsNotABrokenOne) {
+    Drive drive;
+    K7Inputs in;
+    in.speed_kph = 130.0f;
+    drive.plan_scale(365.0f / 66.0f);
+    drive.press(kCruiseButtonSet, in);
+    EXPECT_EQ(drive.run(1.0, in).active, 1);
 }
 
 // 웹 콘솔의 차선 변경 명령은 다음 모델 프레임에 한 번 플래너로 간다. 플래너는 먼저 방향지시등을 켜 달라고

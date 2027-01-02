@@ -31,7 +31,7 @@ Each rule, where it lives, and where its evidence is:
 | Laneless mode follows that lane path only into a left pocket, with the left blinker on | `lane_split.*`, `plan_target` | [Left pockets in Laneless mode](#left-pockets-in-laneless-mode) |
 | The switch to the model path reads the smallest lane std of the last 0.5 s, on a 0.25 to 0.5 band | `lateral_planner.cc`, `switch_std_mod` | [Lane std](#lane-std) |
 | Without lanes the target is the plan-yaw law, mixed in over 0.5 s and out over 0.25 s | `lateral_planner.cc`, `update_path_source` | [Model path](#model-path) |
-| Rolling below 18 km/h, a plan shorter than 5 m no longer pauses steering: the path the car was on is remembered and followed, by the lane lines where they lead the same way | `path_memory.*`, `update_short_plan_lanes` | [Path memory](#path-memory) |
+| Rolling below 18 km/h, a plan shorter than 5 m steers as it is; above that it pauses steering | `rolls_slowly`, `LateralController::update` | [Short plans](#short-plans) |
 | The lane MPC starts from 25 % measured curvature | `kMeasuredCurvatureSeed` | [Lane MPC](#lane-mpc) |
 | The lane MPC's rotation radius is the camera lever, capped at 1.5 m | `car_specs.h` | [Pose correction](closed-loop-replay.md#pose-correction) |
 | The lane MPC's path weight is 3 (upstream 1), and its heading weight falls from 1 to 0.15 between 5 and 10 m/s | `lane_path_weight`, `solve_lane_mpc` | [Lane MPC](#lane-mpc) |
@@ -45,6 +45,7 @@ Each rule, where it lives, and where its evidence is:
 | Lower gain and a friction dead zone on slow straights | `torque_straight_kp_scale`, `steering_angle_deadzone_deg` | [Low-speed wheel shake](#low-speed-wheel-shake) |
 | The controller stops at the torque the MDPS follows (`steer_torque_max`) | `torque_output_limit` | [MDPS torque limit](#mdps-torque-limit) |
 | Above 85° the steer request is cut for 120 ms after each 0.88 s, or rests in a turn the driver took over | `angle_fault_guard.*` | [Large steering angles](#large-steering-angles) |
+| A model frame with a broken value is dropped as if it never came | `readable`, `ControlsTick::on_model` | [Broken frames](#broken-frames) |
 | A blinker turn is a turn; one lane change per blinker | `desire_helper.cc` | [Lane changes and turns](#lane-changes-and-turns) |
 | The turn signal stays on through a lane change | `desire_helper.cc`, `src/obd/` | [Turn signal](#turn-signal) |
 | Lost inputs pause steering, warn after 0.5 s and disengage after 3 s | `engagement.h` | [Interrupted inputs](#interrupted-inputs) |
@@ -267,72 +268,71 @@ still gives the lanes a weight of 0.51, so a switch in one frame is a jump
 (434 switches measured on 2026-09-13). Leaving the lanes takes 0.5 s and
 returning 0.25 s.
 
-### Path memory
+### Short plans
 
-A plan that reaches less than 5 m in 10 s is unusable for steering
-(`path_from_plan` in `control_holds.*`): its headings mean nothing, and the
-low-speed gain would raise them to the torque limit. But the plan of a car
-that slows down to stop is short by nature, so steering paused
-(`path_invalid`) before nearly every stop while the car still rolled, and came
-back 0.5 s after the plan was long again. On 8 recorded drives (5.3 h engaged,
-December 2026) it paused 95 times: from 7.5 km/h (median), for 1.9 s, and in
-39 % the car did not even stop. In 28 the wheel was turned more than 20°.
-Model 70 paused 47 times in 183 minutes.
+The plan of a car that slows down to stop is short by nature. Until 2027-01-02
+a plan that reached less than 5 m in 10 s was unusable (`path_from_model_state`)
+and steering paused (`path_invalid`) before nearly every stop while the car
+still rolled: 95 times on 8 recorded drives (5.3 h engaged, December 2026), from
+7.5 km/h (median), for 1.9 s, in 28 of them with the wheel turned more than 20°.
+The rule dates from 2026-09-02, when the headings of such plans meant nothing.
+For one day a remembered path and the lane lines steered in their place
+(`a5f33e9`, some 250 lines).
 
-Rolling slower than 18 km/h, the car now goes on the way it was going
-(`path_memory.*`):
+The networks since November keep the near part of a short plan right, and only
+that part steers. So while the car rolls below 18 km/h (`rolls_slowly`) a short
+plan simply steers. At higher speed it is a model error and still pauses
+steering, and a car that stands still does not steer. When it moves off again,
+or has slowed from above 18 km/h, and the plan is still short, steering comes
+back after 0.5 s, as after every pause.
 
-- **The last plan it steered by** is kept and moved by what the car drives and
-  turns, and the car steers the arc to its point 5 m ahead. Always the last
-  one: a plan that shortens because of something ahead also bends round it, and
-  an older, longer plan would lead back. The last metre of a plan is dropped,
-  because the points of a plan that stops lie in a heap, and the path goes on
-  straight for 5 m from there.
-- **The camera** is 2.05 m ahead of the rear axle (`kCameraAheadM`, measured
-  from the model's pose below 27 km/h) and moves sideways as the car turns.
-  Leaving that out asked for 1.8 times the wheel in a turn.
-- **The turn** comes from the wheel angle. The yaw-rate sensor is 0.1 to
-  0.4°/s off, which at walking speed turned a remembered straight road by up
-  to 55° of wheel.
-- **It hands back** over 0.25 s once the plan has been usable for 0.25 s. A
-  plan that is long for less than that is not believed: one odd frame in a turn
-  would otherwise become the path for seconds.
-- **It is given up** when it runs out, when the car is more than 0.5 m or 14°
-  off it (the driver turned), when a lane change or the opposite turn begins,
-  and after a gap of 0.25 s in the frames. The turn desire coming on and going
-  off in the middle of a turn does not end it.
+Against the remembered path, in closed-loop simulation on recorded pictures of
+drives no model was trained on (Lane mode, same model, 240 windows that slow
+down or creep) steering never pauses, instead of 0.67 % of the rolling time, the
+car keeps its distance from the lane's centre (6.3 cm) and the wheel moves 1 %
+more. At 30 places where the car stops with the wheel turned by 20 to 90° it is
+pushed 6.6 cm aside instead of 8.0. At 53 places with more wheel steering rests
+5 % of the time instead of 15, and the request's largest step within 0.1 s falls
+from 180° to 98° (90 % of the places). On 54 recorded drives (30 h) with the
+networks of December, hands off, the request was more than 20° from what the car
+then did for 0.4 s, the remembered path for 4.0 s.
 
-**The lane lines** steer instead where they are clear by the thresholds of the
-[model path](#model-path) and the lane's middle is within 0.3 m of the
-remembered path at its point 5 m ahead (0.5 m to stay): they are seen now, the
-path is from before. Laneless mode takes the lane path over 0.25 s and returns
-to the model path over 0.5 s; Lane mode just goes on. Where the two differ the
-car was leaving the lane, round a parked car for example, and with a blinker on
-it is about to; then Laneless mode stays on the remembered path. Without
-either, steering pauses as before: the short plan itself never steers.
+**A plan that stops is slower than the car.** Its heading divided by the car's
+speed asks for less wheel than the plan's own bend, and the wheel unwinds while
+the car still rolls: with the plan short the reading by time gave 0.46 to 0.70
+of the driven wheel, the same heading over the distance the plan drives 0.82 to
+1.02. From model 72 on the action is therefore taught with the second reading,
+and while the car rolls below 18 km/h it may lie anywhere between the two and
+the usual limit beyond them (`plan_speed_ratio`, at most four times). While the
+car stands only the first reading counts, so after a stop with the wheel turned
+the path can steer for the first second instead of the action.
 
-**The driver's hand** ends both. While the plan is long, the model plans from
-wherever the driver has taken the car; the remembered path and the lane lines
-stay where they are and would pull against the hand, for 2.9 s in one turn of
-the recorded drives and for the whole time it takes to pull over. So once the
-driver holds the wheel more than 20° from what is asked for, pushing away from
-it with more than 100 of raw torque for 0.25 s, steering rests in every mode
-until the plan is long again, as it did before (`update_hands_away`).
+A plan that stands still while the car rolls on in a bend still lets the wheel
+unwind; that was 11 s in 30 h, mostly with the driver's hands on the wheel. In
+Lane mode with faint lines such a plan keeps its share of the lane path beyond
+its end too, and in a tight bend the request falls short (0.1 s in 7.6 h with
+the wheel turned more than 45°).
 
-At 0.5 m/s and below steering rests as before, and so it does above 18 km/h,
-where a short plan is a model error. A lost model still pauses at once.
+**The driver's hand.** Nothing lets go of it any more while the plan is short.
+The car then pushes against a hand that leaves the plan as it does with every
+long plan: for 20 s instead of 14 of the 127 s in which a driver pushed during a
+short plan, at most 1.4 s in one go. Above 242 of hand torque the car does not
+push at all.
 
-In closed-loop simulation on recorded pictures (model 70, 240 windows that slow
-down or creep, 17 drives not used for tuning, 2027-01-01, not driven yet)
-steering paused for 17 % of the rolling time before and for 0.7 % now, in
-Laneless and in Lane mode. The car keeps its distance from the lane's middle
-(5.9 cm in Laneless, 6.3 cm in Lane mode) and the wheel moves 9 % less. In 1 of
-94 pauses on a straight road the request went more than 20° from the last one
-(25°, in Lane mode 32°, just before a sharp turn).
+### Broken frames
 
-Replaying nine recorded drives (4.8 h, models 69 and 70) through `ControlsTick`
-turns 88 pauses of 210 s in all into 11 s: turns the driver made by hand, and
-the last moment before standing still.
+One value that is not a number in one model frame used to do lasting harm. In
+the low-pass of the slow request it stayed until the car was faster or turned,
+and asked for full lock all that time; a lane point stayed in the lane-line
+filter. None of 2.2 million recorded frames had one, but nothing checked.
+
+`ControlsTick` now drops a frame in which any value the planner reads is not
+finite or larger than 1000 (the largest recorded is 329 m), as if it never came:
+the last plan steers on, and after the usual 250 ms the model counts as lost.
+`controlsd` logs each one. The action is checked by the planner itself, and a
+broken action leaves the path to steer. In 900 simulated slow drives with random
+faults the car left the road's middle by more than 1 m in 8 instead of 127, by
+1.5 m at most instead of 5.2.
 
 ### Lane MPC
 
@@ -463,13 +463,13 @@ in 1; with 2 s it was 11 and 4.
 **Broken frames.** What the law has seen stays in its memory for a second and in
 its means for longer. A request above 5 m/s², or one that is not a number, comes
 from a broken frame or input, or from a bend far beyond the law's limits: the
-law forgets everything and the MPC steers from that frame on. (A lane point that
-is not a number would stay in the lane-line filter too and stop the MPC; none of
-2.2 million recorded frames had one.) On the 54 recorded drives no request
-passed that limit while the law steered. With random faults in 4000 simulated
-drives (invalid numbers, dropped frames, wrong lines, faint lines, the driver's
-hand, switching, stops) the car left the lane as often and as far as with the
-law off (by more than 1 m in 1371 and 1369 of them).
+law forgets everything and the MPC steers from that frame on. (A model frame
+with a broken value no longer gets this far: [Broken frames](#broken-frames).)
+On the 54 recorded drives no request passed that limit while the law steered.
+With random faults in 4000 simulated drives (invalid numbers, dropped frames,
+wrong lines, faint lines, the driver's hand, switching, stops) the car left the
+lane as often and as far as with the law off (by more than 1 m in 1371 and 1369
+of them).
 
 **How it was judged.** The weights come from 30 drives (2026-11-03 to 12-25):
 fits by gradient through a model of the torque path on several variants of
@@ -549,10 +549,9 @@ Laneless mode steers the way openpilot master steers: the model itself says
 which lateral acceleration to ask for now (`out_action[0]`), and the curvature
 is that over `max(2.5, v)²`. What a [model path](#model-path) goes through
 applies to it too: the request between plans, the slow low-pass, the limits,
-lane changes through the desire input, the [remembered path](#path-memory)
-while the plan is short. Until 2027-01-02 the mode steered by the yaw of the
-model's path. Steering by the action has only been measured in simulation so
-far.
+lane changes through the desire input. Until 2027-01-02 the mode steered by the
+yaw of the model's path. Steering by the action has only been measured in
+simulation so far.
 
 **Why.** A path has to serve every look-ahead and is trained to be a path. The
 action is one number for one moment, and only it reads the last part of the
@@ -605,22 +604,23 @@ go with it, for the action and for the model path that steers in its place:
 lagd does not learn while the inverse gives the torque (`controlState.hud_flags`
 bit 20, as with the law).
 
-**A wrong action.** The request stays near what the path asks for 0.68 s
-ahead: within 0.35 m/s² plus 10 % of it, and below 18 km/h within less (the
-square of the speed, down to 0.09 m/s²), because the same acceleration is a
-large wheel angle there. Once the action has been at that limit for 0.5 s the
-path steers, until the action has been inside for 1 s. Frames inside count
-back what frames at the limit counted up: cleared by one good frame, an action
-that swung to and fro at 1 Hz was never caught. A value that is not a number
-never steers. Above 28 km/h the plan is blended with the last one after this, so
-the request can lag behind a path that changes quickly and be up to 0.5 m/s²
-further from it for up to 0.5 s. In 2,000 simulated drives with random faults, a
-wrong action of 0.5 to 3 m/s² for up to 3 s among them, the car went more than
-0.3 m further out than by the path alone in 1 of 657 drives on gentle roads
-(0.4 m) and in 2 of 617 with bends up to 1.6 m/s² (0.7 m, at the torque
-limit). A wider limit (0.35 m/s² plus 30 %, no hand-over) let a stuck action
-carry it 1.1 to 1.8 m out of such a bend. On roads the action had not learnt,
-the limit cut 0.01 to 0.05 % of the pictures, and 7 % in turns.
+**A wrong action.** The request stays near what the path asks for 0.68 s ahead
+([a stopping plan](#short-plans) is read twice): within 0.35 m/s² plus 10 % of
+it, and below 18 km/h within less (the square of the speed, down to 0.09 m/s²),
+because the same acceleration is a large wheel angle there. Once the action has
+been at that limit for 0.5 s the path steers, until the action has been inside
+for 1 s. Frames inside count back what frames at the limit counted up: cleared
+by one good frame, an action that swung to and fro at 1 Hz was never caught. A
+value that is not a number never steers. Above 28 km/h the plan is blended with
+the last one after this, so the request can lag behind a path that changes
+quickly and be up to 0.5 m/s² further from it for up to 0.5 s. In 2,000
+simulated drives with random faults, a wrong action of 0.5 to 3 m/s² for up to 3
+s among them, the car went more than 0.3 m further out than by the path alone in
+1 of 657 drives on gentle roads (0.4 m) and in 2 of 617 with bends up to 1.6
+m/s² (0.7 m, at the torque limit). A wider limit (0.35 m/s² plus 30 %, no
+hand-over) let a stuck action carry it 1.1 to 1.8 m out of such a bend. On roads
+the action had not learnt, the limit cut 0.01 to 0.05 % of the pictures, and 7 %
+in turns.
 
 An action that is wrong by less than the limit is never caught, however long it
 lasts. The car moves over until the path's pull makes up for the error, and at

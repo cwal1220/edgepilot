@@ -11,6 +11,12 @@
 
 constexpr float kStandstillSpeedMps = 0.5f;  // 이 속도 이하는 정차로 보고 조향하지 않는다
 
+// 구르는 차가 시속 18 km보다 느린가. 이때 짧은 계획은 서려는 것이고, 더 빠를 때 짧은 계획은 모델이 틀린 것이다.
+constexpr float kShortPlanMaxSpeedMps = 5.0f;
+inline bool rolls_slowly(float speed_mps) {
+    return speed_mps > kStandstillSpeedMps && speed_mps < kShortPlanMaxSpeedMps;
+}
+
 // 기본값은 params/steering.json과 같다. JSON에 키가 빠졌을 때와 호스트 검사·재생 도구가 쓴다(파일을 못 읽으면
 // controlsd는 멈춘다).
 struct SteeringParams {

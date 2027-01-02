@@ -3,7 +3,7 @@
 // 사용: replay_planner [--laneless|--lane] [--exact] [--vehicle] [--steering s.json]
 //                      <out.csv> <events.bin...>
 //   --exact     계획과 지연 보정 곡률을 %a(비트 그대로)로 쓴다. 리팩토링 전후 출력이 비트 단위로 같은지
-//               비교할 때 쓴다. blinker_request, model_path_share, steers_without_plan, uses_action,
+//               비교할 때 쓴다. blinker_request, model_path_share, uses_action,
 //               inverse_torque_share, 갈라짐 붙이기와 차로 유지 법칙의 필드는 없다.
 // 지연 보정 곡률(des_replay)은 controlsd처럼 plan 나이를 촬영 시각부터 재고(modeld 지연 포함), 녹화된
 // LearnerState의 경로 지연(lagd를 쓰고 있었으면 그 추정)에 읽기 앞섬(path_read_lead)을 더한 값과 롤을 쓴다.

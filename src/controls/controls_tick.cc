@@ -28,6 +28,20 @@ constexpr float kMostFromTrackMps = 1.0f;
 constexpr std::array<int, 5> kRoadPlanIdx = {23, 25, 27, 29, kTrajectorySize - 1};
 constexpr int kRoadSoonIdx = 19;
 
+// 플래너가 읽는 모델 값이 모두 쓸 만한가. 깨진 값 하나가 요청을 끝까지 꺾은 채로 두거나 차선 필터에 남을 수 있다.
+// action은 플래너가 따로 본다.
+bool readable(const ModelState &model) {
+    const auto sound = [](float value) { return std::fabs(value) < 1000.0f; };  // 녹화의 가장 큰 값은 계획의 329 m다
+    for (int i = 0; i < kTrajectorySize; ++i)
+        for (const float value : {model.plan[i].x, model.plan[i].y, model.plan_yaw[i], model.plan_yaw_rate[i],
+                                  model.lanes[1][i].y, model.lanes[2][i].y})
+            if (!sound(value)) return false;
+    return std::all_of(std::begin(model.lane_probabilities), std::end(model.lane_probabilities), sound) &&
+           std::all_of(std::begin(model.road_edge_stds), std::end(model.road_edge_stds), sound) &&
+           std::all_of(std::begin(model.desire_state), std::end(model.desire_state), sound) &&
+           sound(model.lane_stds[1]) && sound(model.lane_stds[2]);
+}
+
 // 배치는 신선함(valid 포함)을 본 뒤에 들어오고, 프레임 수는 큐에서 꺼낼 때 이미 묶였다.
 void apply_can_batch(const CanBatch &batch, double now_s, VehicleCanState *vehicle) {
     for (uint32_t i = 0; i < batch.count; ++i) {
@@ -381,6 +395,12 @@ bool ControlsTick::on_can_batch(const CanBatch &batch, uint64_t now_ns, double n
 }
 
 void ControlsTick::on_model(const ModelState &model) {
+    // 깨진 프레임은 오지 않은 것이다: 직전 계획으로 이어 가고, 계속되면 모델이 끊긴 것이 된다
+    if (!readable(model)) {
+        std::fprintf(stderr, "controlsd: model frame with a broken value, dropped (%llu so far)\n",
+                     static_cast<unsigned long long>(++broken_models_));
+        return;
+    }
     model_ = model;
     model_updated_ = true;
     // 상류 플래너처럼 거른 vEgo를 준다(직전 틱 값). 휠 속도가 낡았으면 0이다. 결과는 이번 틱 update가 쓴다.

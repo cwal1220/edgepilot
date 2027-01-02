@@ -22,10 +22,6 @@ inline double camera_lever_m(double speed_mps) {
     return std::max(0.0, kCameraLeverM - kCameraLeverPerV2 * speed_mps * speed_mps);
 }
 
-// 뒷차축에서 카메라까지의 앞뒤 거리(m). 27 km/h 아래에서는 타이어가 거의 미끄러지지 않아 카메라 점이 이만큼 앞에서
-// 돈다. 녹화의 모델 pose(옆 속도/앞 속도 대 곡률)로 쟀다: 1.5~7.5 m/s에서 2.0~2.1 m.
-constexpr double kCameraAheadM = 2.05;
-
 // 차선 MPC의 회전 반경(m): 카메라 레버를 이 값에서 묶는다(60 km/h 아래에서만 달라진다). 레버 식은 51~88 km/h의 네 점에
 // 맞춘 것이라 그 아래는 잰 값이 없고, 식 그대로면 60 km/h 아래 곡선에서 차가 바깥에 섰다(docs/closed-loop-replay.md의
 // Pose correction).

@@ -325,11 +325,11 @@ Libraries `control_core` and `controls`, process `controlsd`.
   command file; `controlsd` hands the side to `ControlsTick`, which gives it
   to the planner with the next model frame.
 - `lateral_target.h`: declares the controller's two per-tick inputs:
-  `LateralTarget`, the planner-to-controller interface, and
-  `PathAvailability`, the steering-usability gate (reach and point count)
-  that `control_holds.*` reduces `modelState` to. A target that steers without
-  the plan (`steers_without_plan`) passes that gate. There is no path geometry;
-  curvature comes from the MPC and, where it steers, the lane keeping law.
+  `LateralTarget`, the planner-to-controller interface, and `PathAvailability`,
+  the steering-usability gate (reach and point count) that `control_holds.*`
+  reduces `modelState` to. While the car rolls slowly a short plan passes that
+  gate. There is no path geometry; curvature comes from the MPC and, where it
+  steers, the lane keeping law.
 - `adaptive_cruise.*`, `stock_cruise.*`, `departure_alert.*`: vision cruise
   setpoint control, this car's stock cruise and its set speed, and departure
   alerting ([Lead flow](lead-flow.md),
@@ -362,7 +362,7 @@ Libraries `control_core` and `controls`, process `controlsd`.
 
 ```mermaid
 flowchart LR
-    plan["one malformed<br>plan frame"] --> pathhold["hold the last usable path<br>at most 150 ms"]
+    plan["one short<br>plan frame"] --> pathhold["hold the last usable path<br>at most 150 ms"]
     gap["Panda health gap<br>or health fault"] --> healthhold["hold<br>about 1.2 s for a gap,<br>100 ms for a fault"]
     stale["model stale<br>after 250 ms<br>or invalid"] --> off["control removed"]
     refuse["controls_allowed=0<br>fresh and<br>transport-ready"] -- never held --> off
@@ -372,16 +372,17 @@ flowchart LR
     class plan,stale,gap,refuse proc
 ```
 
-`controlsd` tolerates a single malformed plan frame by holding the last usable
-path for at most 150 ms; the normal 250 ms model freshness timeout remains a
-hard safety gate, so a stale or invalid model still removes control at once,
-and if it stays lost for 3 s the controller disengages with a warning. A gap
-in the Panda health snapshots keeps the last verdict for up to about 1.2 s:
-`pandad` publishes one every 0.5 s, a snapshot counts as fresh for 1.1 s, and
-one that is stale or not ready (link down, heartbeat lost) holds the last
-verdict for another 100 ms. A fresh, transport-ready `controls_allowed=0` is
-never held. Other health faults are released after that short hold if they
-persist.
+`controlsd` tolerates a single plan frame that is too short by holding the last
+usable path for at most 150 ms (a frame with a broken value it does not take at
+all: [Broken frames](lateral-control.md#broken-frames)); the normal 250 ms model
+freshness timeout remains a hard safety gate, so a stale or invalid model still
+removes control at once, and if it stays lost for 3 s the controller disengages
+with a warning. A gap in the Panda health snapshots keeps the last verdict for
+up to about 1.2 s: `pandad` publishes one every 0.5 s, a snapshot counts as
+fresh for 1.1 s, and one that is stale or not ready (link down, heartbeat lost)
+holds the last verdict for another 100 ms. A fresh, transport-ready
+`controls_allowed=0` is never held. Other health faults are released after that
+short hold if they persist.
 
 ### `src/planning`
 
@@ -397,9 +398,6 @@ Library `planning`.
 - `lane_split.*`: which line the lane path keeps to while an edge lane widens
   and splits (in Laneless mode only the left one, into a pocket with the blinker
   on). See [Lane splits](lateral-control.md#lane-splits).
-- `path_memory.*`: the last plan the car steered by, moved with the car, for
-  rolling on when the model's plan is too short to steer by. See [Path
-  memory](lateral-control.md#path-memory).
 - `lane_line_filter.*`: smooths the two ego lane lines over time for the
   planner: the last filtered lines moved by the car's own motion, blended with
   the new frame. See [Lane-line filter](lane-line-filter.md).

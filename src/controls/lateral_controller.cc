@@ -67,10 +67,6 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     if (engagement_.on_button(vehicle_state.clu_button, now_s)) reset_control_state();
 
     LateralControlOutput result;
-    PathAvailability steerable_path = path;
-    if (target.steers_without_plan && !path.model_lost) steerable_path.usable_for_steering = true;
-    const PathAvailability gated_path = debounce_path(steerable_path, now_s);
-    result.path_usable = gated_path.usable_for_steering;
     result.seeds_ready = seed_frames_ready(vehicle_state);
     result.vehicle_fresh = vehicle_state_fresh(vehicle_state, now_s);
     result.esp12_fresh = signal_time_fresh(vehicle_state.esp12_time_s, now_s, kVehicleStateTimeoutS);
@@ -78,6 +74,11 @@ LateralControlOutput LateralController::update(const PathAvailability &path, con
     const float raw_speed_kph = vehicle_speed_kph(vehicle_state, now_s);
     result.control_speed_kph = static_cast<float>(v_ego_filter_.update(raw_speed_kph / 3.6) * 3.6);
     const float speed_mps = result.control_speed_kph / 3.6f;
+    // 서려고 늦추는 차의 계획은 원래 짧다: 느리게 구르는 동안은 짧은 계획으로도 조향한다
+    PathAvailability steerable_path = path;
+    if (!path.model_lost && rolls_slowly(speed_mps)) steerable_path.usable_for_steering = true;
+    const PathAvailability gated_path = debounce_path(steerable_path, now_s);
+    result.path_usable = gated_path.usable_for_steering;
     const LiveLateralParams live = live_params();
     const float plan_age = plan_age_s(target, now_ns);
     // 노이즈가 있는 운전자 조향 토크를 openpilot 방식으로 거른다

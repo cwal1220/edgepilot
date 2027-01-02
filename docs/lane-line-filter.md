@@ -77,8 +77,7 @@ Lane lines are fixed to the road, so the prediction stays right while the car
 moves. The filter only slows down the model changing its own estimate. It runs
 in Laneless mode too, so it is warm on a switch. There the lines are read only
 on the way [into a left
-pocket](lateral-control.md#left-pockets-in-laneless-mode) and while [the plan is
-short](lateral-control.md#path-memory) because the car is about to stop.
+pocket](lateral-control.md#left-pockets-in-laneless-mode).
 
 What did not work:
 

@@ -130,6 +130,7 @@ private:
     int lane_change_request_ = 0;
     int control_frame_ = 0;
     uint32_t last_logged_alert_event_id_ = 0;
+    uint64_t broken_models_ = 0;  // 깨진 값이 있어 버린 모델 프레임
     uint64_t logged_nonfinite_ticks_ = 0;  // 로그에 남긴 토크 0(유한하지 않은 입력) 틱 수
     // 마지막으로 저장하라고 넘긴(처음에는 시작 때 읽은) 학습 파일 내용. 같은 내용은 다시 쓰지 않는다: 주차 중에도
     // torqued가 88 KB를 12초마다 SD에 다시 쓰고 있었다(상류는 주행 중에만 돈다).
